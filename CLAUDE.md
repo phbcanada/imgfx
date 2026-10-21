@@ -77,6 +77,8 @@ The **working space is linear ProPhoto RGB** (ROMM primaries, D50 white). Every 
 - Embedded ICC profiles are not applied yet; they are logged. Full ICC handling is a later addition.
 - Unassociated alpha (PNG, most TIFF) is linearized first, then premultiplied.
 - Display converts ProPhoto → linear sRGB → sRGB curve. Out-of-gamut colors are clipped on screen only.
+- **Scene-referred vs display-referred.** Sources are scene-referred (values above 1 allowed). An operator that includes a tone map, like Lighting, outputs **display-referred linear** values in 0–1 (still linear ProPhoto, still premultiplied). Anything placed after such an operator, once chaining exists, must expect that.
+- Lighting follows LightCraft (open source, MIT/Apache-2.0, tuned against Lightroom), not old Lightroom behaviour reports. Credit the source in any algorithm adapted from other code.
 - Export: 16-bit TIFF and EXR stay in ProPhoto (TIFF tagged with a ProPhoto ICC profile); 8-bit PNG/JPEG are converted to sRGB.
 - Algorithms must not hard-code Rec.709 luminance weights. `ctx` will expose `ctx.working_space` and `ctx.luminance(rgb)`.
 
@@ -133,7 +135,7 @@ samples/              # small low-res test images only
 Implement one at a time. Each one should leave the app runnable.
 
 1. View a proxy of a single image file (load, linearize, downsample, cache, display).
-2. Algorithm loader, auto-generated parameter panel, and one unary operator (Lighting: Lightroom-style exposure, contrast, highlights, shadows).
+2. Algorithm loader, auto-generated parameter panel, and one unary operator (Lighting: Lightroom-style exposure, contrast, highlights, shadows, whites, blacks, with a filmic tone map).
 3. Binary operators with a second file input (e.g. screen, multiply, Porter-Duff "over").
 4. Generators and the canvas rule (e.g. linear gradient, radial alpha mask, seeded noise).
 5. Full-resolution render in a subprocess, with sidecar JSON.
