@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+
+# Proxy cache and render output
+.cache/
+cache/
+renders/
+output/
+
+# Large images: only small samples under samples/ are tracked
+*.exr
+*.tif
+*.tiff
+*.psd
+*.dng
+*.cr2
+*.cr3
+*.nef
+*.arw
+!samples/**
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

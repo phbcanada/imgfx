@@ -1,0 +1,122 @@
+# CLAUDE.md
+
+## Project summary
+
+An experimental image manipulation and compositing tool. The user loads or generates one or two source images, applies one experimental algorithm, and previews the result at medium resolution. When the result looks promising, they run a full-resolution render. Full-resolution images can be up to roughly 10k × 10k pixels.
+
+The priority is a fast experiment loop: edit an algorithm file, save, see the result. Everything else comes second.
+
+## Scope
+
+### In scope (MVP)
+- One or two **sources**, each either a **file** (image on disk) or a **generator** (code that creates an image or an alpha/mask).
+- One **operator** applied to the sources: unary (one input) or binary (two inputs).
+- Medium-resolution proxy preview that updates automatically when parameters change.
+- Full-resolution render on demand, written to disk.
+- Algorithms are plain Python files in `algorithms/`, discovered at startup and hot-reloaded when saved.
+
+### Explicitly out of scope for now
+Do not build these unless asked. Do avoid designs that would make them impossible later.
+- Node-graph editor and chaining multiple operators
+- Tiled or streaming evaluation
+- GPU backends
+- Video or image sequences
+
+## Core concepts
+
+### Algorithm files
+Each algorithm is one Python file in `algorithms/`. Generators, unary operators and binary operators share one contract, distinguished by how many image inputs they declare:
+
+```python
+NAME = "Soft Screen"
+DESCRIPTION = "Screen blend with a blurred overlay."
+INPUTS = ["base", "overlay"]      # [] = generator, 1 name = unary, 2 = binary
+OUTPUT = "rgba"                    # "rgb" | "rgba" | "scalar"
+PARAMS = {
+    "radius":   {"type": "float", "default": 20.0, "min": 0, "max": 500, "spatial": True},
+    "strength": {"type": "float", "default": 0.5,  "min": 0, "max": 1},
+    "mode":     {"type": "enum",  "default": "a", "options": ["a", "b"]},
+}
+
+def run(base, overlay, radius, strength, mode, ctx):
+    ...
+    return result
+```
+
+Contract rules:
+- Inputs and outputs are NumPy `float32` arrays: `H×W×3` (rgb), `H×W×4` (rgba, **premultiplied alpha**), or `H×W` (scalar, used for alpha and masks).
+- Pixel values are **linear light**, nominally 0–1 but not clamped. Values above 1 are allowed.
+- Parameter types: `float`, `int`, `bool`, `enum`, `color`, `seed`. The GUI builds its parameter panel automatically from `PARAMS`.
+- `"spatial": True` marks a parameter measured in full-resolution pixels. The framework multiplies it by the current scale before calling `run`, so previews match full renders.
+- `ctx` provides at least: `ctx.scale` (1.0 for full res, less than 1 for proxies), `ctx.width` and `ctx.height` (the canvas size at the current scale), and `ctx.seed`.
+- `run` must return an array of the declared `OUTPUT` type at canvas size. The framework validates this and reports clear errors.
+- An algorithm must not do file I/O or touch GUI state.
+
+### Sources
+- **File source**: a built-in. Loads an image, converts it to linear float32 (premultiplying any alpha), and serves cached proxies.
+- **Generator source**: an algorithm with `INPUTS = []`. It must be resolution-independent: work in normalized coordinates or in `spatial` parameters, so a proxy and the full render look the same. Exactly matching per-pixel noise across scales is a known limitation. Where it matters, generate at full resolution and downsample for the preview.
+
+### Canvas
+The pipeline has a defined output canvas (full-resolution width × height). By default it comes from the first file source. If every source is a generator, the user sets it by hand. Proxies render the same canvas at a reduced scale.
+
+When two inputs differ in size, the algorithm receives both unchanged and decides how to align them. Both proxies always use the same scale factor so their relative sizes are preserved.
+
+### Color pipeline
+Decode to linear float on load, process in linear, and convert to sRGB only for display and for 8-bit export. Keep this boundary even in early milestones.
+
+## Architecture
+
+1. **Algorithm loader**: scans `algorithms/`, validates each file's declarations, and reloads a file when it changes on disk. A broken file shows an error in the GUI and must not crash the app.
+2. **Proxy cache**: downsamples with an area or Lanczos filter, in linear light, to about 2000 px on the long side (configurable). Caches proxies on disk, keyed by file path and modification time. The cache directory is git-ignored.
+3. **Preview loop**: when a parameter changes, waits briefly (around 150 ms) and then re-renders the proxy on a worker thread. Results made from outdated parameters are dropped.
+4. **Viewer**: zoom, pan, and a quick comparison between input and output (toggle key or split slider).
+5. **Full render**: runs in a **separate process** so the GUI stays responsive and a crash or memory blowup in experimental code doesn't take down the session. Supports cancellation and shows progress where possible. Writes EXR or 16-bit TIFF, with optional 8-bit PNG/JPEG.
+6. **Sidecar JSON**: every full render writes `<output>.json` next to the image, recording input paths, algorithm name, a hash of the algorithm file, all parameter values, the seed, canvas size, and a timestamp.
+7. **Crop preview** (later milestone): renders a user-selected region at full resolution by cropping inputs with a margin, running the algorithm, and trimming the result.
+
+Memory note: at 10k × 10k, one RGBA float32 image is about 1.6 GB. Avoid unnecessary full-resolution copies. Tiling is deferred until memory becomes a real problem.
+
+## Tech stack
+
+- Python 3.11 or newer, in a virtual environment at `.venv/`
+- NumPy and SciPy for core array work. scikit-image and OpenCV are allowed inside algorithms.
+- PySide6 (Qt) for the GUI
+- OpenImageIO for image I/O (EXR, TIFF, PNG, JPEG, ICC handling). imageio or tifffile only if OpenImageIO is unavailable.
+- pytest for tests
+
+## Suggested layout
+
+```
+CLAUDE.md
+pyproject.toml
+src/imgfx/
+    app.py            # entry point
+    algorithms.py     # loader, validation, hot reload
+    io.py             # load/save, color conversion
+    proxy.py          # proxy generation and cache
+    pipeline.py       # sources + operator + canvas, evaluation
+    render.py         # full-res render subprocess, sidecar JSON
+    gui/              # main window, viewer, param panel
+algorithms/           # user algorithm files (examples included)
+tests/
+samples/              # small low-res test images only
+```
+
+## Milestones
+
+Implement one at a time. Each one should leave the app runnable.
+
+1. View a proxy of a single image file (load, linearize, downsample, cache, display).
+2. Algorithm loader, auto-generated parameter panel, and one unary operator (invert).
+3. Binary operators with a second file input (e.g. screen, multiply, Porter-Duff "over").
+4. Generators and the canvas rule (e.g. linear gradient, radial alpha mask, seeded noise).
+5. Full-resolution render in a subprocess, with sidecar JSON.
+6. Hot reload of algorithm files, then the full-resolution crop preview.
+
+## Working conventions for Claude Code
+
+- Propose a plan before writing code for each milestone, and wait for approval.
+- Keep changes small and focused. Commit after each working step with a clear message.
+- Never commit large images, renders, or the proxy cache. Keep `.gitignore` current.
+- Add tests for non-GUI logic (algorithm validation, color conversion, spatial-parameter scaling, sidecar contents).
+- When something in this file is ambiguous or seems wrong, ask rather than guess. Update this file when a design decision changes.
