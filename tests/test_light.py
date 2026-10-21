@@ -1,0 +1,224 @@
+import itertools
+
+import numpy as np
+import pytest
+from scipy.ndimage import uniform_filter1d
+
+from imgfx import algorithms, color, io
+from imgfx.pipeline import AlgorithmError, evaluate
+
+
+@pytest.fixture(scope="module")
+def light():
+    alg = algorithms.load_file(algorithms.default_algorithms_dir() / "light.py")
+    assert isinstance(alg, algorithms.Algorithm), getattr(alg, "message", alg)
+    return alg
+
+
+@pytest.fixture(scope="module")
+def chart():
+    img, _ = io.load_image("samples/6291c.jpg")
+    return img
+
+
+def run(alg, img, **values):
+    return evaluate(alg, [img], values, scale=1.0)
+
+
+def lightness(rgb):
+    return color.prophoto_to_oklab(rgb[..., :3])[..., 0]
+
+
+def grey_ramp(n=400, top=1.0):
+    """Neutral greys with OKLab lightness 0..top, one per column."""
+    levels = np.linspace(0, top, n, dtype=np.float32) ** 3
+    return np.repeat(levels[None, :, None], 3, axis=2).repeat(4, axis=0)
+
+
+SETTINGS = [
+    {}, {"shadows": 100}, {"shadows": -100}, {"highlights": 100}, {"highlights": -100},
+    {"contrast": 100}, {"contrast": -100}, {"whites": 100}, {"whites": -100},
+    {"blacks": 100}, {"blacks": -100}, {"shadows": 100, "highlights": -100},
+    {"shadows": -100, "highlights": 100}, {"exposure": 2.0}, {"exposure": -2.0},
+]
+
+
+# --- the chart: smooth ramps, exact hue, in gamut --------------------------------
+
+RAMP_ROWS = (140, 160, 180, 220, 238, 256, 300, 318, 336)
+
+
+@pytest.mark.parametrize("base", ["none", "adobe"])
+@pytest.mark.parametrize("values", SETTINGS)
+def test_chart_ramps_stay_smooth_and_keep_hue(light, chart, base, values):
+    out = run(light, chart, base=base, **values)
+    srgb = out @ color.PROPHOTO_TO_SRGB.T
+    # Inside sRGB, up to the small tolerance Light allows below 0 for OKLab's bulge along
+    # the blue edge (1.5 % of luminance; the display clips that sliver).
+    assert srgb.min() > -0.016 and srgb.max() < 1.001, "every colour stays inside sRGB"
+    for y in RAMP_ROWS:
+        lab_in = color.prophoto_to_oklab(chart[y, 10:1430])
+        lab = color.prophoto_to_oklab(out[y, 10:1430])
+        # Lightness along the ramp never goes backwards (beyond the JPEG's own wiggle).
+        assert np.diff(uniform_filter1d(lab[:, 0], 25)).min() > -1e-3
+        # Hue is untouched wherever colour remains.
+        c_in, c_out = np.hypot(*lab_in[:, 1:].T), np.hypot(*lab[:, 1:].T)
+        keep = (c_in > 0.04) & (c_out > 0.02)
+        h_in, h_out = np.arctan2(lab_in[keep, 2], lab_in[keep, 1]), np.arctan2(lab[keep, 2], lab[keep, 1])
+        assert np.degrees(np.abs((h_out - h_in + np.pi) % (2 * np.pi) - np.pi)).max() < 0.5
+
+
+def test_no_crease_where_a_ramp_meets_the_gamut_edge(light, chart):
+    # Shadows +100 lifts the dark saturated half of each ramp into the gamut edge; the
+    # soft compression keeps the change in chroma along the ramp smooth (no kink).
+    out = run(light, chart, shadows=100, base="none")
+    for y in (160, 238, 318):
+        lab = color.prophoto_to_oklab(out[y, 10:1430])
+        c = uniform_filter1d(np.hypot(lab[:, 1], lab[:, 2]), 15)
+        assert np.abs(np.diff(c, 2)).max() < 4e-3
+
+
+# --- tone response on greys --------------------------------------------------------
+
+@pytest.mark.parametrize("base", ["none", "adobe"])
+@pytest.mark.parametrize("values", SETTINGS)
+def test_grey_response_is_monotone_and_bounded(light, base, values):
+    out = run(light, grey_ramp(top=1.2), base=base, **values)
+    assert out.min() >= 0 and out.max() <= 1
+    L = lightness(out[0])
+    assert np.all(np.diff(L) >= -1e-5)
+    assert np.abs(out[0, :, 0] - out[0, :, 2]).max() < 1e-4, "greys stay grey"
+
+
+def test_slider_combinations_never_reverse_tones(light):
+    g = light.run.__globals__
+    x = np.linspace(0, 1.3, 1301, dtype=np.float32)
+    for s, h in itertools.product(range(-100, 101, 25), repeat=2):
+        y = x + g["_local_shift"](x, s, h)
+        assert (np.diff(y) / np.diff(x)).min() >= g["MIN_SLOPE"] - 1e-3, (s, h)
+
+
+def test_base_none_is_identity_at_defaults(light, chart):
+    out = run(light, chart, base="none")
+    # Only the soft gamut compression touches anything: the most saturated colours.
+    lab_in, lab = color.prophoto_to_oklab(chart), color.prophoto_to_oklab(out)
+    np.testing.assert_allclose(lab[..., 0], lab_in[..., 0], atol=1e-4)
+    c_in, c_out = np.hypot(lab_in[..., 1], lab_in[..., 2]), np.hypot(lab[..., 1], lab[..., 2])
+    assert (c_out / np.maximum(c_in, 1e-6))[c_in > 0.02].min() > 0.96
+
+
+def test_adobe_base_follows_acr3_for_greys(light):
+    from imgfx.acr3 import acr3, exposure_ramp
+
+    img = grey_ramp()
+    y_in = img[0, :, 1]
+    np.testing.assert_allclose(run(light, img)[0, :, 1], acr3(exposure_ramp(y_in)), atol=2e-3)
+
+
+def test_exposure_multiplies_before_everything(light):
+    img = grey_ramp(top=0.7)
+    np.testing.assert_allclose(run(light, img, exposure=1.0), run(light, img * 2), atol=1e-5)
+
+
+# --- which tones Shadows and Highlights reach ------------------------------------------
+
+def shift_on(light, L, **values):
+    """Change in OKLab lightness of a uniform grey patch of lightness L."""
+    img = np.full((4, 4, 3), np.float32(L) ** 3, np.float32)
+    return float(lightness(run(light, img, base="none", **values))[2, 2] - L)
+
+
+def test_shadows_and_highlights_mirror_each_other(light):
+    # Mirror images from the middle out to each mask's peak; beyond its peak, pulling
+    # highlights down deliberately stays at full strength (to recover values past white).
+    for L in (0.3, 0.35, 0.4, 0.45, 0.5):
+        assert shift_on(light, L, shadows=100) == pytest.approx(-shift_on(light, 1 - L, highlights=-100), abs=2e-3)
+
+
+def test_shadows_hold_black_and_highlights_hold_white(light):
+    assert shift_on(light, 0.3, shadows=100) > 0.2
+    assert shift_on(light, 0.02, shadows=100) < 0.02
+    assert shift_on(light, 0.0, shadows=100) == pytest.approx(0, abs=1e-4)
+    assert shift_on(light, 0.7, highlights=100) > 0.1
+    assert shift_on(light, 1.0, highlights=100) == pytest.approx(0, abs=1e-4)
+    assert shift_on(light, 0.95, shadows=100) == pytest.approx(0, abs=2e-3)
+    assert shift_on(light, 0.1, highlights=-100) == pytest.approx(0, abs=2e-3)
+
+
+def test_negative_settings_undo_positive_ones(light):
+    g = light.run.__globals__
+    x = np.linspace(0, 1, 501, dtype=np.float32)
+    for name in ("shadows", "highlights"):
+        up = {"shadows": (100, 0), "highlights": (0, 100)}[name]
+        down = {"shadows": (-100, 0), "highlights": (0, -100)}[name]
+        lifted = x + g["_local_shift"](x, *up)
+        if name == "highlights":
+            continue  # pulling highlights down also recovers values past white, so it is not the inverse of pushing
+        back = lifted + g["_local_shift"](lifted, *down)
+        np.testing.assert_allclose(back, x, atol=2e-3)
+
+
+def test_saturated_blue_is_not_treated_as_a_deep_shadow(light):
+    # Pure blue has luminance 0.06 but OKLab lightness 0.45: a mid-tone, not a shadow.
+    blue = np.zeros((4, 4, 3), np.float32)
+    blue[...] = color.SRGB_TO_PROPHOTO @ np.array([0, 0, 1], np.float32)
+    dark = np.full((4, 4, 3), 0.06, np.float32)  # a grey with the same luminance
+    lift_blue = lightness(run(light, blue, base="none", shadows=100))[2, 2] - lightness(blue)[2, 2]
+    lift_dark = lightness(run(light, dark, base="none", shadows=100))[2, 2] - lightness(dark)[2, 2]
+    assert lift_blue < lift_dark
+
+
+# --- local behaviour, alpha, scale ---------------------------------------------------
+
+def two_tone(dark=0.02, bright=0.7, size=200):
+    rng = np.random.default_rng(0)
+    img = np.empty((size, size, 3), np.float32)
+    img[:, : size // 2] = dark
+    img[:, size // 2 :] = bright
+    img *= 1 + 0.05 * rng.standard_normal((size, size, 1)).astype(np.float32)
+    return img
+
+
+def test_local_texture_keeps_its_lightness_contrast(light):
+    img = two_tone()
+    L_in = lightness(img)[50:150, 20:80]
+    L_out = lightness(run(light, img, base="none", shadows=100))[50:150, 20:80]
+    assert L_out.mean() > L_in.mean() + 0.1
+    assert L_out.std() == pytest.approx(L_in.std(), rel=0.15)  # the shift is smooth, detail stays
+
+
+def with_alpha(rgb, alpha):
+    a = np.broadcast_to(np.float32(alpha), rgb.shape[:2])[..., None]
+    return np.concatenate([rgb * a, a], axis=2)
+
+
+def test_alpha_is_preserved_and_partial_transparency_does_not_matter(light):
+    rgb = two_tone()
+    opaque = run(light, with_alpha(rgb, 1.0), shadows=60, highlights=-40, contrast=20)
+    faint = run(light, with_alpha(rgb, 0.3), shadows=60, highlights=-40, contrast=20)
+    np.testing.assert_array_equal(faint[..., 3], np.float32(0.3))
+    np.testing.assert_allclose(faint[..., :3] / np.float32(0.3), opaque[..., :3], rtol=1e-3, atol=1e-5)
+
+
+def test_transparent_areas_do_not_affect_their_neighbours(light):
+    rgb = np.full((200, 200, 3), 0.05, np.float32)
+    alpha = np.zeros((200, 200), np.float32)
+    alpha[:, :100] = 1
+    out = run(light, with_alpha(rgb, alpha), shadows=100)
+    row = out[100, :100, 0]
+    assert row[95:].max() == pytest.approx(row[:20].mean(), rel=2e-3)
+
+
+def test_proxy_and_full_res_agree(light):
+    full = two_tone(size=400)
+    small = full.reshape(200, 2, 200, 2, 3).mean(axis=(1, 3))
+    values = {"shadows": 80, "highlights": -60, "contrast": 30}
+    out_full = evaluate(light, [full], values, scale=1.0)
+    out_small = evaluate(light, [small], values, scale=0.5)
+    down = out_full.reshape(200, 2, 200, 2, 3).mean(axis=(1, 3))
+    np.testing.assert_allclose(out_small[20:-20, 20:-20], down[20:-20, 20:-20], rtol=0.05, atol=2e-3)
+
+
+def test_scalar_input_is_rejected(light):
+    with pytest.raises(AlgorithmError, match="rgb or rgba"):
+        run(light, np.ones((10, 10), np.float32))
