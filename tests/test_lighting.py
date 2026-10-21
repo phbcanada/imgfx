@@ -131,6 +131,44 @@ def test_out_of_range_colour_desaturates_instead_of_clipping_per_channel(lightin
     assert out[0, 0, 1] > 0.5, "the overflow goes towards white, not a pure clipped hue"
 
 
+# --- which tones each slider reaches -------------------------------------------------
+
+def gain(alg, stops, **values):
+    """Change in stops each setting makes to a uniform patch `stops` from grey."""
+    img = np.full((8, 8, 3), 0.18 * 2.0 ** stops, np.float32)
+    out = run(alg, img, **values)[4, 4, 1]
+    ref = run(alg, img)[4, 4, 1]
+    return float(np.log2(max(out, 1e-12) / max(ref, 1e-12)))
+
+
+def test_shadows_lift_shadows_but_hold_the_black_point(lighting):
+    assert gain(lighting, -2, shadows=100) > 1.8  # the shadows proper
+    assert gain(lighting, -1, shadows=100) > 1.4  # reaching well into the lower mid-tones
+    assert 0.5 < gain(lighting, 0, shadows=100) < 1.2  # tapering through grey
+    assert gain(lighting, 2, shadows=100) < 0.05  # leaving the highlights alone
+    assert gain(lighting, -9, shadows=100) < 0.25  # and near-black stays near black
+    assert gain(lighting, -9, shadows=-100) > -0.25
+
+
+def test_highlights_reach_down_to_grey_and_respect_white(lighting):
+    assert gain(lighting, 1, highlights=-100) < -1.2
+    assert gain(lighting, 0, highlights=-100) < -0.3  # broad reach
+    assert gain(lighting, -3, highlights=-100) > -0.05  # shadows untouched
+    assert gain(lighting, 1, highlights=100) > 1.0
+    assert gain(lighting, 3, highlights=100) == pytest.approx(0, abs=0.01)  # white held
+    # Pulling down keeps working past white: blown areas are recovered.
+    assert gain(lighting, 4, highlights=-100) < -0.5
+
+
+def test_contrast_reaches_both_quarter_tones(lighting):
+    # Measured on the display tone scale (gamma 2.2), where a bump in either half looks alike.
+    x, base = curve(lighting)
+    _, more = curve(lighting, contrast=100)
+    tone = lambda c, level: at(x, c, level) ** (1 / 2.2)  # noqa: E731
+    for level in (0.18 / 4, 0.18 * 2.5):
+        assert abs(tone(more, level) - tone(base, level)) > 0.06
+
+
 # --- local highlights / shadows ---------------------------------------------------
 
 def middles(out, ref):

@@ -1,19 +1,23 @@
 """Exposure, Contrast, Highlights, Shadows, Whites and Blacks, Lightroom-style.
 
-Adapted from LightCraft (https://github.com/storytold/lightcraft, MIT OR Apache-2.0),
-crates/pipeline/src/{finish,local,tone}.rs, an open-source Lightroom replacement tuned
-against Lightroom's renders. Two stages:
+Structure adapted from LightCraft (https://github.com/storytold/lightcraft, MIT OR
+Apache-2.0), crates/pipeline/src/{finish,local,tone}.rs, an open-source Lightroom
+replacement tuned against Lightroom's renders; the slider ranges are our own. Two stages:
 
-1. Scene-linear, in stops from mid grey (0.18):
+1. Scene-linear:
    - Exposure multiplies by 2**stops.
    - Highlights and Shadows are local: a gain in stops driven by an edge-aware base
      layer of log luminance (a fast guided filter of a small median), so the adjustment
-     follows regions and fine detail keeps its contrast.
+     follows regions and fine detail keeps its contrast. Which tones they act on is
+     decided on the display tone scale (where the base will land on screen, gamma 2.2):
+     each mask is a broad bump that is zero at black and white, so Shadows lifts
+     shadows without lifting the black point, and Highlights holds white.
 2. Tone map, scene light -> display light (0..1), on luminance; colour follows as a ratio:
-   - "scene" (raw files): Contrast scales stops about grey, an extended Reinhard
-     shoulder rolls highlights into a white point that Whites moves, Blacks bends the toe.
-   - "display" (rendered files such as JPEG): identity at neutral settings, with
-     Contrast/Whites/Blacks as gamma-2.2 curves anchored at black, grey and white.
+   - "scene" (raw files): an extended Reinhard shoulder rolls highlights into a white
+     point that Whites moves, Contrast is an S-curve about grey on the display tone
+     scale, Blacks bends the toe.
+   - "display" (rendered files such as JPEG): identity at neutral settings, with the
+     same Contrast S-curve and gamma-2.2 Whites/Blacks curves anchored at black and white.
 
 The output is display-referred: values are in 0..1. Alpha is carried through unchanged.
 The constants below are the knobs to experiment with: edit, save, Ctrl+R.
@@ -38,19 +42,23 @@ PARAMS = {
 
 GREY = 0.18
 
-# Highlights / Shadows (stage 1)
-HS_STOPS = 1.7              # gain in stops at ±100 where a mask is 1
-SHADOW_MASK = (-4.8, 0.3)   # stops from grey: shadow mask is 1 below the first, 0 above the second
-SHADOW_POWER = 1.5          # shapes the shadow mask's fall-off
-HIGHLIGHT_MASK = (-1.0, 2.8)  # stops from grey: highlight mask rises from 0 to 1 across this range
+# Highlights / Shadows (stage 1). Masks are bumps t**a * (1 - t)**b on the display tone
+# scale t (0 = black, 1 = white, mid grey ≈ 0.47), scaled to peak at 1. The peak sits at
+# a / (a + b); larger exponents make the bump narrower. The exponent next to an end
+# (a for black, b for white) sets how firmly that end is held.
+SHADOW_STOPS = 2.2          # gain in stops at ±100 where the shadow mask is 1
+SHADOW_BUMP = (2.0, 6.0)    # peak at t = 0.25 (≈ 2 stops below grey); ~45 % at grey, ~17 % at t = 0.05
+HIGHLIGHT_STOPS = 2.2       # gain in stops at ±100 where the highlight mask is 1
+HIGHLIGHT_BUMP = (6.0, 2.0)  # peak at t = 0.75 (≈ 1.5 stops above grey); ~25 % at grey
+# Pulling highlights down (< 0) keeps full strength above the peak, so the brightest
+# areas, including those past white, are recovered; pushing them up fades out at white.
 BASE_RADIUS = 0.015         # guided-filter radius of the base layer, fraction of the long side
 BASE_EPS = 0.35             # guided-filter epsilon in stops²: edges of more than ~0.6 stop are kept
 BASE_GRID = 1000            # long side (px) of the grid the base is computed on, at any image size;
                             # a 3×3 median there (≈0.15 % of the long side) makes finer lines detail
 
-# Scene tone map (stage 2)
-CONTRAST_UP = 0.55          # slope gain at contrast = +100
-CONTRAST_DOWN = 0.4         # slope loss at contrast = -100
+# Tone map (stage 2)
+CONTRAST_POWER = 1.25       # contrast = ±100 sets the S-curve's slope at grey to 2**±CONTRAST_POWER (as RapidRAW)
 WHITE_EV = 2.9              # stops above grey that reach display white
 WHITES_EV = 1.6             # how far Whites = ±100 moves the white point, in stops
 BLACKS_CRUSH = 0.035        # display level crushed to black at blacks = -100
@@ -73,10 +81,19 @@ def run(image, exposure, contrast, highlights, shadows, whites, blacks, tone_map
         ev = _stops(_straight_luminance(rgb, alpha, ctx))
         base = _tone_base(ev, alpha, ctx)
         del ev
-        ws = (1 - _smoothstep(*SHADOW_MASK, base)) ** SHADOW_POWER
-        wh = _smoothstep(*HIGHLIGHT_MASK, base)
-        delta = np.float32(shadows / 100 * HS_STOPS) * ws + np.float32(highlights / 100 * HS_STOPS) * wh
-        del base, ws, wh
+        t = _display_tone(base, tone_map)
+        del base
+        delta = np.zeros_like(t)
+        if shadows:
+            delta += np.float32(shadows / 100 * SHADOW_STOPS) * _bump(t, *SHADOW_BUMP)
+        if highlights:
+            wh = _bump(t, *HIGHLIGHT_BUMP)
+            if highlights < 0:
+                a, b = HIGHLIGHT_BUMP
+                wh = np.where(t >= a / (a + b), np.float32(1), wh)
+            delta += np.float32(highlights / 100 * HIGHLIGHT_STOPS) * wh
+            del wh
+        del t
         rgb *= np.exp2(delta)[..., None]
         del delta
 
@@ -147,6 +164,27 @@ def _upsample(x, step, shape):
     ).astype(np.float32)
 
 
+def _display_tone(ev, tone_map):
+    """Where scene levels (stops from grey) land on the display tone scale (gamma 2.2).
+
+    Uses the neutral tone curve, unclipped, so the masks don't move with the
+    other sliders and levels past white keep rising above 1.
+    """
+    y = np.float32(GREY) * np.exp2(ev)
+    if tone_map == "scene":
+        wl = GREY * 2 ** WHITE_EV
+        y = y * np.float32(1 + GREY / wl)
+        y = y * (1 + y / np.float32(wl * wl)) / (1 + y)
+    return np.maximum(y, 0) ** np.float32(1 / 2.2)
+
+
+def _bump(t, a, b):
+    """t**a * (1 - t)**b scaled to peak at 1, zero at t <= 0 and t >= 1."""
+    peak = a / (a + b)
+    t = np.clip(t, 0, 1)
+    return (t / peak) ** np.float32(a) * ((1 - t) / (1 - peak)) ** np.float32(b)
+
+
 def _smoothstep(e0, e1, x):
     t = np.clip((x - np.float32(e0)) / np.float32(e1 - e0), 0, 1)
     return t * t * (3 - 2 * t)
@@ -180,14 +218,37 @@ def _lut_ev():
     return np.linspace(LUT_MIN_EV, LUT_MAX_EV, LUT_N)
 
 
+def _contrast_curve(p, contrast, pivot):
+    """S-curve on the display tone scale through (0, 0), (pivot, pivot) and (1, 1).
+
+    Each half is Schlick's rational bias curve, t / ((1/a - 2)(1 - t) + 1): monotone,
+    slope 2**(±CONTRAST_POWER) at the pivot and its reciprocal at black and white, so
+    the ends bend smoothly instead of crushing or lifting abruptly. Values above 1
+    (past white) are left alone.
+    """
+    if contrast == 0:
+        return p
+    g = 2.0 ** (CONTRAST_POWER * contrast / 100)  # slope at the pivot
+    k = g - 1  # 1/a - 2 with a = 1 / (1 + g)
+
+    def bias(t):
+        return t / (k * (1 - t) + 1)
+
+    lo = pivot * bias(np.clip(p / pivot, 0, 1))
+    hi = 1 - (1 - pivot) * bias(np.clip((1 - p) / (1 - pivot), 0, 1))
+    return np.where(p < pivot, lo, np.where(p <= 1, hi, p))
+
+
 def _scene_lut(contrast, whites, blacks):
     """Scene luminance (as stops from grey) -> display luminance, for raw files."""
-    c = contrast / 100
-    slope = 1 + (CONTRAST_UP if c >= 0 else CONTRAST_DOWN) * c
     wl = GREY * 2 ** (WHITE_EV - WHITES_EV * whites / 100)  # scene level that reaches white
     pre = 1 + GREY / wl  # keeps grey near grey
-    y = GREY * np.exp2(_lut_ev() * slope) * pre
+    y = GREY * np.exp2(_lut_ev()) * pre
     o = np.minimum(y * (1 + y / (wl * wl)) / (1 + y), 1.0)  # extended Reinhard shoulder
+    if contrast:
+        g = GREY * pre
+        pivot = (g * (1 + g / (wl * wl)) / (1 + g)) ** (1 / 2.2)  # where grey lands
+        o = _contrast_curve(o ** (1 / 2.2), contrast, pivot) ** 2.2
     b = blacks / 100
     if b < 0:
         k, e = -b * BLACKS_CRUSH, 0.004
@@ -204,12 +265,11 @@ def _scene_lut(contrast, whites, blacks):
 
 def _display_lut(contrast, whites, blacks):
     """Identity at neutral settings, for already-rendered (display-referred) files."""
-    c, w, b = contrast / 100, whites / 100, blacks / 100
+    w, b = whites / 100, blacks / 100
     m = GREY ** (1 / 2.2)
     p = (GREY * np.exp2(_lut_ev())) ** (1 / 2.2)
     inside = p <= 1
-    # S-curve anchored at 0, grey and 1; (1 - (2p - 1)²) is a parabola that is 0 at the ends.
-    q = p + c * 0.35 * (p - m) * (1 - (2 * p - 1) ** 2)
+    q = _contrast_curve(p, contrast, m)
     q = q + w * 0.12 * _smoothstep(0.45, 1.0, q) * (1 - q * 0.5)
     q = q + b * 0.07 * (1 - _smoothstep(0.0, 0.45, q)) * np.minimum(q * 2, 1)
     p = np.where(inside, q, p + w * 0.06)
