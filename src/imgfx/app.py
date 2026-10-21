@@ -33,6 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     from imgfx.gui.main_window import MainWindow
 
     app = QApplication(sys.argv[:1])
+    app.setOrganizationName("imgfx")
     app.setApplicationName("imgfx")
     window = MainWindow(max_long_side=args.proxy_size)
     window.show()

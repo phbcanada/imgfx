@@ -9,7 +9,7 @@ import logging
 
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QFontDatabase
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QPlainTextEdit, QVBoxLayout, QWidget
 
 MAX_LINES = 5000
 
@@ -20,7 +20,7 @@ _LEVEL_COLORS = {
     logging.CRITICAL: "#e06c6c",
 }
 
-_LEVELS = [("Debug", logging.DEBUG), ("Info", logging.INFO), ("Warning", logging.WARNING)]
+LEVELS = [("Debug", logging.DEBUG), ("Info", logging.INFO), ("Warning", logging.WARNING)]
 
 
 class _Emitter(QObject):
@@ -45,6 +45,8 @@ class QtLogHandler(logging.Handler):
 
 
 class Console(QWidget):
+    """Log pane. Its controls (level, clear, show/hide) live in the View menu."""
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._min_level = logging.DEBUG
@@ -55,31 +57,22 @@ class Console(QWidget):
         self._text.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         self._text.setStyleSheet("QPlainTextEdit { background: #1e1e1e; color: #d4d4d4; }")
 
-        self._level_box = QComboBox()
-        for name, level in _LEVELS:
-            self._level_box.addItem(name, level)
-        self._level_box.currentIndexChanged.connect(
-            lambda i: setattr(self, "_min_level", self._level_box.itemData(i))
-        )
-        clear_btn = QPushButton("Clear")
-        clear_btn.clicked.connect(self._text.clear)
-
-        header = QHBoxLayout()
-        title = QLabel("Console")
-        title.setStyleSheet("font-weight: bold;")
-        header.addWidget(title)
-        header.addStretch(1)
-        header.addWidget(QLabel("Show:"))
-        header.addWidget(self._level_box)
-        header.addWidget(clear_btn)
-
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(6, 2, 6, 6)
-        layout.addLayout(header)
-        layout.addWidget(self._text, 1)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self._text)
 
         self._handler = QtLogHandler()
         self._handler.emitter.record.connect(self.append)
+
+    def min_level(self) -> int:
+        return self._min_level
+
+    def set_min_level(self, level: int) -> None:
+        """Filtering applies to new messages; lines already shown stay."""
+        self._min_level = level
+
+    def clear(self) -> None:
+        self._text.clear()
 
     def attach(self, logger: logging.Logger | None = None) -> None:
         (logger or logging.getLogger()).addHandler(self._handler)
@@ -88,7 +81,6 @@ class Console(QWidget):
         (logger or logging.getLogger()).removeHandler(self._handler)
 
     def append(self, message: str, level: int = logging.INFO) -> None:
-        """Filtering applies to new messages; lines already shown stay."""
         if level < self._min_level:
             return
         bar = self._text.verticalScrollBar()

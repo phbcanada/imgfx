@@ -87,7 +87,8 @@ One main window with three columns in a splitter, reading left to right like the
 - **Left: sources.** Two slots, labelled with the operator's `INPUTS` names once an operator is chosen. Each slot is empty, a file, or a generator, and shows a small thumbnail. The second slot is greyed out for unary operators.
 - **Center: settings.** Operator picker and the auto-generated parameter panel. A bounded numeric parameter is a label and value line over a full-width slider; double-clicking the slider resets it to its default. The value isn't editable as text for now, and there is no Reset All button (may return). Unbounded numbers fall back to a spin box. Clicking a source thumbnail or the operator shows that item's parameters here (so generator parameters live here too). The full-render button goes at the bottom.
 - **Right: result.** The largest pane: the zoomable result viewer, with the canvas size shown above it (editable when every source is a generator).
-- **Bottom: console.** Spans the full width below the columns (View → Show Console, Ctrl+J). It shows Python `logging` output, so debug and progress messages come from plain `log.info(...)` / `log.debug(...)` calls anywhere, including worker threads. `imgfx` debug messages appear here but not in the terminal.
+- **Bottom: console.** Spans the full width below the columns, with no header of its own: its controls are in the View menu (Show Console Ctrl+J, Clear Console Ctrl+K, Console Level ▸ Debug/Info/Warning). It shows Python `logging` output, so debug and progress messages come from plain `log.info(...)` / `log.debug(...)` calls anywhere, including worker threads. `imgfx` debug messages appear here but not in the terminal.
+- **Persisted layout.** Window position and size, both splitters, and the console's visibility and level are saved with `QSettings` on quit and restored at startup (macOS: `~/Library/Preferences/com.imgfx.imgfx.plist`).
 
 ## Architecture
 

@@ -3,8 +3,8 @@
 import logging
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
-from PySide6.QtGui import QAction, QImage, QKeySequence
+from PySide6.QtCore import QObject, QRunnable, QSettings, Qt, QThreadPool, Signal
+from PySide6.QtGui import QAction, QActionGroup, QImage, QKeySequence
 from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from imgfx.algorithms import Algorithm, discover
-from imgfx.gui.console import Console
+from imgfx.gui.console import LEVELS as CONSOLE_LEVELS, Console
 from imgfx.gui.display import to_qimage
 from imgfx.gui.operator_panel import OperatorPanel
 from imgfx.gui.preview import PreviewController
@@ -127,6 +127,7 @@ class MainWindow(QMainWindow):
         splitter.setStretchFactor(1, 0)
         splitter.setStretchFactor(2, 1)
         splitter.setSizes([300, 360, 940])
+        self._columns = splitter
 
         # Bottom: console spanning the full width
         self.console = Console()
@@ -137,6 +138,7 @@ class MainWindow(QMainWindow):
         outer.setStretchFactor(0, 1)
         outer.setStretchFactor(1, 0)
         outer.setSizes([760, 160])
+        self._outer = outer
         self.setCentralWidget(outer)
 
         self._info_label = QLabel()
@@ -145,7 +147,7 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self._zoom_label)
 
         self._build_menus()
-        self.resize(1600, 950)
+        self._restore_settings()
         self.reload_algorithms()
 
     def _build_menus(self) -> None:
@@ -166,11 +168,50 @@ class MainWindow(QMainWindow):
         view_menu.addAction(fit_act)
         view_menu.addAction(actual_act)
         view_menu.addSeparator()
-        console_act = QAction("Show &Console", self, shortcut=QKeySequence("Ctrl+J"), checkable=True, checked=True)
-        console_act.toggled.connect(self.console.setVisible)
-        view_menu.addAction(console_act)
+        self._console_act = QAction(
+            "Show &Console", self, shortcut=QKeySequence("Ctrl+J"), checkable=True, checked=True
+        )
+        self._console_act.toggled.connect(self.console.setVisible)
+        clear_act = QAction("C&lear Console", self, shortcut=QKeySequence("Ctrl+K"), triggered=self.console.clear)
+        view_menu.addAction(self._console_act)
+        view_menu.addAction(clear_act)
+
+        level_menu = view_menu.addMenu("Console &Level")
+        self._level_group = QActionGroup(self)
+        for name, level in CONSOLE_LEVELS:
+            act = QAction(name, self, checkable=True, checked=level == self.console.min_level())
+            act.setData(level)
+            act.triggered.connect(lambda _=False, lv=level: self.console.set_min_level(lv))
+            self._level_group.addAction(act)
+            level_menu.addAction(act)
+
+    # --- settings ---
+
+    def _restore_settings(self) -> None:
+        s = QSettings()
+        geometry = s.value("window/geometry")
+        if geometry is None or not self.restoreGeometry(geometry):
+            self.resize(1600, 950)
+        for key, splitter in (("window/columns", self._columns), ("window/outer", self._outer)):
+            state = s.value(key)
+            if state is not None:
+                splitter.restoreState(state)
+        self._console_act.setChecked(s.value("console/visible", True, type=bool))
+        level = s.value("console/level", self.console.min_level(), type=int)
+        for act in self._level_group.actions():
+            if act.data() == level:
+                act.trigger()
+
+    def _save_settings(self) -> None:
+        s = QSettings()
+        s.setValue("window/geometry", self.saveGeometry())
+        s.setValue("window/columns", self._columns.saveState())
+        s.setValue("window/outer", self._outer.saveState())
+        s.setValue("console/visible", self._console_act.isChecked())
+        s.setValue("console/level", self.console.min_level())
 
     def closeEvent(self, event):
+        self._save_settings()
         self.console.detach()
         super().closeEvent(event)
 
