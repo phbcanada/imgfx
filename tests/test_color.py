@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from imgfx import color
 
@@ -63,3 +64,29 @@ def test_luminance_weights():
     assert abs(float(color.LUMINANCE_WEIGHTS.sum()) - 1.0) < 1e-6
     img = np.full((2, 2, 4), 0.5, np.float32)
     np.testing.assert_allclose(color.luminance(img), 0.5, rtol=1e-6)
+
+
+def test_oklab_white_and_black():
+    lab = color.prophoto_to_oklab(np.array([[1, 1, 1], [0, 0, 0]], np.float32))
+    np.testing.assert_allclose(lab, [[1, 0, 0], [0, 0, 0]], atol=1e-6)
+
+
+def test_oklab_matches_reference_values_for_srgb_primaries():
+    # Reference OKLab of linear sRGB red and blue (Ottosson's published values).
+    srgb = np.array([[1, 0, 0], [0, 0, 1]], np.float32)
+    lab = color.prophoto_to_oklab(srgb @ color.SRGB_TO_PROPHOTO.T)
+    np.testing.assert_allclose(lab[0], [0.62796, 0.22486, 0.12585], atol=2e-3)
+    np.testing.assert_allclose(lab[1], [0.45201, -0.03246, -0.31153], atol=2e-3)
+
+
+def test_oklab_round_trip_including_out_of_gamut():
+    rng = np.random.default_rng(4)
+    rgb = rng.uniform(-0.2, 2.0, (500, 3)).astype(np.float32)
+    np.testing.assert_allclose(color.oklab_to_prophoto(color.prophoto_to_oklab(rgb)), rgb, atol=2e-5)
+
+
+def test_oklab_neutral_lightness_is_cube_root_of_luminance():
+    grey = np.full((1, 3), 0.18, np.float32)
+    lab = color.prophoto_to_oklab(grey)
+    assert lab[0, 0] == pytest.approx(0.18 ** (1 / 3), abs=1e-5)
+    assert abs(lab[0, 1]) < 1e-6 and abs(lab[0, 2]) < 1e-6

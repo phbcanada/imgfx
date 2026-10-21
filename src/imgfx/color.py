@@ -116,3 +116,39 @@ def apply_matrix(rgb: np.ndarray, m: np.ndarray, out: np.ndarray | None = None) 
 def luminance(img: np.ndarray) -> np.ndarray:
     """Working-space luminance (H×W) of an rgb or rgba image."""
     return img[..., :3] @ LUMINANCE_WEIGHTS
+
+
+# --- OKLab ---------------------------------------------------------------------
+# Björn Ottosson's perceptual space (https://bottosson.github.io/posts/oklab/):
+# L is perceived lightness (0 black, 1 white), a/b are opponent colour axes, so
+# lightness can change without moving hue. Defined on XYZ with a D65 white.
+
+_OKLAB_M1 = np.array(
+    [[0.8189330101, 0.3618667424, -0.1288597137],
+     [0.0329845436, 0.9293118715, 0.0361456387],
+     [0.0482003018, 0.2643662691, 0.6338517070]]
+)
+_OKLAB_M2 = np.array(
+    [[0.2104542553, 0.7936177850, -0.0040720468],
+     [1.9779984951, -2.4285922050, 0.4505937099],
+     [0.0259040371, 0.7827717662, -0.8086757660]]
+)
+_prophoto_to_lms = _OKLAB_M1 @ bradford(D50, D65) @ _PROPHOTO_TO_XYZ_D50
+# Scale so ProPhoto white (1, 1, 1) lands exactly on L = 1, a = b = 0.
+_prophoto_to_lms = _prophoto_to_lms / (_prophoto_to_lms @ np.ones(3))[:, None]
+PROPHOTO_TO_LMS = _prophoto_to_lms.astype(np.float32)
+LMS_TO_PROPHOTO = np.linalg.inv(_prophoto_to_lms).astype(np.float32)
+LMS_TO_OKLAB = _OKLAB_M2.astype(np.float32)
+OKLAB_TO_LMS = np.linalg.inv(_OKLAB_M2).astype(np.float32)
+
+
+def prophoto_to_oklab(rgb: np.ndarray) -> np.ndarray:
+    """Linear ProPhoto RGB (...×3) -> OKLab (...×3). Out-of-gamut values are allowed."""
+    m1, m2 = PROPHOTO_TO_LMS.T, LMS_TO_OKLAB.T
+    return apply_in_strips(lambda block: np.cbrt(block @ m1) @ m2, rgb)
+
+
+def oklab_to_prophoto(lab: np.ndarray) -> np.ndarray:
+    """OKLab (...×3) -> linear ProPhoto RGB (...×3)."""
+    m1, m2 = OKLAB_TO_LMS.T, LMS_TO_PROPHOTO.T
+    return apply_in_strips(lambda block: ((block @ m1) ** 3) @ m2, lab)
