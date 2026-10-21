@@ -15,7 +15,7 @@ from scipy.ndimage import uniform_filter
 NAME = "Lighting"
 DESCRIPTION = "Exposure, Shadows and Highlights, loosely modelled on Lightroom's Light panel."
 INPUTS = ["image"]
-OUTPUT = "rgb"
+OUTPUT = "same"
 PARAMS = {
     "exposure":   {"type": "float", "default": 0.0, "min": -5.0, "max": 5.0, "step": 0.01},
     "shadows":    {"type": "int",   "default": 0,   "min": -100, "max": 100},
@@ -32,14 +32,25 @@ EDGE = 0.25              # guided-filter epsilon in stops²: smaller keeps edges
 
 
 def run(image, exposure, shadows, highlights, ctx):
-    # Alpha, if any, is dropped (premultiplied colour is kept as is).
-    rgb = image[..., :3] * np.float32(2.0 ** exposure)
+    if image.ndim != 3:
+        raise ValueError("Lighting needs an rgb or rgba image, not a scalar mask")
+    out = image.astype(np.float32, copy=True)  # alpha, if any, is carried over unchanged
+    rgb = out[..., :3]
+    # Gains multiply premultiplied colour directly: scaling commutes with premultiplying.
+    rgb *= np.float32(2.0 ** exposure)
     if shadows == 0 and highlights == 0:
-        return rgb
+        return out
 
-    log_lum = np.log2(np.maximum(ctx.luminance(rgb), np.float32(2.0 ** -16)))
+    alpha = out[..., 3] if out.shape[2] == 4 else None
+    lum = ctx.luminance(rgb)
+    if alpha is not None:
+        # Brightness of the colour itself, not dimmed by partial transparency.
+        lum = np.divide(lum, alpha, out=np.zeros_like(lum), where=alpha > 0)
+    log_lum = np.log2(np.maximum(lum, np.float32(2.0 ** -16)))
+    del lum
     radius = max(1, round(RADIUS * max(ctx.width, ctx.height)))
-    base = _guided_filter(log_lum, radius, EDGE)
+    # Weighting by alpha keeps transparent areas from darkening their neighbours.
+    base = _guided_filter(log_lum, radius, EDGE, weight=alpha)
     del log_lum
 
     stops = base - np.float32(np.log2(MID_GREY))
@@ -47,7 +58,7 @@ def run(image, exposure, shadows, highlights, ctx):
     highlight_mask = _smoothstep(stops / HIGHLIGHT_RANGE)
     gain = (shadows / 100 * SHADOW_STOPS) * shadow_mask + (highlights / 100 * HIGHLIGHT_STOPS) * highlight_mask
     rgb *= np.exp2(gain.astype(np.float32))[..., None]
-    return rgb
+    return out
 
 
 def _smoothstep(x):
@@ -55,11 +66,23 @@ def _smoothstep(x):
     return x * x * (3 - 2 * x)
 
 
-def _guided_filter(p, radius, eps):
-    """Self-guided filter (He et al.): an edge-preserving blur built from box filters."""
+def _guided_filter(p, radius, eps, weight=None):
+    """Self-guided filter (He et al.): an edge-preserving blur built from box filters.
+
+    With `weight`, every box average is a weighted average, so pixels with
+    weight 0 (fully transparent) don't contribute.
+    """
     size = 2 * radius + 1
-    mean = uniform_filter(p, size, mode="reflect")
-    var = uniform_filter(p * p, size, mode="reflect") - mean * mean
+    if weight is None:
+        def box(x):
+            return uniform_filter(x, size, mode="reflect")
+    else:
+        norm = np.maximum(uniform_filter(weight, size, mode="reflect"), np.float32(1e-6))
+
+        def box(x):
+            return uniform_filter(x * weight, size, mode="reflect") / norm
+    mean = box(p)
+    var = np.maximum(box(p * p) - mean * mean, 0)
     a = var / (var + np.float32(eps))
     b = mean - a * mean
-    return uniform_filter(a, size, mode="reflect") * p + uniform_filter(b, size, mode="reflect")
+    return box(a) * p + box(b)

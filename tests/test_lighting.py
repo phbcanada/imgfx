@@ -37,9 +37,44 @@ def test_exposure_is_a_multiply_in_stops(lighting):
     np.testing.assert_allclose(run(lighting, img, exposure=-2.0), img / 4, rtol=1e-6)
 
 
-def test_rgba_input_gives_rgb_output(lighting):
-    img = np.concatenate([two_tone(), np.ones((200, 200, 1), np.float32)], axis=2)
-    assert run(lighting, img, shadows=50).shape == (200, 200, 3)
+def with_alpha(rgb, alpha):
+    a = np.broadcast_to(np.float32(alpha), rgb.shape[:2])[..., None]
+    return np.concatenate([rgb * a, a], axis=2)
+
+
+def test_alpha_is_preserved(lighting):
+    alpha = np.linspace(0, 1, 200, dtype=np.float32)[None, :].repeat(200, 0)
+    img = with_alpha(two_tone(), alpha)
+    out = run(lighting, img, exposure=0.5, shadows=50, highlights=-30)
+    assert out.shape == (200, 200, 4)
+    np.testing.assert_array_equal(out[..., 3], img[..., 3])
+
+
+def test_partial_transparency_does_not_change_the_adjustment(lighting):
+    # Same colours at alpha 1 and alpha 0.3: identical straight (unpremultiplied) result.
+    rgb = two_tone()
+    opaque = run(lighting, with_alpha(rgb, 1.0), shadows=100, highlights=-100)
+    faint = run(lighting, with_alpha(rgb, 0.3), shadows=100, highlights=-100)
+    np.testing.assert_allclose(faint[..., :3] / 0.3, opaque[..., :3], rtol=1e-4)
+
+
+def test_transparent_areas_do_not_darken_their_neighbours(lighting):
+    # Opaque mid-tone on the left, fully transparent on the right. Without
+    # alpha weighting, the "black" transparent half would read as deep shadow
+    # and give the opaque pixels near the boundary an extra lift.
+    rgb = np.full((200, 200, 3), 0.1, np.float32)
+    alpha = np.zeros((200, 200), np.float32)
+    alpha[:, :100] = 1
+    out = run(lighting, with_alpha(rgb, alpha), shadows=100)
+    gain = out[100, :100, 0] / 0.1
+    assert gain[95:].max() == pytest.approx(gain[:20].mean(), rel=1e-3)
+
+
+def test_scalar_input_is_rejected(lighting):
+    from imgfx.pipeline import AlgorithmError
+
+    with pytest.raises(AlgorithmError, match="rgb or rgba"):
+        run(lighting, np.ones((10, 10), np.float32), shadows=10)
 
 
 def middles(out, img):

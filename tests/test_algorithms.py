@@ -89,6 +89,12 @@ def test_deferred_param_types_are_rejected_clearly(tmp_path):
     assert isinstance(result, LoadError) and "not supported yet" in result.message
 
 
+def test_output_same_needs_an_input(tmp_path):
+    src = 'NAME = "G"\nINPUTS = []\nOUTPUT = "same"\ndef run(ctx):\n    pass\n'
+    assert "needs at least one input" in load(tmp_path, src).message
+    assert isinstance(load(tmp_path, src.replace("INPUTS = []", 'INPUTS = ["x"]').replace("run(ctx)", "run(x, ctx)")), Algorithm)
+
+
 def test_reserved_ctx_name(tmp_path):
     src = 'NAME = "X"\nINPUTS = ["ctx"]\nOUTPUT = "rgb"\ndef run(ctx):\n    pass\n'
     assert "reserved" in load(tmp_path, src).message

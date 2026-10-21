@@ -20,7 +20,8 @@ from typing import Any, Callable
 
 log = logging.getLogger(__name__)
 
-OUTPUT_TYPES = ("rgb", "rgba", "scalar")
+# "same": the result has the same layout (rgb, rgba or scalar) as the first input.
+OUTPUT_TYPES = ("rgb", "rgba", "scalar", "same")
 PARAM_TYPES = ("float", "int", "bool", "enum")
 # In the contract but not implemented until an algorithm needs them.
 DEFERRED_PARAM_TYPES = ("color", "seed")
@@ -186,6 +187,8 @@ def _validate(module: types.ModuleType, errors: list[str]) -> dict[str, Any]:
     output = ns.get("OUTPUT")
     if output not in OUTPUT_TYPES:
         errors.append(f"OUTPUT must be one of {list(OUTPUT_TYPES)}, got {output!r}")
+    elif output == "same" and not inputs:
+        errors.append('OUTPUT "same" needs at least one input; generators must declare rgb, rgba or scalar')
 
     raw_params = ns.get("PARAMS", {})
     params: dict[str, ParamSpec] = {}

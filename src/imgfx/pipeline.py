@@ -54,14 +54,19 @@ def resolve_params(alg: Algorithm, values: dict[str, Any], scale: float) -> dict
     return resolved
 
 
-def validate_output(result: Any, alg: Algorithm, width: int, height: int) -> np.ndarray:
+def validate_output(result: Any, alg: Algorithm, first_input: np.ndarray) -> np.ndarray:
+    """Check `result` against OUTPUT. The canvas is the first input's size."""
+    height, width = first_input.shape[:2]
     where = f"{alg.name} ({alg.path.name})"
     if not isinstance(result, np.ndarray):
         raise AlgorithmError(f"{where}: run returned {type(result).__name__}, expected a NumPy array")
     if not np.issubdtype(result.dtype, np.floating):
         raise AlgorithmError(f"{where}: run returned dtype {result.dtype}, expected float32")
-    channels = _OUTPUT_CHANNELS[alg.output]
-    expected = (height, width) if channels is None else (height, width, channels)
+    if alg.output == "same":
+        expected = (height, width, *first_input.shape[2:])
+    else:
+        channels = _OUTPUT_CHANNELS[alg.output]
+        expected = (height, width) if channels is None else (height, width, channels)
     if result.shape != expected:
         raise AlgorithmError(f"{where}: OUTPUT is {alg.output!r}, so expected shape {expected}, got {result.shape}")
     if result.dtype != np.float32:
@@ -94,4 +99,4 @@ def evaluate(alg: Algorithm, inputs: list[np.ndarray], values: dict[str, Any], s
         result = alg.run(**kwargs)
     except Exception as e:
         raise AlgorithmError(f"{alg.name}: {type(e).__name__}: {e}", traceback.format_exc()) from e
-    return validate_output(result, alg, width, height)
+    return validate_output(result, alg, inputs[0])

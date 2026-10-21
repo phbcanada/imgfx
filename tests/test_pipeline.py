@@ -90,6 +90,19 @@ def test_output_validation(output, result, fragment):
     assert fragment in str(info.value)
 
 
+@pytest.mark.parametrize("shape", [(4, 6, 3), (4, 6, 4), (4, 6)])
+def test_output_same_follows_first_input(shape):
+    img = np.zeros(shape, np.float32)
+    alg = make_alg(lambda image, ctx: image.copy(), output="same")
+    assert evaluate(alg, [img], {}, 1.0).shape == shape
+
+
+def test_output_same_rejects_a_different_layout():
+    alg = make_alg(lambda image, ctx: image[..., :3].copy(), output="same")
+    with pytest.raises(AlgorithmError, match=r"expected shape \(4, 6, 4\)"):
+        evaluate(alg, [np.zeros((4, 6, 4), np.float32)], {}, 1.0)
+
+
 def test_float64_output_is_converted():
     alg = make_alg(lambda image, ctx: image.astype(np.float64))
     assert evaluate(alg, [IMG], {}, 1.0).dtype == np.float32

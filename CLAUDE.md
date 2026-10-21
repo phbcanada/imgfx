@@ -31,7 +31,7 @@ Each algorithm is one Python file in `algorithms/`. Generators, unary operators 
 NAME = "Soft Screen"
 DESCRIPTION = "Screen blend with a blurred overlay."
 INPUTS = ["base", "overlay"]      # [] = generator, 1 name = unary, 2 = binary
-OUTPUT = "rgba"                    # "rgb" | "rgba" | "scalar"
+OUTPUT = "rgba"                    # "rgb" | "rgba" | "scalar" | "same"
 PARAMS = {
     "radius":   {"type": "float", "default": 20.0, "min": 0, "max": 500, "spatial": True},
     "strength": {"type": "float", "default": 0.5,  "min": 0, "max": 1},
@@ -45,6 +45,8 @@ def run(base, overlay, radius, strength, mode, ctx):
 
 Contract rules:
 - Inputs and outputs are NumPy `float32` arrays: `H×W×3` (rgb), `H×W×4` (rgba, **premultiplied alpha**), or `H×W` (scalar, used for alpha and masks).
+- `OUTPUT = "same"` means the result has the same layout as the first input. Use it for adjustments that should work on rgb and rgba alike. **Alpha must be preserved**: such an operator carries the input's alpha through unchanged unless altering it is the point of the algorithm. Generators can't use `"same"`.
+- Alpha-aware algorithms should measure colour on unpremultiplied values (premultiplied colour is dimmed by transparency) and keep fully transparent pixels from influencing their neighbours, e.g. by weighting neighbourhood averages by alpha. `algorithms/lighting.py` shows both.
 - Pixel values are **linear light**, nominally 0–1 but not clamped. Values above 1 are allowed.
 - Parameter types: `float`, `int`, `bool`, `enum`, `color`, `seed`. The GUI builds its parameter panel automatically from `PARAMS`. **`color` and `seed` are deferred**: the loader rejects them as "not supported yet" until an algorithm needs them (open questions: what a color default's numbers mean, and how `seed` params relate to `ctx.seed`).
 - Parameter keys: `type`, `default`, and optionally `min`, `max`, `step` (float/int; slider and spin-box increment), `options` (enum), `spatial` (float/int), `label` (display name; defaults to the key, capitalized). Unknown keys are an error, which catches typos. Numbers outside `min`/`max` are clamped.
