@@ -64,10 +64,22 @@ When two inputs differ in size, the algorithm receives both unchanged and decide
 ### Color pipeline
 Decode to linear float on load, process in linear, and convert to sRGB only for display and for 8-bit export. Keep this boundary even in early milestones.
 
+- Integer files (8/16-bit PNG, JPEG, TIFF) are decoded with the sRGB curve unless tagged linear. Float files (EXR, float TIFF) are treated as already linear.
+- Embedded ICC profiles are not applied yet; they are logged. Full ICC handling is a later addition.
+- Unassociated alpha (PNG, most TIFF) is linearized first, then premultiplied.
+
+## GUI layout
+
+One main window with three columns in a splitter, reading left to right like the pipeline:
+
+- **Left: sources.** Two slots, labelled with the operator's `INPUTS` names once an operator is chosen. Each slot is empty, a file, or a generator, and shows a small thumbnail. The second slot is greyed out for unary operators.
+- **Center: settings.** Operator picker and the auto-generated parameter panel. Clicking a source thumbnail or the operator shows that item's parameters here (so generator parameters live here too). The full-render button goes at the bottom.
+- **Right: result.** The largest pane: the zoomable result viewer, with the canvas size shown above it (editable when every source is a generator).
+
 ## Architecture
 
 1. **Algorithm loader**: scans `algorithms/`, validates each file's declarations, and reloads a file when it changes on disk. A broken file shows an error in the GUI and must not crash the app.
-2. **Proxy cache**: downsamples with an area or Lanczos filter, in linear light, to about 2000 px on the long side (configurable). Caches proxies on disk, keyed by file path and modification time. The cache directory is git-ignored.
+2. **Proxy cache**: downsamples with an area or Lanczos filter, in linear light, to about 2000 px on the long side (configurable). Caches proxies on disk, keyed by file path and modification time, as uncompressed `.npz` files in `.cache/proxies/` (override with `IMGFX_CACHE_DIR`). The cache directory is git-ignored.
 3. **Preview loop**: when a parameter changes, waits briefly (around 150 ms) and then re-renders the proxy on a worker thread. Results made from outdated parameters are dropped.
 4. **Viewer**: zoom, pan, and a quick comparison between input and output (toggle key or split slider).
 5. **Full render**: runs in a **separate process** so the GUI stays responsive and a crash or memory blowup in experimental code doesn't take down the session. Supports cancellation and shows progress where possible. Writes EXR or 16-bit TIFF, with optional 8-bit PNG/JPEG.
@@ -78,7 +90,7 @@ Memory note: at 10k × 10k, one RGBA float32 image is about 1.6 GB. Avoid unnece
 
 ## Tech stack
 
-- Python 3.11 or newer, in a virtual environment at `.venv/`
+- Python 3.11 or newer, in a virtual environment at `.venv/` (currently built with Homebrew `python3.13`; the system `python3` is 3.9 and too old)
 - NumPy and SciPy for core array work. scikit-image and OpenCV are allowed inside algorithms.
 - PySide6 (Qt) for the GUI
 - OpenImageIO for image I/O (EXR, TIFF, PNG, JPEG, ICC handling). imageio or tifffile only if OpenImageIO is unavailable.
