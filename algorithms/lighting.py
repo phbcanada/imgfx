@@ -50,16 +50,22 @@ PARAMS = {
 
 GREY = 0.18
 
-# Highlights / Shadows (stage 1). Masks are bumps t**a * (1 - t)**b on the display tone
-# scale t (0 = black, 1 = white, mid grey ≈ 0.47), scaled to peak at 1. The peak sits at
-# a / (a + b); larger exponents make the bump narrower. The exponent next to an end
-# (a for black, b for white) sets how firmly that end is held.
+# Highlights / Shadows (stage 1). Masks are bumps t**a * (1 - t)**b on the displayed tone
+# scale t of the active tone map (0 = black, 1 = white, gamma 2.2), scaled to peak at 1.
+# The peak sits at a / (a + b); larger exponents make the bump narrower. The exponent
+# next to an end (a for black, b for white) sets how firmly that end is held.
+# The pairs below are tuned so the two sliders mirror each other on screen with the
+# adobe tone map: at ±100 each moves tones by up to ~0.4 on the displayed scale, and
+# keeps at least half of that to 0.06 past the middle (Shadows 0.16-0.56, Highlights
+# 0.44-1.0). The gain is in stops while ACR3's slope varies, which is why the bumps
+# themselves are not mirror images.
 SHADOW_STOPS = 2.2          # gain in stops at ±100 where the shadow mask is 1
-SHADOW_BUMP = (2.0, 6.0)    # peak at t = 0.25 (≈ 2 stops below grey); ~45 % at grey, ~17 % at t = 0.05
-HIGHLIGHT_STOPS = 2.2       # gain in stops at ±100 where the highlight mask is 1
-HIGHLIGHT_BUMP = (6.0, 2.0)  # peak at t = 0.75 (≈ 1.5 stops above grey); ~25 % at grey
+SHADOW_BUMP = (1.5, 3.5)    # peak at t = 0.3
+HIGHLIGHT_STOPS = 2.0       # gain in stops at ±100 where the highlight mask is 1
+HIGHLIGHT_BUMP = (3.5, 2.0)  # peak at t ≈ 0.64
 # Pulling highlights down (< 0) keeps full strength above the peak, so the brightest
 # areas, including those past white, are recovered; pushing them up fades out at white.
+# Shadows always fades to zero at black, so the black point holds.
 BASE_RADIUS = 0.015         # guided-filter radius of the base layer, fraction of the long side
 BASE_EPS = 0.35             # guided-filter epsilon in stops²: edges of more than ~0.6 stop are kept
 BASE_GRID = 1000            # long side (px) of the grid the base is computed on, at any image size;
@@ -185,16 +191,16 @@ def _upsample(x, step, shape):
 
 
 def _display_tone(ev, tone_map):
-    """Where scene levels (stops from grey) land on the display tone scale (gamma 2.2).
-
-    Uses the neutral tone curve, unclipped, so the masks don't move with the
-    other sliders and levels past white keep rising above 1. Both raw tone maps
-    ("adobe" and "scene") place tones on the neutral scene curve, so the sliders
-    target the same scene tones whichever base look is chosen; ACR3 would put grey
-    much higher (0.64 rather than 0.47) and push Highlights into the mid-tones.
+    """Where scene levels (stops from grey) land on screen: the displayed tone scale
+    (gamma 2.2) of the active tone map at neutral settings, so the masks don't move
+    with the other sliders. Shadows and Highlights act on what you see as shadows and
+    highlights. The scene curve is unclipped, so levels past white keep rising above 1;
+    ACR3 stops at 1, which the Highlights plateau above its peak covers.
     """
     y = np.float32(GREY) * np.exp2(ev)
-    if tone_map in ("adobe", "scene"):
+    if tone_map == "adobe":
+        return _adobe_base(y) ** np.float32(1 / 2.2)
+    if tone_map == "scene":
         wl = GREY * 2 ** WHITE_EV
         y = y * np.float32(1 + GREY / wl)
         y = y * (1 + y / np.float32(wl * wl)) / (1 + y)

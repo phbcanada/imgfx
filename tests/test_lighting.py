@@ -165,27 +165,63 @@ def gain(alg, stops, tone_map="scene", **values):
     return float(np.log2(max(out, 1e-12) / max(ref, 1e-12)))
 
 
+def reach(alg, tm, **values):
+    """How far a setting moves uniform tones on screen.
+
+    Returns (displayed tones at defaults, shift of each on the displayed scale) for
+    uniform patches from 8 stops below grey to 3 above; clipped patches shift 0.
+    """
+    levels = 0.18 * np.exp2(np.linspace(-8, 3, 111))
+    def out(**k):
+        img = np.repeat(levels[None, :, None], 3, axis=2).astype(np.float32)
+        return run(alg, img, tone_map=tm, **k)[0, :, 1]
+    base = out()
+    t = base ** (1 / 2.2)
+    shift = out(**values) ** (1 / 2.2) - t
+    shift[(base <= 1e-4) | (base >= 0.999)] = 0
+    return t, shift
+
+
+def half_span(t, shift):
+    """Displayed tones where the shift is at least half its largest size."""
+    big = t[np.abs(shift) >= np.abs(shift).max() / 2]
+    return big.min(), big.max()
+
+
 @pytest.mark.parametrize("tm", ["scene", "adobe"])
 def test_shadows_lift_shadows_but_hold_the_black_point(lighting, tm):
-    assert gain(lighting, -2, tm, shadows=100) > 1.8  # the shadows proper
-    assert gain(lighting, -1, tm, shadows=100) > 1.4  # reaching well into the lower mid-tones
-    assert 0.5 < gain(lighting, 0, tm, shadows=100) < 1.2  # tapering through grey
-    assert gain(lighting, 2, tm, shadows=100) < 0.05  # leaving the highlights alone
-    assert gain(lighting, -9, tm, shadows=100) < 0.25  # and near-black stays near black
+    t, shift = reach(lighting, tm, shadows=100)
+    assert shift.max() > 0.25 and shift.min() > -1e-6
+    lo, hi = half_span(t, shift)
+    assert lo < 0.25 and hi > 0.5  # broad, reaching past the middle
+    assert np.abs(shift[t > 0.85]).max() < 0.02  # leaving the highlights alone
+    # Near-black stays near black: deep tones move far less than the shadows proper.
+    assert gain(lighting, -9, tm, shadows=100) < 0.25
     assert gain(lighting, -9, tm, shadows=-100) > -0.25
 
 
 @pytest.mark.parametrize("tm", ["scene", "adobe"])
 def test_highlights_reach_down_to_grey_and_respect_white(lighting, tm):
-    assert gain(lighting, 1, tm, highlights=-100) < -1.2
-    assert gain(lighting, 0, tm, highlights=-100) < -0.3  # broad reach
-    assert gain(lighting, -3, tm, highlights=-100) > -0.05  # shadows untouched
-    assert gain(lighting, 1, tm, highlights=100) > 0.4
+    t, shift = reach(lighting, tm, highlights=-100)
+    assert shift.min() < -0.3 and shift.max() < 1e-6
+    lo, hi = half_span(t, shift)
+    assert lo < 0.55 and hi > 0.95  # broad, reaching below the middle
+    assert np.abs(shift[t < 0.2]).max() < 0.02  # shadows untouched
+    assert gain(lighting, 1, tm, highlights=100) > 0.3
     assert gain(lighting, 3, tm, highlights=100) == pytest.approx(0, abs=0.01)  # white held
     # Pulling down keeps working past white: blown areas come back below white.
     past_white = np.full((8, 8, 3), 0.18 * 2.0 ** 4, np.float32)
     assert run(lighting, past_white, tone_map=tm)[4, 4, 1] == 1.0
     assert run(lighting, past_white, tone_map=tm, highlights=-100)[4, 4, 1] < 0.95
+
+
+def test_shadows_and_highlights_mirror_each_other_on_screen(lighting):
+    t, up = reach(lighting, "adobe", shadows=100)
+    _, down = reach(lighting, "adobe", highlights=-100)
+    s_lo, s_hi = half_span(t, up)
+    h_lo, h_hi = half_span(t, down)
+    assert abs((s_hi - 0.5) - (0.5 - h_lo)) < 0.04  # equally far past the middle
+    assert up.max() == pytest.approx(-down.min(), rel=0.15)  # equally strong
 
 
 @pytest.mark.parametrize("tm", ["scene", "adobe"])
@@ -219,7 +255,7 @@ def test_negative_highlights_pull_down_bright_areas_only(lighting):
     ref = run(lighting, img)
     dark_gain, bright_gain = middles(run(lighting, img, highlights=-100), ref)
     assert bright_gain < 0.8
-    assert dark_gain == pytest.approx(1.0, abs=0.02)
+    assert dark_gain > 0.85  # the wide mask barely touches the dark half
 
 
 def test_local_texture_is_preserved(lighting):
