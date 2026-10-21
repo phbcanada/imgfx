@@ -46,10 +46,13 @@ def run(base, overlay, radius, strength, mode, ctx):
 Contract rules:
 - Inputs and outputs are NumPy `float32` arrays: `H×W×3` (rgb), `H×W×4` (rgba, **premultiplied alpha**), or `H×W` (scalar, used for alpha and masks).
 - Pixel values are **linear light**, nominally 0–1 but not clamped. Values above 1 are allowed.
-- Parameter types: `float`, `int`, `bool`, `enum`, `color`, `seed`. The GUI builds its parameter panel automatically from `PARAMS`.
+- Parameter types: `float`, `int`, `bool`, `enum`, `color`, `seed`. The GUI builds its parameter panel automatically from `PARAMS`. **`color` and `seed` are deferred**: the loader rejects them as "not supported yet" until an algorithm needs them (open questions: what a color default's numbers mean, and how `seed` params relate to `ctx.seed`).
+- Parameter keys: `type`, `default`, and optionally `min`, `max`, `step` (float/int; slider and spin-box increment), `options` (enum), `spatial` (float/int), `label` (display name; defaults to the key, capitalized). Unknown keys are an error, which catches typos. Numbers outside `min`/`max` are clamped.
 - `"spatial": True` marks a parameter measured in full-resolution pixels. The framework multiplies it by the current scale before calling `run`, so previews match full renders.
-- `ctx` provides at least: `ctx.scale` (1.0 for full res, less than 1 for proxies), `ctx.width` and `ctx.height` (the canvas size at the current scale), and `ctx.seed`.
-- `run` must return an array of the declared `OUTPUT` type at canvas size. The framework validates this and reports clear errors.
+- `ctx` provides `ctx.scale` (1.0 for full res, less than 1 for proxies), `ctx.width` and `ctx.height` (the canvas size at the current scale), `ctx.working_space` and `ctx.luminance(rgb)`. `ctx.seed` is deferred with the `seed` type.
+- `run` is called with keyword arguments: one per input name, one per parameter, and `ctx`. Its signature must list exactly those names.
+- Input arrays are read-only (they may be cached proxies); allocate a new array for the result.
+- `run` must return an array of the declared `OUTPUT` type at canvas size. The framework validates this and reports clear errors. float64 results are converted to float32.
 - An algorithm must not do file I/O or touch GUI state.
 
 ### Sources
@@ -86,7 +89,7 @@ One main window with three columns in a splitter, reading left to right like the
 
 ## Architecture
 
-1. **Algorithm loader**: scans `algorithms/`, validates each file's declarations, and reloads a file when it changes on disk. A broken file shows an error in the GUI and must not crash the app.
+1. **Algorithm loader**: scans `algorithms/` (files starting with `_` are skipped, for shared helpers), validates each file's declarations, and reloads a file when it changes on disk. A broken file shows an error in the GUI and must not crash the app. Until automatic reload lands (milestone 6), File → Reload Algorithms (Ctrl+R) re-scans the folder and keeps current parameter values.
 2. **Proxy cache**: downsamples with an area or Lanczos filter, in linear light, to about 2000 px on the long side (configurable). Caches proxies on disk, keyed by file path and modification time, as uncompressed `.npz` files in `.cache/proxies/` (override with `IMGFX_CACHE_DIR`). The cache directory is git-ignored.
 3. **Preview loop**: when a parameter changes, waits briefly (around 150 ms) and then re-renders the proxy on a worker thread. Results made from outdated parameters are dropped.
 4. **Viewer**: zoom, pan, and a quick comparison between input and output (toggle key or split slider).
@@ -127,7 +130,7 @@ samples/              # small low-res test images only
 Implement one at a time. Each one should leave the app runnable.
 
 1. View a proxy of a single image file (load, linearize, downsample, cache, display).
-2. Algorithm loader, auto-generated parameter panel, and one unary operator (invert).
+2. Algorithm loader, auto-generated parameter panel, and one unary operator (Lighting: Lightroom-style exposure, shadows, highlights).
 3. Binary operators with a second file input (e.g. screen, multiply, Porter-Duff "over").
 4. Generators and the canvas rule (e.g. linear gradient, radial alpha mask, seeded noise).
 5. Full-resolution render in a subprocess, with sidecar JSON.
