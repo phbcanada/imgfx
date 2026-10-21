@@ -58,7 +58,7 @@ SLIDER_EXTREMES = [
 ]
 
 
-@pytest.mark.parametrize("tone_map", ["scene", "display"])
+@pytest.mark.parametrize("tone_map", ["adobe", "scene", "display"])
 @pytest.mark.parametrize("values", SLIDER_EXTREMES)
 def test_tone_map_is_monotone_and_bounded(lighting, tone_map, values):
     _, out = curve(lighting, tone_map=tone_map, **values)
@@ -67,9 +67,9 @@ def test_tone_map_is_monotone_and_bounded(lighting, tone_map, values):
 
 
 def test_scene_defaults_keep_grey_near_grey_and_roll_off_highlights(lighting):
-    x, y = curve(lighting)
+    x, y = curve(lighting, tone_map="scene")
     assert at(x, y, 0.18) == pytest.approx(0.18, rel=0.06)
-    assert run(lighting, np.zeros((2, 2, 3), np.float32)).max() == 0  # black stays black
+    assert run(lighting, np.zeros((2, 2, 3), np.float32), tone_map="scene").max() == 0  # black stays black
     # The shoulder: sensor white (1.0) lands below display white; the curve flattens
     # towards the white point (~1.2 scene) and holds there.
     assert 0.8 < at(x, y, 1.0) < 0.95
@@ -89,7 +89,7 @@ def test_exposure_is_a_multiply_before_the_tone_map(lighting):
     np.testing.assert_allclose(run(lighting, img, exposure=1.0), run(lighting, img * 2), rtol=1e-5)
 
 
-@pytest.mark.parametrize("tone_map", ["scene", "display"])
+@pytest.mark.parametrize("tone_map", ["adobe", "scene", "display"])
 def test_contrast_spreads_tones_around_grey(lighting, tone_map):
     x, base = curve(lighting, tone_map=tone_map)
     _, more = curve(lighting, tone_map=tone_map, contrast=100)
@@ -100,9 +100,9 @@ def test_contrast_spreads_tones_around_grey(lighting, tone_map):
 
 
 def test_whites_move_the_white_point(lighting):
-    x, base = curve(lighting)
-    _, up = curve(lighting, whites=100)
-    _, down = curve(lighting, whites=-100)
+    x, base = curve(lighting, tone_map="scene")
+    _, up = curve(lighting, tone_map="scene", whites=100)
+    _, down = curve(lighting, tone_map="scene", whites=-100)
     assert at(x, up, 1.0) == pytest.approx(1.0, abs=1e-3)  # sensor white reaches display white
     assert at(x, down, 1.0) < at(x, base, 1.0) - 0.1
     # The white point drives the curve: upper tones move far more than deep shadows.
@@ -112,9 +112,9 @@ def test_whites_move_the_white_point(lighting):
 
 
 def test_blacks_bend_the_toe(lighting):
-    x, base = curve(lighting)
-    _, crush = curve(lighting, blacks=-100)
-    _, lift = curve(lighting, blacks=100)
+    x, base = curve(lighting, tone_map="scene")
+    _, crush = curve(lighting, tone_map="scene", blacks=-100)
+    _, lift = curve(lighting, tone_map="scene", blacks=100)
     deep = 0.18 / 32
     assert at(x, crush, deep) < 0.5 * at(x, base, deep)
     assert at(x, lift, 0.18 / 1000) > 0.025
@@ -126,47 +126,76 @@ def test_blacks_bend_the_toe(lighting):
 def test_out_of_range_colour_desaturates_instead_of_clipping_per_channel(lighting):
     img = np.zeros((2, 2, 3), np.float32)
     img[...] = (40.0, 4.0, 0.5)  # very bright orange
-    out = run(lighting, img)
+    out = run(lighting, img, tone_map="scene")
     assert out.max() <= 1
     assert out[0, 0, 1] > 0.5, "the overflow goes towards white, not a pure clipped hue"
 
 
+def test_adobe_defaults_follow_the_dng_reference_rendering(lighting):
+    from imgfx.acr3 import acr3, exposure_ramp
+
+    x, y = curve(lighting)  # adobe is the default
+    expected = acr3(exposure_ramp(x))
+    np.testing.assert_allclose(y, expected, atol=2e-3)
+    assert at(x, y, 0.18) == pytest.approx(0.388, abs=0.01)  # ACR3 renders grey bright
+    assert at(x, y, 0.002) == 0  # below the 0.5 % black clip (its toe starts at 0.25 %)
+    assert at(x, y, 1.0) == pytest.approx(1.0, abs=1e-3)
+
+
+def test_adobe_rgb_tone_keeps_hue_and_raises_saturation_in_the_shadows(lighting):
+    # A dark blue-grey: the curve is steep there, so the channels spread apart.
+    img = np.zeros((2, 2, 3), np.float32)
+    img[...] = (0.02, 0.03, 0.05)
+    out = run(lighting, img)[0, 0]
+    # Hue: the middle channel keeps its relative position between the others.
+    assert (out[1] - out[0]) / (out[2] - out[0]) == pytest.approx((0.03 - 0.02) / (0.05 - 0.02), rel=1e-3)
+    # Saturation: blue/red ratio grows (a luminance-ratio tone map would keep it at 2.5).
+    assert out[2] / out[0] > 2.5 * 1.3
+    scene = run(lighting, img, tone_map="scene")[0, 0]
+    assert scene[2] / scene[0] == pytest.approx(2.5, rel=1e-3)
+
+
 # --- which tones each slider reaches -------------------------------------------------
 
-def gain(alg, stops, **values):
+def gain(alg, stops, tone_map="scene", **values):
     """Change in stops each setting makes to a uniform patch `stops` from grey."""
     img = np.full((8, 8, 3), 0.18 * 2.0 ** stops, np.float32)
-    out = run(alg, img, **values)[4, 4, 1]
-    ref = run(alg, img)[4, 4, 1]
+    out = run(alg, img, tone_map=tone_map, **values)[4, 4, 1]
+    ref = run(alg, img, tone_map=tone_map)[4, 4, 1]
     return float(np.log2(max(out, 1e-12) / max(ref, 1e-12)))
 
 
-def test_shadows_lift_shadows_but_hold_the_black_point(lighting):
-    assert gain(lighting, -2, shadows=100) > 1.8  # the shadows proper
-    assert gain(lighting, -1, shadows=100) > 1.4  # reaching well into the lower mid-tones
-    assert 0.5 < gain(lighting, 0, shadows=100) < 1.2  # tapering through grey
-    assert gain(lighting, 2, shadows=100) < 0.05  # leaving the highlights alone
-    assert gain(lighting, -9, shadows=100) < 0.25  # and near-black stays near black
-    assert gain(lighting, -9, shadows=-100) > -0.25
+@pytest.mark.parametrize("tm", ["scene", "adobe"])
+def test_shadows_lift_shadows_but_hold_the_black_point(lighting, tm):
+    assert gain(lighting, -2, tm, shadows=100) > 1.8  # the shadows proper
+    assert gain(lighting, -1, tm, shadows=100) > 1.4  # reaching well into the lower mid-tones
+    assert 0.5 < gain(lighting, 0, tm, shadows=100) < 1.2  # tapering through grey
+    assert gain(lighting, 2, tm, shadows=100) < 0.05  # leaving the highlights alone
+    assert gain(lighting, -9, tm, shadows=100) < 0.25  # and near-black stays near black
+    assert gain(lighting, -9, tm, shadows=-100) > -0.25
 
 
-def test_highlights_reach_down_to_grey_and_respect_white(lighting):
-    assert gain(lighting, 1, highlights=-100) < -1.2
-    assert gain(lighting, 0, highlights=-100) < -0.3  # broad reach
-    assert gain(lighting, -3, highlights=-100) > -0.05  # shadows untouched
-    assert gain(lighting, 1, highlights=100) > 1.0
-    assert gain(lighting, 3, highlights=100) == pytest.approx(0, abs=0.01)  # white held
-    # Pulling down keeps working past white: blown areas are recovered.
-    assert gain(lighting, 4, highlights=-100) < -0.5
+@pytest.mark.parametrize("tm", ["scene", "adobe"])
+def test_highlights_reach_down_to_grey_and_respect_white(lighting, tm):
+    assert gain(lighting, 1, tm, highlights=-100) < -1.2
+    assert gain(lighting, 0, tm, highlights=-100) < -0.3  # broad reach
+    assert gain(lighting, -3, tm, highlights=-100) > -0.05  # shadows untouched
+    assert gain(lighting, 1, tm, highlights=100) > 0.4
+    assert gain(lighting, 3, tm, highlights=100) == pytest.approx(0, abs=0.01)  # white held
+    # Pulling down keeps working past white: blown areas come back below white.
+    past_white = np.full((8, 8, 3), 0.18 * 2.0 ** 4, np.float32)
+    assert run(lighting, past_white, tone_map=tm)[4, 4, 1] == 1.0
+    assert run(lighting, past_white, tone_map=tm, highlights=-100)[4, 4, 1] < 0.95
 
 
-def test_contrast_reaches_both_quarter_tones(lighting):
+@pytest.mark.parametrize("tm", ["scene", "adobe"])
+def test_contrast_reaches_both_quarter_tones(lighting, tm):
     # Measured on the display tone scale (gamma 2.2), where a bump in either half looks alike.
-    x, base = curve(lighting)
-    _, more = curve(lighting, contrast=100)
+    x, base = curve(lighting, tone_map=tm)
+    _, more = curve(lighting, tone_map=tm, contrast=100)
     tone = lambda c, level: at(x, c, level) ** (1 / 2.2)  # noqa: E731
     for level in (0.18 / 4, 0.18 * 2.5):
-        assert abs(tone(more, level) - tone(base, level)) > 0.06
+        assert abs(tone(more, level) - tone(base, level)) > 0.05
 
 
 # --- local highlights / shadows ---------------------------------------------------

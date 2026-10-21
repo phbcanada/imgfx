@@ -12,10 +12,16 @@ replacement tuned against Lightroom's renders; the slider ranges are our own. Tw
      decided on the display tone scale (where the base will land on screen, gamma 2.2):
      each mask is a broad bump that is zero at black and white, so Shadows lifts
      shadows without lifting the black point, and Highlights holds white.
-2. Tone map, scene light -> display light (0..1), on luminance; colour follows as a ratio:
-   - "scene" (raw files): an extended Reinhard shoulder rolls highlights into a white
-     point that Whites moves, Contrast is an S-curve about grey on the display tone
-     scale, Blacks bends the toe.
+2. Tone map, scene light -> display light (0..1):
+   - "adobe" (default, for raw files): Adobe's default raw rendering from the DNG SDK
+     reference renderer (imgfx.acr3): the exposure ramp with its 0.5 % black clip, the
+     "ACR3" tone curve, then Contrast/Whites/Blacks on the display tone scale, all as
+     one curve applied with Adobe's RGBTone method (largest and smallest channel through
+     the curve, the middle one between them). Per-channel like this, the curve also
+     raises saturation where it is steep, as Lightroom's does.
+   - "scene": an extended Reinhard shoulder rolls highlights into a white point that
+     Whites moves, Contrast is an S-curve about grey on the display tone scale, Blacks
+     bends the toe; applied to luminance with colour following as a ratio (saturation kept).
    - "display" (rendered files such as JPEG): identity at neutral settings, with the
      same Contrast S-curve and gamma-2.2 Whites/Blacks curves anchored at black and white.
 
@@ -25,6 +31,8 @@ The constants below are the knobs to experiment with: edit, save, Ctrl+R.
 
 import numpy as np
 from scipy.ndimage import affine_transform, median_filter, uniform_filter
+
+from imgfx.acr3 import DEFAULT_BLACK, acr3, exposure_ramp, exposure_tone, rgb_tone
 
 NAME = "Lighting"
 DESCRIPTION = "Lightroom-style Light panel: exposure, contrast, highlights, shadows, whites, blacks, with a filmic tone map."
@@ -37,7 +45,7 @@ PARAMS = {
     "shadows":    {"type": "int",   "default": 0,   "min": -100, "max": 100},
     "whites":     {"type": "int",   "default": 0,   "min": -100, "max": 100},
     "blacks":     {"type": "int",   "default": 0,   "min": -100, "max": 100},
-    "tone_map":   {"type": "enum",  "default": "scene", "options": ["scene", "display"]},
+    "tone_map":   {"type": "enum",  "default": "adobe", "options": ["adobe", "scene", "display"]},
 }
 
 GREY = 0.18
@@ -63,6 +71,15 @@ WHITE_EV = 2.9              # stops above grey that reach display white
 WHITES_EV = 1.6             # how far Whites = ±100 moves the white point, in stops
 BLACKS_CRUSH = 0.035        # display level crushed to black at blacks = -100
 BLACKS_LIFT = 0.03          # display level black is lifted to at blacks = +100
+
+# Adobe tone map: Adobe adds a per-camera "baseline exposure" (in its camera profiles,
+# not published) before the ramp. 0 renders the raw data as decoded.
+ADOBE_BASELINE_EV = 0.0
+ADOBE_BLACK = DEFAULT_BLACK  # black clip of the exposure ramp (DNG SDK default 0.005)
+ADOBE_LUT_N = 4096           # samples of the combined curve over linear 0..1
+# ACR3 renders grey high (0.64 on the gamma-2.2 tone scale), which would leave Contrast
+# little room above it; pivot at the middle of the scale instead (as RapidRAW does).
+ADOBE_CONTRAST_PIVOT = 0.5
 
 # Tone map lookup table, indexed by stops from grey
 LUT_MIN_EV, LUT_MAX_EV, LUT_N = -14.0, 10.0, 4096
@@ -97,8 +114,11 @@ def run(image, exposure, contrast, highlights, shadows, whites, blacks, tone_map
         rgb *= np.exp2(delta)[..., None]
         del delta
 
-    lut = _scene_lut(contrast, whites, blacks) if tone_map == "scene" else _display_lut(contrast, whites, blacks)
-    _apply_tone_map(rgb, alpha, lut, ctx)
+    if tone_map == "adobe":
+        _apply_adobe(rgb, alpha, _adobe_lut(contrast, whites, blacks))
+    else:
+        lut = _scene_lut(contrast, whites, blacks) if tone_map == "scene" else _display_lut(contrast, whites, blacks)
+        _apply_tone_map(rgb, alpha, lut, ctx)
     return out
 
 
@@ -168,10 +188,13 @@ def _display_tone(ev, tone_map):
     """Where scene levels (stops from grey) land on the display tone scale (gamma 2.2).
 
     Uses the neutral tone curve, unclipped, so the masks don't move with the
-    other sliders and levels past white keep rising above 1.
+    other sliders and levels past white keep rising above 1. Both raw tone maps
+    ("adobe" and "scene") place tones on the neutral scene curve, so the sliders
+    target the same scene tones whichever base look is chosen; ACR3 would put grey
+    much higher (0.64 rather than 0.47) and push Highlights into the mid-tones.
     """
     y = np.float32(GREY) * np.exp2(ev)
-    if tone_map == "scene":
+    if tone_map in ("adobe", "scene"):
         wl = GREY * 2 ** WHITE_EV
         y = y * np.float32(1 + GREY / wl)
         y = y * (1 + y / np.float32(wl * wl)) / (1 + y)
@@ -263,20 +286,53 @@ def _scene_lut(contrast, whites, blacks):
     return np.clip(o, 0, 1).astype(np.float32)
 
 
-def _display_lut(contrast, whites, blacks):
-    """Identity at neutral settings, for already-rendered (display-referred) files."""
+def _display_adjust(o, contrast, whites, blacks, pivot):
+    """Contrast, Whites and Blacks on display-linear values `o`, worked on the gamma-2.2
+    tone scale. `pivot` is where grey sits on that scale. Values above 1 only get Whites."""
     w, b = whites / 100, blacks / 100
-    m = GREY ** (1 / 2.2)
-    p = (GREY * np.exp2(_lut_ev())) ** (1 / 2.2)
+    p = np.maximum(o, 0) ** (1 / 2.2)
     inside = p <= 1
-    q = _contrast_curve(p, contrast, m)
+    q = _contrast_curve(p, contrast, pivot)
     q = q + w * 0.12 * _smoothstep(0.45, 1.0, q) * (1 - q * 0.5)
     q = q + b * 0.07 * (1 - _smoothstep(0.0, 0.45, q)) * np.minimum(q * 2, 1)
     p = np.where(inside, q, p + w * 0.06)
-    o = np.maximum(p, 0) ** 2.2
+    return np.maximum(p, 0) ** 2.2
+
+
+def _display_lut(contrast, whites, blacks):
+    """Identity at neutral settings, for already-rendered (display-referred) files."""
+    o = _display_adjust(GREY * np.exp2(_lut_ev()), contrast, whites, blacks, GREY ** (1 / 2.2))
     d = np.minimum(np.maximum(o - 0.95, 0), 0.1)  # short shoulder: 0.95 -> 1.0
     o = np.where(o > 0.95, 0.95 + d - d * d / 0.2, o)
     return np.clip(o, 0, 1).astype(np.float32)
+
+
+def _adobe_base(x):
+    """Adobe's default rendering of linear values: exposure ramp, exposure tone, ACR3."""
+    ramped = exposure_ramp(x, ADOBE_BASELINE_EV, ADOBE_BLACK)
+    return acr3(exposure_tone(ramped, ADOBE_BASELINE_EV))
+
+
+def _adobe_lut(contrast, whites, blacks):
+    """The whole Adobe-mode curve, sampled over linear inputs 0..1."""
+    o = _adobe_base(np.linspace(0, 1, ADOBE_LUT_N, dtype=np.float32))
+    if contrast or whites or blacks:
+        o = _display_adjust(o, contrast, whites, blacks, ADOBE_CONTRAST_PIVOT)
+    return np.clip(o, 0, 1).astype(np.float32)
+
+
+def _apply_adobe(rgb, alpha, lut):
+    """Apply the Adobe-mode curve with RGBTone, in place (on straight colour)."""
+    if alpha is not None:
+        np.divide(rgb, alpha[..., None], out=rgb, where=alpha[..., None] > 0)
+    grid = np.arange(ADOBE_LUT_N, dtype=np.float32)
+
+    def curve(v):
+        return np.interp(v * (ADOBE_LUT_N - 1), grid, lut).astype(np.float32)
+
+    rgb_tone(rgb, curve)
+    if alpha is not None:
+        rgb *= alpha[..., None]
 
 
 def _apply_tone_map(rgb, alpha, lut, ctx):
