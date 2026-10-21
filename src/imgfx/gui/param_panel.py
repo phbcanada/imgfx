@@ -1,4 +1,9 @@
-"""Parameter panel built automatically from an algorithm's PARAMS."""
+"""Parameter panel built automatically from an algorithm's PARAMS.
+
+Numeric parameters with a min and max get a label/value line above a
+full-width slider; double-clicking the slider resets it to its default.
+Numeric parameters without bounds fall back to a spin box.
+"""
 
 import math
 from typing import Any
@@ -8,18 +13,26 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
-    QFormLayout,
     QHBoxLayout,
     QLabel,
     QSlider,
     QSpinBox,
-    QToolButton,
+    QVBoxLayout,
     QWidget,
 )
 
 from imgfx.algorithms import Algorithm, ParamSpec
 
-_SLIDER_STEPS = 1000
+# Slider resolution for floats without a step.
+_FLOAT_SLIDER_STEPS = 1000
+
+
+class _ResetSlider(QSlider):
+    double_clicked = Signal()
+
+    def mouseDoubleClickEvent(self, event):
+        self.double_clicked.emit()
+        event.accept()
 
 
 class _ParamEditor(QWidget):
@@ -30,64 +43,95 @@ class _ParamEditor(QWidget):
     def __init__(self, spec: ParamSpec, parent=None):
         super().__init__(parent)
         self.spec = spec
-        self._slider: QSlider | None = None
+        self._slider: _ResetSlider | None = None
+        self._value_label: QLabel | None = None
         self._spin: QSpinBox | QDoubleSpinBox | None = None
         self._check: QCheckBox | None = None
         self._combo: QComboBox | None = None
 
-        layout = QHBoxLayout(self)
+        layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        suffix = " px" if spec.spatial else ""
-        bounded = spec.min is not None and spec.max is not None
+        layout.setSpacing(2)
 
-        if spec.type in ("float", "int"):
-            if spec.type == "float":
-                step = spec.step or ((spec.max - spec.min) / 100 if bounded else 0.1)
-                spin = QDoubleSpinBox()
-                spin.setDecimals(min(4, max(0, -math.floor(math.log10(step)))))
-                spin.setSingleStep(step)
-            else:
-                spin = QSpinBox()
-                spin.setSingleStep(int(spec.step or 1))
-            spin.setRange(spec.min if spec.min is not None else -1e9, spec.max if spec.max is not None else 1e9)
-            spin.setSuffix(suffix)
-            spin.setKeyboardTracking(False)  # typing a number emits once, on Enter or focus out
-            spin.valueChanged.connect(self._from_spin)
-            self._spin = spin
-            if bounded:
-                slider = QSlider(Qt.Orientation.Horizontal)
-                slider.setRange(0, _SLIDER_STEPS)
-                slider.valueChanged.connect(self._from_slider)
-                self._slider = slider
-                layout.addWidget(slider, 1)
-                spin.setFixedWidth(90)
-            layout.addWidget(spin, 0 if bounded else 1)
-        elif spec.type == "bool":
-            self._check = QCheckBox()
+        if spec.type == "bool":
+            self._check = QCheckBox(spec.display_label)
             self._check.toggled.connect(lambda v: self.changed.emit(bool(v)))
-            layout.addWidget(self._check, 1)
-        elif spec.type == "enum":
+            layout.addWidget(self._check)
+            return
+
+        top = QHBoxLayout()
+        top.addWidget(QLabel(spec.display_label))
+        top.addStretch(1)
+        layout.addLayout(top)
+
+        if spec.type == "enum":
             self._combo = QComboBox()
             self._combo.addItems(spec.options)
             self._combo.currentTextChanged.connect(lambda v: self.changed.emit(v))
-            layout.addWidget(self._combo, 1)
+            layout.addWidget(self._combo)
+        elif spec.min is not None and spec.max is not None:
+            self._value_label = QLabel()
+            top.addWidget(self._value_label)
+            self._slider = _ResetSlider(Qt.Orientation.Horizontal)
+            self._slider.setRange(0, self._slider_steps())
+            self._slider.setToolTip(f"Double-click to reset to {self._format(spec.default)}")
+            self._slider.valueChanged.connect(self._from_slider)
+            self._slider.double_clicked.connect(self.reset)
+            layout.addWidget(self._slider)
+        else:
+            self._spin = self._make_spin()
+            layout.addWidget(self._spin)
 
-        reset = QToolButton()
-        reset.setText("↺")
-        reset.setToolTip(f"Reset to default ({spec.default})")
-        reset.setAutoRaise(True)
-        reset.clicked.connect(self.reset)
-        layout.addWidget(reset)
+    # --- numeric helpers ---
+
+    def _unit(self) -> float:
+        """Value change per slider position."""
+        if self.spec.type == "int":
+            return float(self.spec.step or 1)
+        if self.spec.step:
+            return self.spec.step
+        return (self.spec.max - self.spec.min) / _FLOAT_SLIDER_STEPS
+
+    def _slider_steps(self) -> int:
+        return max(1, round((self.spec.max - self.spec.min) / self._unit()))
+
+    def _decimals(self) -> int:
+        if self.spec.type == "int":
+            return 0
+        return min(4, max(0, -math.floor(math.log10(self._unit()) + 1e-9)))
+
+    def _format(self, value: float) -> str:
+        sign = "+" if self.spec.min is not None and self.spec.min < 0 and value > 0 else ""
+        suffix = " px" if self.spec.spatial else ""
+        return f"{sign}{value:.{self._decimals()}f}{suffix}"
+
+    def _make_spin(self) -> QSpinBox | QDoubleSpinBox:
+        if self.spec.type == "float":
+            spin = QDoubleSpinBox()
+            spin.setDecimals(4)
+            spin.setSingleStep(self.spec.step or 0.1)
+        else:
+            spin = QSpinBox()
+            spin.setSingleStep(int(self.spec.step or 1))
+        spin.setRange(self.spec.min if self.spec.min is not None else -1e9,
+                      self.spec.max if self.spec.max is not None else 1e9)
+        spin.setSuffix(" px" if self.spec.spatial else "")
+        spin.setKeyboardTracking(False)  # typing a number emits once, on Enter or focus out
+        spin.valueChanged.connect(lambda v: self.changed.emit(self.spec.coerce(v)))
+        return spin
 
     # --- value plumbing ---
 
     def set_value(self, value: Any) -> None:
         """Show a value without emitting `changed`."""
         value = self.spec.coerce(value)
-        if self._spin is not None:
+        if self._slider is not None:
+            with QSignalBlocker(self._slider):
+                self._slider.setValue(round((value - self.spec.min) / self._unit()))
+            self._value_label.setText(self._format(value))
+        elif self._spin is not None:
             with QSignalBlocker(self._spin):
                 self._spin.setValue(value)
-            self._sync_slider(value)
         elif self._check is not None:
             with QSignalBlocker(self._check):
                 self._check.setChecked(value)
@@ -99,59 +143,40 @@ class _ParamEditor(QWidget):
         self.set_value(self.spec.default)
         self.changed.emit(self.spec.default)
 
-    def _sync_slider(self, value: float) -> None:
-        if self._slider is None:
-            return
-        frac = (value - self.spec.min) / (self.spec.max - self.spec.min)
-        with QSignalBlocker(self._slider):
-            self._slider.setValue(round(frac * _SLIDER_STEPS))
-
-    def _from_spin(self, value: float) -> None:
-        self._sync_slider(value)
-        self.changed.emit(self.spec.coerce(value))
-
     def _from_slider(self, pos: int) -> None:
-        value = self.spec.min + (self.spec.max - self.spec.min) * pos / _SLIDER_STEPS
-        if self.spec.type == "float" and self.spec.step:
-            value = round(value / self.spec.step) * self.spec.step
-        value = self.spec.coerce(value)
-        with QSignalBlocker(self._spin):
-            self._spin.setValue(value)
+        value = self.spec.coerce(self.spec.min + pos * self._unit())
+        self._value_label.setText(self._format(value))
         self.changed.emit(value)
 
 
 class ParamPanel(QWidget):
-    """Form of editors for one algorithm. Emits `value_changed(name, value)`."""
+    """Stack of editors for one algorithm. Emits `value_changed(name, value)`."""
 
     value_changed = Signal(str, object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._form = QFormLayout(self)
-        self._form.setContentsMargins(0, 0, 0, 0)
-        self._form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(0, 0, 0, 0)
+        self._layout.setSpacing(12)
         self._editors: dict[str, _ParamEditor] = {}
 
     def build(self, alg: Algorithm | None, values: dict[str, Any]) -> None:
-        while self._form.rowCount():
-            self._form.removeRow(0)
+        while self._layout.count():
+            item = self._layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
         self._editors.clear()
         if alg is None:
             return
         if not alg.params:
-            self._form.addRow(QLabel("No parameters."))
+            self._layout.addWidget(QLabel("No parameters."))
             return
         for name, spec in alg.params.items():
             editor = _ParamEditor(spec)
             editor.set_value(values.get(name, spec.default))
             editor.changed.connect(lambda v, n=name: self.value_changed.emit(n, v))
-            label = QLabel(spec.display_label)
             if spec.spatial:
-                label.setToolTip("Measured in full-resolution pixels")
-            self._form.addRow(label, editor)
+                editor.setToolTip("Measured in full-resolution pixels")
+            self._layout.addWidget(editor)
             self._editors[name] = editor
-
-    def set_values(self, values: dict[str, Any]) -> None:
-        for name, editor in self._editors.items():
-            if name in values:
-                editor.set_value(values[name])

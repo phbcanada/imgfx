@@ -126,7 +126,7 @@ class MainWindow(QMainWindow):
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 0)
         splitter.setStretchFactor(2, 1)
-        splitter.setSizes([300, 280, 1020])
+        splitter.setSizes([300, 360, 940])
 
         # Bottom: console spanning the full width
         self.console = Console()

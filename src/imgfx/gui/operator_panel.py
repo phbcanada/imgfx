@@ -4,7 +4,7 @@ from typing import Any
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QStandardItemModel
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QComboBox, QLabel, QVBoxLayout, QWidget
 
 from imgfx.algorithms import Algorithm, LoadError
 from imgfx.gui.param_panel import ParamPanel
@@ -32,12 +32,6 @@ class OperatorPanel(QWidget):
         self._params = ParamPanel()
         self._params.value_changed.connect(self._on_value_changed)
 
-        self._reset_all = QPushButton("Reset All")
-        self._reset_all.clicked.connect(self._on_reset_all)
-        reset_row = QHBoxLayout()
-        reset_row.addStretch(1)
-        reset_row.addWidget(self._reset_all)
-
         self._error = QLabel()
         self._error.setWordWrap(True)
         self._error.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -50,7 +44,7 @@ class OperatorPanel(QWidget):
         layout.addWidget(self._description)
         layout.addSpacing(8)
         layout.addWidget(self._params)
-        layout.addLayout(reset_row)
+        layout.addSpacing(8)
         layout.addWidget(self._error)
         layout.addStretch(1)
 
@@ -116,7 +110,6 @@ class OperatorPanel(QWidget):
         alg, values = self.current()
         self._description.setText(alg.description if alg else "Shows source A unchanged.")
         self._params.build(alg, values)
-        self._reset_all.setVisible(bool(alg and alg.params))
         self.clear_error()
         self.changed.emit()
 
@@ -124,11 +117,4 @@ class OperatorPanel(QWidget):
         alg, _ = self.current()
         if alg is not None:
             self._values[alg.id][name] = value
-            self.changed.emit()
-
-    def _on_reset_all(self) -> None:
-        alg, _ = self.current()
-        if alg is not None:
-            self._values[alg.id] = alg.defaults()
-            self._params.set_values(self._values[alg.id])
             self.changed.emit()

@@ -85,7 +85,7 @@ The **working space is linear ProPhoto RGB** (ROMM primaries, D50 white). Every 
 One main window with three columns in a splitter, reading left to right like the pipeline:
 
 - **Left: sources.** Two slots, labelled with the operator's `INPUTS` names once an operator is chosen. Each slot is empty, a file, or a generator, and shows a small thumbnail. The second slot is greyed out for unary operators.
-- **Center: settings.** Operator picker and the auto-generated parameter panel. Clicking a source thumbnail or the operator shows that item's parameters here (so generator parameters live here too). The full-render button goes at the bottom.
+- **Center: settings.** Operator picker and the auto-generated parameter panel. A bounded numeric parameter is a label and value line over a full-width slider; double-clicking the slider resets it to its default. The value isn't editable as text for now, and there is no Reset All button (may return). Unbounded numbers fall back to a spin box. Clicking a source thumbnail or the operator shows that item's parameters here (so generator parameters live here too). The full-render button goes at the bottom.
 - **Right: result.** The largest pane: the zoomable result viewer, with the canvas size shown above it (editable when every source is a generator).
 - **Bottom: console.** Spans the full width below the columns (View → Show Console, Ctrl+J). It shows Python `logging` output, so debug and progress messages come from plain `log.info(...)` / `log.debug(...)` calls anywhere, including worker threads. `imgfx` debug messages appear here but not in the terminal.
 
@@ -132,7 +132,7 @@ samples/              # small low-res test images only
 Implement one at a time. Each one should leave the app runnable.
 
 1. View a proxy of a single image file (load, linearize, downsample, cache, display).
-2. Algorithm loader, auto-generated parameter panel, and one unary operator (Lighting: Lightroom-style exposure, shadows, highlights).
+2. Algorithm loader, auto-generated parameter panel, and one unary operator (Lighting: Lightroom-style exposure, contrast, highlights, shadows).
 3. Binary operators with a second file input (e.g. screen, multiply, Porter-Duff "over").
 4. Generators and the canvas rule (e.g. linear gradient, radial alpha mask, seeded noise).
 5. Full-resolution render in a subprocess, with sidecar JSON.
