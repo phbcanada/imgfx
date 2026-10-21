@@ -1,1 +1,271 @@
-"""Algorithm loader, validation and hot reload."""
+"""Algorithm loader and validation.
+
+Each file in `algorithms/` declares NAME, INPUTS, OUTPUT, PARAMS and `run`
+(see CLAUDE.md). `load_file` returns either a validated `Algorithm` or a
+`LoadError`; it never raises, so one broken file can't take down the app.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import inspect
+import logging
+import os
+import sys
+import traceback
+import types
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+log = logging.getLogger(__name__)
+
+OUTPUT_TYPES = ("rgb", "rgba", "scalar")
+PARAM_TYPES = ("float", "int", "bool", "enum")
+# In the contract but not implemented until an algorithm needs them.
+DEFERRED_PARAM_TYPES = ("color", "seed")
+_PARAM_KEYS = {"type", "default", "min", "max", "step", "options", "spatial", "label"}
+
+
+@dataclass(frozen=True)
+class ParamSpec:
+    name: str
+    type: str
+    default: Any
+    min: float | None = None
+    max: float | None = None
+    step: float | None = None
+    options: tuple[str, ...] = ()
+    spatial: bool = False
+    label: str = ""
+
+    @property
+    def display_label(self) -> str:
+        return self.label or self.name.replace("_", " ").capitalize()
+
+    def coerce(self, value: Any) -> Any:
+        """Convert a value to this parameter's type, clamping numbers to min/max."""
+        if self.type == "bool":
+            return bool(value)
+        if self.type == "enum":
+            if value not in self.options:
+                raise ValueError(f"{self.name}: {value!r} is not one of {list(self.options)}")
+            return value
+        v = float(value) if self.type == "float" else int(round(value))
+        if self.min is not None:
+            v = max(v, type(v)(self.min))
+        if self.max is not None:
+            v = min(v, type(v)(self.max))
+        return v
+
+
+@dataclass(frozen=True)
+class Algorithm:
+    id: str                      # file stem, stable across reloads
+    path: Path
+    name: str
+    description: str
+    inputs: tuple[str, ...]
+    output: str
+    params: dict[str, ParamSpec] = field(hash=False)
+    run: Callable = field(hash=False, compare=False)
+    file_hash: str = ""          # sha256 of the source that was executed
+
+    @property
+    def kind(self) -> str:
+        return ("generator", "unary", "binary")[len(self.inputs)]
+
+    def defaults(self) -> dict[str, Any]:
+        return {name: p.default for name, p in self.params.items()}
+
+
+@dataclass(frozen=True)
+class LoadError:
+    id: str
+    path: Path
+    message: str
+    details: str = ""            # traceback, if the file raised
+
+
+# --- validation --------------------------------------------------------------
+
+def _is_number(x: Any) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _parse_param(name: str, spec: Any, errors: list[str]) -> ParamSpec | None:
+    where = f"PARAMS[{name!r}]"
+    if not isinstance(spec, dict):
+        errors.append(f"{where} must be a dict")
+        return None
+    unknown = set(spec) - _PARAM_KEYS
+    if unknown:
+        errors.append(f"{where} has unknown keys {sorted(unknown)} (allowed: {sorted(_PARAM_KEYS)})")
+    ptype = spec.get("type")
+    if ptype in DEFERRED_PARAM_TYPES:
+        errors.append(f"{where}: type {ptype!r} is not supported yet")
+        return None
+    if ptype not in PARAM_TYPES:
+        errors.append(f"{where}: type must be one of {list(PARAM_TYPES)}, got {ptype!r}")
+        return None
+    if "default" not in spec:
+        errors.append(f"{where} has no default")
+        return None
+
+    n_before = len(errors)
+    default = spec["default"]
+    lo, hi, step = spec.get("min"), spec.get("max"), spec.get("step")
+    options: tuple[str, ...] = ()
+    spatial = spec.get("spatial", False)
+    label = spec.get("label", "")
+
+    if ptype in ("float", "int"):
+        if ptype == "float" and not _is_number(default):
+            errors.append(f"{where}: default must be a number")
+        if ptype == "int" and not (isinstance(default, int) and not isinstance(default, bool)):
+            errors.append(f"{where}: default must be an int")
+        for key, v in (("min", lo), ("max", hi), ("step", step)):
+            if v is not None and not _is_number(v):
+                errors.append(f"{where}: {key} must be a number")
+        if len(errors) == n_before:
+            if lo is not None and hi is not None and lo >= hi:
+                errors.append(f"{where}: min must be less than max")
+            if lo is not None and default < lo or hi is not None and default > hi:
+                errors.append(f"{where}: default {default} is outside [{lo}, {hi}]")
+            if step is not None and step <= 0:
+                errors.append(f"{where}: step must be positive")
+    else:
+        for key in ("min", "max", "step"):
+            if key in spec:
+                errors.append(f"{where}: {key} only applies to float and int")
+        if spatial:
+            errors.append(f"{where}: spatial only applies to float and int")
+
+    if ptype == "bool" and not isinstance(default, bool):
+        errors.append(f"{where}: default must be True or False")
+    if ptype == "enum":
+        raw = spec.get("options")
+        if not isinstance(raw, (list, tuple)) or not raw or not all(isinstance(o, str) for o in raw):
+            errors.append(f"{where}: options must be a non-empty list of strings")
+        elif len(set(raw)) != len(raw):
+            errors.append(f"{where}: options contain duplicates")
+        else:
+            options = tuple(raw)
+            if default not in options:
+                errors.append(f"{where}: default {default!r} is not in options")
+    elif "options" in spec:
+        errors.append(f"{where}: options only applies to enum")
+    if not isinstance(spatial, bool):
+        errors.append(f"{where}: spatial must be True or False")
+    if not isinstance(label, str):
+        errors.append(f"{where}: label must be a string")
+
+    if len(errors) != n_before:
+        return None
+    return ParamSpec(name, ptype, default, lo, hi, step, options, spatial, label)
+
+
+def _validate(module: types.ModuleType, errors: list[str]) -> dict[str, Any]:
+    ns = vars(module)
+    name = ns.get("NAME")
+    if not isinstance(name, str) or not name.strip():
+        errors.append("NAME must be a non-empty string")
+    description = ns.get("DESCRIPTION", "")
+    if not isinstance(description, str):
+        errors.append("DESCRIPTION must be a string")
+
+    inputs = ns.get("INPUTS")
+    if not isinstance(inputs, (list, tuple)) or not all(isinstance(i, str) for i in inputs):
+        errors.append("INPUTS must be a list of names")
+        inputs = []
+    elif len(inputs) > 2:
+        errors.append(f"INPUTS can have at most 2 names, got {len(inputs)}")
+    elif len(set(inputs)) != len(inputs):
+        errors.append("INPUTS names must be distinct")
+
+    output = ns.get("OUTPUT")
+    if output not in OUTPUT_TYPES:
+        errors.append(f"OUTPUT must be one of {list(OUTPUT_TYPES)}, got {output!r}")
+
+    raw_params = ns.get("PARAMS", {})
+    params: dict[str, ParamSpec] = {}
+    if not isinstance(raw_params, dict):
+        errors.append("PARAMS must be a dict")
+    else:
+        for pname, spec in raw_params.items():
+            p = _parse_param(pname, spec, errors)
+            if p is not None:
+                params[pname] = p
+
+    for n in [*inputs, *(raw_params if isinstance(raw_params, dict) else {})]:
+        if not isinstance(n, str) or not n.isidentifier():
+            errors.append(f"{n!r} is not a valid Python identifier")
+        elif n == "ctx":
+            errors.append("'ctx' is reserved and cannot be an input or parameter name")
+    clash = set(inputs) & set(raw_params if isinstance(raw_params, dict) else {})
+    if clash:
+        errors.append(f"names used as both input and parameter: {sorted(clash)}")
+
+    run = ns.get("run")
+    if not callable(run):
+        errors.append("run(...) function is missing")
+    else:
+        sig = inspect.signature(run)
+        kinds = {p.kind for p in sig.parameters.values()}
+        if inspect.Parameter.VAR_POSITIONAL in kinds or inspect.Parameter.VAR_KEYWORD in kinds:
+            errors.append("run must list its arguments explicitly (no *args or **kwargs)")
+        expected = {*inputs, *(raw_params if isinstance(raw_params, dict) else {}), "ctx"}
+        actual = set(sig.parameters)
+        if actual != expected:
+            missing, extra = sorted(expected - actual), sorted(actual - expected)
+            parts = [f"missing {missing}" if missing else "", f"unexpected {extra}" if extra else ""]
+            errors.append("run arguments must be the INPUTS, the PARAMS and ctx: " + "; ".join(p for p in parts if p))
+
+    return dict(name=name, description=description, inputs=tuple(inputs), output=output, params=params, run=run)
+
+
+# --- loading -----------------------------------------------------------------
+
+def load_file(path: str | Path) -> Algorithm | LoadError:
+    path = Path(path)
+    algo_id = path.stem
+    try:
+        source = path.read_bytes()
+    except OSError as e:
+        return LoadError(algo_id, path, f"Cannot read file: {e.strerror}")
+    file_hash = hashlib.sha256(source).hexdigest()
+
+    # Execute exactly the bytes we hashed. Registering in sys.modules lets
+    # dataclasses, pickling etc. work inside algorithm files.
+    module_name = f"imgfx_algorithm_{algo_id}"
+    module = types.ModuleType(module_name)
+    module.__file__ = str(path)
+    sys.modules[module_name] = module
+    try:
+        exec(compile(source, str(path), "exec"), module.__dict__)
+    except Exception as e:
+        sys.modules.pop(module_name, None)
+        return LoadError(algo_id, path, f"{type(e).__name__}: {e}", traceback.format_exc())
+
+    errors: list[str] = []
+    fields = _validate(module, errors)
+    if errors:
+        return LoadError(algo_id, path, "\n".join(errors))
+    return Algorithm(id=algo_id, path=path, file_hash=file_hash, **fields)
+
+
+def default_algorithms_dir() -> Path:
+    env = os.environ.get("IMGFX_ALGORITHMS_DIR")
+    if env:
+        return Path(env)
+    return Path(__file__).resolve().parents[2] / "algorithms"
+
+
+def discover(directory: Path | None = None) -> list[Algorithm | LoadError]:
+    """Load every algorithm file in the directory, sorted by display name."""
+    directory = directory or default_algorithms_dir()
+    results = [load_file(p) for p in sorted(directory.glob("*.py")) if not p.name.startswith("_")]
+    for r in results:
+        if isinstance(r, LoadError):
+            log.error("Algorithm %s failed to load:\n%s", r.path.name, r.details or r.message)
+    return sorted(results, key=lambda r: (r.name if isinstance(r, Algorithm) else r.id).lower())

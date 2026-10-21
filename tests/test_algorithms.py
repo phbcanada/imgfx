@@ -1,0 +1,150 @@
+import hashlib
+import textwrap
+
+import pytest
+
+from imgfx import algorithms
+from imgfx.algorithms import Algorithm, LoadError
+
+GOOD = """
+NAME = "Soft Screen"
+DESCRIPTION = "Screen blend."
+INPUTS = ["base", "overlay"]
+OUTPUT = "rgba"
+PARAMS = {
+    "radius":   {"type": "float", "default": 20.0, "min": 0, "max": 500, "spatial": True},
+    "count":    {"type": "int",   "default": 3,    "min": 1, "max": 10},
+    "enabled":  {"type": "bool",  "default": True},
+    "mode":     {"type": "enum",  "default": "a", "options": ["a", "b"]},
+}
+
+def run(base, overlay, radius, count, enabled, mode, ctx):
+    return base
+"""
+
+
+def write_algo(tmp_path, source, name="algo.py"):
+    path = tmp_path / name
+    path.write_text(textwrap.dedent(source))
+    return path
+
+
+def load(tmp_path, source):
+    return algorithms.load_file(write_algo(tmp_path, source))
+
+
+def test_good_file_loads(tmp_path):
+    path = write_algo(tmp_path, GOOD, "soft_screen.py")
+    a = algorithms.load_file(path)
+    assert isinstance(a, Algorithm), a
+    assert a.id == "soft_screen" and a.name == "Soft Screen" and a.kind == "binary"
+    assert a.inputs == ("base", "overlay") and a.output == "rgba"
+    assert list(a.params) == ["radius", "count", "enabled", "mode"]
+    assert a.params["radius"].spatial and a.params["mode"].options == ("a", "b")
+    assert a.defaults() == {"radius": 20.0, "count": 3, "enabled": True, "mode": "a"}
+    assert a.file_hash == hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_generator_with_no_params(tmp_path):
+    a = load(tmp_path, 'NAME = "G"\nINPUTS = []\nOUTPUT = "scalar"\ndef run(ctx):\n    pass\n')
+    assert isinstance(a, Algorithm) and a.kind == "generator" and a.params == {}
+
+
+@pytest.mark.parametrize(
+    "replace, fragment",
+    [
+        (('NAME = "Soft Screen"', "NAME = 3"), "NAME must be"),
+        (('INPUTS = ["base", "overlay"]', 'INPUTS = ["a", "b", "c"]'), "at most 2"),
+        (('INPUTS = ["base", "overlay"]', 'INPUTS = ["base", "base"]'), "distinct"),
+        (('OUTPUT = "rgba"', 'OUTPUT = "rgbx"'), "OUTPUT must be"),
+        (('"type": "float", "default": 20.0', '"type": "flaot", "default": 20.0'), "type must be"),
+        (('"default": 20.0, "min": 0', '"defualt": 20.0, "min": 0'), "unknown keys"),
+        (('"default": 20.0, "min": 0', '"default": 600.0, "min": 0'), "outside"),
+        (('"default": 3,', '"default": 3.5,'), "must be an int"),
+        (('"default": True}', '"default": 1}'), "True or False"),
+        (('"default": "a"', '"default": "z"'), "not in options"),
+        (('"min": 1, "max": 10', '"min": 10, "max": 1'), "min must be less"),
+        (('"type": "bool",  "default": True', '"type": "bool", "default": True, "spatial": True'), "spatial only"),
+        (("def run(base, overlay, radius, count, enabled, mode, ctx)", "def run(base, overlay, radius, ctx)"), "missing ['count', 'enabled', 'mode']"),
+        (("def run(base, overlay, radius, count, enabled, mode, ctx)", "def run(base, overlay, ctx, **kw)"), "explicitly"),
+        (("def run(", "def walk("), "run(...) function is missing"),
+    ],
+)
+def test_validation_errors(tmp_path, replace, fragment):
+    old, new = replace
+    assert old in GOOD
+    result = load(tmp_path, GOOD.replace(old, new))
+    assert isinstance(result, LoadError)
+    assert fragment in result.message
+
+
+def test_multiple_errors_reported_together(tmp_path):
+    result = load(tmp_path, GOOD.replace('NAME = "Soft Screen"', "NAME = 3").replace('OUTPUT = "rgba"', 'OUTPUT = "x"'))
+    assert "NAME" in result.message and "OUTPUT" in result.message
+
+
+def test_deferred_param_types_are_rejected_clearly(tmp_path):
+    src = GOOD.replace('"type": "bool",  "default": True', '"type": "color", "default": (1, 0, 0)')
+    result = load(tmp_path, src)
+    assert isinstance(result, LoadError) and "not supported yet" in result.message
+
+
+def test_reserved_ctx_name(tmp_path):
+    src = 'NAME = "X"\nINPUTS = ["ctx"]\nOUTPUT = "rgb"\ndef run(ctx):\n    pass\n'
+    assert "reserved" in load(tmp_path, src).message
+
+
+def test_syntax_error_is_a_load_error(tmp_path):
+    result = load(tmp_path, GOOD + "\ndef broken(:\n")
+    assert isinstance(result, LoadError) and "SyntaxError" in result.message
+
+
+def test_exception_at_import_is_a_load_error_with_traceback(tmp_path):
+    result = load(tmp_path, "raise RuntimeError('boom')\n")
+    assert isinstance(result, LoadError) and "boom" in result.message
+    assert "Traceback" in result.details
+
+
+def test_discover_sorts_and_skips_private_files(tmp_path):
+    write_algo(tmp_path, GOOD.replace("Soft Screen", "Zeta"), "z.py")
+    write_algo(tmp_path, GOOD.replace("Soft Screen", "alpha"), "y.py")
+    write_algo(tmp_path, "raise ImportError('nope')", "broken.py")
+    write_algo(tmp_path, "this is not python", "_helper.py")
+    found = algorithms.discover(tmp_path)
+    assert [r.name if isinstance(r, Algorithm) else r.id for r in found] == ["alpha", "broken", "Zeta"]
+
+
+def test_reload_picks_up_changes(tmp_path):
+    path = write_algo(tmp_path, GOOD, "s.py")
+    first = algorithms.load_file(path)
+    path.write_text(textwrap.dedent(GOOD).replace("Soft Screen", "Changed"))
+    second = algorithms.load_file(path)
+    assert second.name == "Changed" and second.file_hash != first.file_hash
+
+
+@pytest.mark.parametrize(
+    "spec, value, expected",
+    [
+        ({"type": "float", "default": 0.0, "min": -1, "max": 1}, 5, 1.0),
+        ({"type": "int", "default": 0, "min": -100, "max": 100}, 12.6, 13),
+        ({"type": "int", "default": 0}, -1e6, -1000000),
+        ({"type": "bool", "default": False}, 1, True),
+        ({"type": "enum", "default": "a", "options": ["a", "b"]}, "b", "b"),
+    ],
+)
+def test_param_coerce(spec, value, expected):
+    p = algorithms._parse_param("p", spec, errors := [])
+    assert not errors
+    result = p.coerce(value)
+    assert result == expected and type(result) is type(expected)
+
+
+def test_enum_coerce_rejects_unknown():
+    p = algorithms._parse_param("p", {"type": "enum", "default": "a", "options": ["a"]}, [])
+    with pytest.raises(ValueError):
+        p.coerce("b")
+
+
+def test_repo_algorithms_all_load():
+    for r in algorithms.discover():
+        assert isinstance(r, Algorithm), f"{r.path.name}: {r.message}"
