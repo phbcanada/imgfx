@@ -70,6 +70,48 @@ def test_transparent_areas_do_not_darken_their_neighbours(lighting):
     assert gain[95:].max() == pytest.approx(gain[:20].mean(), rel=1e-3)
 
 
+def grey_ramp(stops_lo=-10, stops_hi=4, n=500):
+    """Grey levels from 2**stops_lo to 2**stops_hi times mid grey, one per column."""
+    levels = 0.18 * np.exp2(np.linspace(stops_lo, stops_hi, n, dtype=np.float32))
+    return np.repeat(levels[None, :, None], 3, axis=2).repeat(4, axis=0)
+
+
+@pytest.mark.parametrize("contrast", [100, -100])
+def test_contrast_keeps_mid_grey_and_tone_order(lighting, contrast):
+    img = grey_ramp()
+    out = run(lighting, img, contrast=contrast)[0, :, 1]
+    assert np.all(np.diff(out) > 0), "tone curve must never reverse"
+    mid = np.full((4, 4, 3), 0.18, np.float32)
+    np.testing.assert_allclose(run(lighting, mid, contrast=contrast), mid, rtol=1e-5)
+
+
+def test_positive_contrast_spreads_tones_around_mid_grey(lighting):
+    img = grey_ramp()
+    stops_in = np.log2(img[0, :, 1] / 0.18)
+    stops_out = np.log2(run(lighting, img, contrast=100)[0, :, 1] / 0.18)
+    push = stops_out - stops_in
+    two_up, two_down = np.argmin(abs(stops_in - 2)), np.argmin(abs(stops_in + 2))
+    assert push[two_up] > 0.5 and push[two_down] < -0.5
+    # Far from mid grey the push fades: deep blacks are not crushed further.
+    assert abs(push[0]) < abs(push[two_down])
+
+
+def test_negative_contrast_pulls_tones_toward_mid_grey(lighting):
+    img = grey_ramp()
+    stops_in = np.log2(img[0, :, 1] / 0.18)
+    stops_out = np.log2(run(lighting, img, contrast=-100)[0, :, 1] / 0.18)
+    two_up = np.argmin(abs(stops_in - 2))
+    assert 0 < stops_out[two_up] < stops_in[two_up]
+
+
+def test_contrast_ignores_partial_transparency(lighting):
+    rgb = two_tone()
+    opaque = run(lighting, with_alpha(rgb, 1.0), contrast=70)
+    faint = run(lighting, with_alpha(rgb, 0.4), contrast=70)
+    np.testing.assert_allclose(faint[..., :3] / 0.4, opaque[..., :3], rtol=1e-4)
+    np.testing.assert_array_equal(faint[..., 3], np.float32(0.4))
+
+
 def test_scalar_input_is_rejected(lighting):
     from imgfx.pipeline import AlgorithmError
 

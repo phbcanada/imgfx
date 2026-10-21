@@ -1,10 +1,11 @@
-"""Exposure, Shadows and Highlights, loosely modelled on Lightroom's Light panel.
+"""Exposure, Contrast, Highlights and Shadows, loosely modelled on Lightroom's Light panel.
 
-Exposure is a plain multiply by 2**stops. Shadows and Highlights are local:
-the gain for each pixel depends on the brightness of its surroundings (an
-edge-preserving blur of log luminance), not of the pixel alone, so fine
-detail and local contrast survive. Gains multiply RGB, which keeps hue and
-saturation.
+Applied in Lightroom's order. Exposure is a plain multiply by 2**stops.
+Contrast is a global S-curve in stops around mid grey. Highlights and
+Shadows are local: the gain for each pixel depends on the brightness of its
+surroundings (an edge-preserving blur of log luminance), not of the pixel
+alone, so fine detail and local contrast survive. Every adjustment is a
+gain that multiplies RGB, which keeps hue and saturation.
 
 The constants below are the knobs to experiment with: edit, save, Ctrl+R.
 """
@@ -13,16 +14,19 @@ import numpy as np
 from scipy.ndimage import uniform_filter
 
 NAME = "Lighting"
-DESCRIPTION = "Exposure, Shadows and Highlights, loosely modelled on Lightroom's Light panel."
+DESCRIPTION = "Exposure, Contrast, Highlights and Shadows, loosely modelled on Lightroom's Light panel."
 INPUTS = ["image"]
 OUTPUT = "same"
 PARAMS = {
     "exposure":   {"type": "float", "default": 0.0, "min": -5.0, "max": 5.0, "step": 0.01},
-    "shadows":    {"type": "int",   "default": 0,   "min": -100, "max": 100},
+    "contrast":   {"type": "int",   "default": 0,   "min": -100, "max": 100},
     "highlights": {"type": "int",   "default": 0,   "min": -100, "max": 100},
+    "shadows":    {"type": "int",   "default": 0,   "min": -100, "max": 100},
 }
 
 MID_GREY = 0.18          # tones are measured in stops from here
+CONTRAST_STRENGTH = 0.6  # slope change at contrast = ±100 (must stay below 1 so the curve never reverses)
+CONTRAST_RANGE = 3.0     # stops from mid grey where contrast pushes hardest; it fades beyond
 SHADOW_STOPS = 2.0       # gain at shadows = ±100 where the shadow mask is 1
 HIGHLIGHT_STOPS = 2.0    # gain at highlights = ±100 where the highlight mask is 1
 SHADOW_RANGE = 4.0       # stops below mid grey where the shadow mask reaches 1
@@ -31,14 +35,14 @@ RADIUS = 0.01            # neighbourhood radius as a fraction of the long side
 EDGE = 0.25              # guided-filter epsilon in stops²: smaller keeps edges sharper
 
 
-def run(image, exposure, shadows, highlights, ctx):
+def run(image, exposure, contrast, highlights, shadows, ctx):
     if image.ndim != 3:
         raise ValueError("Lighting needs an rgb or rgba image, not a scalar mask")
     out = image.astype(np.float32, copy=True)  # alpha, if any, is carried over unchanged
     rgb = out[..., :3]
     # Gains multiply premultiplied colour directly: scaling commutes with premultiplying.
     rgb *= np.float32(2.0 ** exposure)
-    if shadows == 0 and highlights == 0:
+    if contrast == 0 and shadows == 0 and highlights == 0:
         return out
 
     alpha = out[..., 3] if out.shape[2] == 4 else None
@@ -48,6 +52,19 @@ def run(image, exposure, shadows, highlights, ctx):
         lum = np.divide(lum, alpha, out=np.zeros_like(lum), where=alpha > 0)
     log_lum = np.log2(np.maximum(lum, np.float32(2.0 ** -16)))
     del lum
+
+    if contrast != 0:
+        # Per-pixel S-curve in stops: d -> d + s·d / (1 + (d/R)²). Mid grey is
+        # fixed, the push peaks R stops out, and the extremes are left alone.
+        d = log_lum - np.float32(np.log2(MID_GREY))
+        s = np.float32(contrast / 100 * CONTRAST_STRENGTH)
+        gain = s * d / (1 + (d / np.float32(CONTRAST_RANGE)) ** 2)
+        rgb *= np.exp2(gain)[..., None]
+        log_lum += gain  # a uniform gain shifts log luminance by the same amount
+        del d, gain
+    if shadows == 0 and highlights == 0:
+        return out
+
     radius = max(1, round(RADIUS * max(ctx.width, ctx.height)))
     # Weighting by alpha keeps transparent areas from darkening their neighbours.
     base = _guided_filter(log_lum, radius, EDGE, weight=alpha)
