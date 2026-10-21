@@ -15,8 +15,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from imgfx.algorithms import Algorithm, discover
 from imgfx.gui.console import Console
 from imgfx.gui.display import to_qimage
+from imgfx.gui.operator_panel import OperatorPanel
+from imgfx.gui.preview import PreviewController
 from imgfx.gui.source_slot import SourceSlot
 from imgfx.gui.viewer import Viewer
 from imgfx.io import RAW_EXTENSIONS, ImageLoadError
@@ -90,15 +93,17 @@ class MainWindow(QMainWindow):
         left_layout.addWidget(self.source_a, 1)
         left_layout.addWidget(self.source_b, 1)
 
-        # Center: operator and parameters (milestone 2)
+        # Center: operator and parameters
+        self.operator_panel = OperatorPanel()
+        self.operator_panel.changed.connect(self._request_render)
         center = QWidget()
         center_layout = QVBoxLayout(center)
         center_layout.addWidget(_heading("Operator"))
-        placeholder = QLabel("No operator yet.\n\nThe algorithm list and its parameters appear here in milestone 2.")
-        placeholder.setWordWrap(True)
-        placeholder.setStyleSheet("color: #888;")
-        center_layout.addWidget(placeholder)
-        center_layout.addStretch(1)
+        center_layout.addWidget(self.operator_panel, 1)
+
+        self.preview = PreviewController(self)
+        self.preview.result_ready.connect(self._on_rendered)
+        self.preview.failed.connect(self.operator_panel.show_error)
 
         # Right: result
         self.viewer = Viewer()
@@ -141,12 +146,17 @@ class MainWindow(QMainWindow):
 
         self._build_menus()
         self.resize(1600, 950)
+        self.reload_algorithms()
 
     def _build_menus(self) -> None:
         file_menu = self.menuBar().addMenu("&File")
         open_act = QAction("&Open…", self, shortcut=QKeySequence.StandardKey.Open, triggered=self.open_dialog)
         quit_act = QAction("&Quit", self, shortcut=QKeySequence.StandardKey.Quit, triggered=self.close)
+        reload_act = QAction(
+            "&Reload Algorithms", self, shortcut=QKeySequence("Ctrl+R"), triggered=self.reload_algorithms
+        )
         file_menu.addAction(open_act)
+        file_menu.addAction(reload_act)
         file_menu.addSeparator()
         file_menu.addAction(quit_act)
 
@@ -189,11 +199,31 @@ class MainWindow(QMainWindow):
         name = proxy.source.name
         full = f"{proxy.full_width} × {proxy.full_height}"
         self.source_a.set_image(image, f"{name}\n{full}")
-        # Milestone 1 has no operator: the result is source A itself.
+        # Show the source at once (fitted); the operator's result replaces it shortly.
         self.viewer.set_image(image)
         self.canvas_label.setText(f"Canvas: {full}")
         ph, pw = proxy.image.shape[:2]
         self._info_label.setText(f"{proxy.source}  ·  proxy {pw} × {ph}  ·  scale {proxy.scale:.3f}")
+        self._request_render()
+
+    # --- algorithms and preview ---
+
+    def reload_algorithms(self) -> None:
+        results = discover()
+        ok = sum(isinstance(r, Algorithm) for r in results)
+        failed = len(results) - ok
+        log.info("Loaded %d algorithm(s)%s", ok, f", {failed} failed" if failed else "")
+        self.operator_panel.set_algorithms(results)  # emits changed -> re-render
+
+    def _request_render(self) -> None:
+        if self.proxy_a is None:
+            return
+        alg, values = self.operator_panel.current()
+        self.preview.request(alg, [self.proxy_a.image], values, self.proxy_a.scale)
+
+    def _on_rendered(self, result, image: QImage) -> None:
+        self.operator_panel.clear_error()
+        self.viewer.set_image(image, keep_view=True)
 
     def _on_failed(self, request_id: int, path: str, message: str) -> None:
         if request_id != self._request_id:
