@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from imgfx.algorithms import Algorithm, discover
 from imgfx.gui.console import LEVELS as CONSOLE_LEVELS, Console
 from imgfx.gui.display import to_qimage
+from imgfx.gui.histogram import HistogramWidget
 from imgfx.gui.operator_panel import OperatorPanel
 from imgfx.gui.preview import PreviewController
 from imgfx.gui.source_slot import SourceSlot
@@ -98,6 +99,9 @@ class MainWindow(QMainWindow):
         self.operator_panel.changed.connect(self._request_render)
         center = QWidget()
         center_layout = QVBoxLayout(center)
+        self.histogram = HistogramWidget()
+        center_layout.addWidget(self.histogram)
+        center_layout.addSpacing(6)
         center_layout.addWidget(_heading("Operator"))
         center_layout.addWidget(self.operator_panel, 1)
 
@@ -262,8 +266,9 @@ class MainWindow(QMainWindow):
         alg, values = self.operator_panel.current()
         self.preview.request(alg, [self.proxy_a.image], values, self.proxy_a.scale)
 
-    def _on_rendered(self, result, image: QImage) -> None:
+    def _on_rendered(self, result, image: QImage, hist) -> None:
         self.operator_panel.clear_error()
+        self.histogram.set_histogram(hist)
         self.viewer.set_image(image, keep_view=True)
 
     def _on_failed(self, request_id: int, path: str, message: str) -> None:

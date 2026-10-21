@@ -16,7 +16,7 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QImage
 
 from imgfx.algorithms import Algorithm
-from imgfx.gui.display import to_qimage
+from imgfx.gui.display import to_qimage_and_histogram
 from imgfx.pipeline import AlgorithmError, evaluate
 
 log = logging.getLogger(__name__)
@@ -34,7 +34,7 @@ class _Request:
 
 
 class _Signals(QObject):
-    done = Signal(int, object, QImage, float)  # generation, result, display image, seconds
+    done = Signal(int, object, QImage, object, float)  # generation, result, display image, histogram, seconds
     failed = Signal(int, str, str)             # generation, message, details
 
 
@@ -49,17 +49,17 @@ class _RenderTask(QRunnable):
         t0 = time.perf_counter()
         try:
             result = r.inputs[0] if r.alg is None else evaluate(r.alg, r.inputs, r.values, r.scale)
-            image = to_qimage(result)
+            image, hist = to_qimage_and_histogram(result)
         except AlgorithmError as e:
             self.signals.failed.emit(r.generation, str(e), e.details)
         except Exception as e:
             self.signals.failed.emit(r.generation, f"{type(e).__name__}: {e}", traceback.format_exc())
         else:
-            self.signals.done.emit(r.generation, result, image, time.perf_counter() - t0)
+            self.signals.done.emit(r.generation, result, image, hist, time.perf_counter() - t0)
 
 
 class PreviewController(QObject):
-    result_ready = Signal(object, QImage)  # result array, display image
+    result_ready = Signal(object, QImage, object)  # result array, display image, 3×256 histogram
     failed = Signal(str)                   # short message (details go to the log)
 
     def __init__(self, parent=None):
@@ -90,13 +90,13 @@ class PreviewController(QObject):
         if self._pending is not None and not self._timer.isActive():
             self._start()
 
-    def _on_done(self, generation: int, result: np.ndarray, image: QImage, seconds: float) -> None:
+    def _on_done(self, generation: int, result: np.ndarray, image: QImage, hist: np.ndarray, seconds: float) -> None:
         self._finish()
         if generation != self._generation:
             log.debug("Dropped outdated preview (%.0f ms)", seconds * 1000)
             return
         log.debug("Preview rendered in %.0f ms", seconds * 1000)
-        self.result_ready.emit(result, image)
+        self.result_ready.emit(result, image, hist)
 
     def _on_failed(self, generation: int, message: str, details: str) -> None:
         self._finish()
