@@ -7,6 +7,15 @@ import sys
 from imgfx.proxy import DEFAULT_MAX_LONG_SIDE
 
 
+def _setup_logging() -> None:
+    """Terminal gets INFO and up; the in-window console also gets imgfx DEBUG."""
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    for handler in logging.getLogger().handlers:
+        handler.setLevel(logging.INFO)
+    logging.getLogger("imgfx").setLevel(logging.DEBUG)
+    logging.captureWarnings(True)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="imgfx", description="Experimental image manipulation tool.")
     parser.add_argument("image", nargs="?", help="image file to open as source A")
@@ -17,7 +26,7 @@ def main(argv: list[str] | None = None) -> int:
         help=f"long side of preview proxies in pixels (default {DEFAULT_MAX_LONG_SIDE})",
     )
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    _setup_logging()
 
     from PySide6.QtWidgets import QApplication
 

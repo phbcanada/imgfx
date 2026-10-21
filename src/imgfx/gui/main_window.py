@@ -1,5 +1,6 @@
 """Main window: sources (left), operator settings (center), result viewer (right)."""
 
+import logging
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
@@ -14,11 +15,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from imgfx.gui.console import Console
 from imgfx.gui.display import to_qimage
 from imgfx.gui.source_slot import SourceSlot
 from imgfx.gui.viewer import Viewer
-from imgfx.io import RAW_EXTENSIONS
+from imgfx.io import RAW_EXTENSIONS, ImageLoadError
 from imgfx.proxy import DEFAULT_MAX_LONG_SIDE, Proxy, get_proxy
+
+log = logging.getLogger(__name__)
 
 _RAW_PATTERNS = " ".join(f"*{ext} *{ext.upper()}" for ext in sorted(RAW_EXTENSIONS))
 IMAGE_FILTER = (
@@ -45,7 +49,11 @@ class _LoadTask(QRunnable):
         try:
             proxy = get_proxy(self.path, self.max_long_side)
             image = to_qimage(proxy.image)
+        except ImageLoadError as e:
+            log.error("%s", e)
+            self.signals.failed.emit(self.request_id, str(self.path), str(e))
         except Exception as e:
+            log.exception("Unexpected error loading %s", self.path)
             self.signals.failed.emit(self.request_id, str(self.path), f"{type(e).__name__}: {e}")
         else:
             self.signals.finished.emit(self.request_id, proxy, image)
@@ -114,7 +122,17 @@ class MainWindow(QMainWindow):
         splitter.setStretchFactor(1, 0)
         splitter.setStretchFactor(2, 1)
         splitter.setSizes([300, 280, 1020])
-        self.setCentralWidget(splitter)
+
+        # Bottom: console spanning the full width
+        self.console = Console()
+        self.console.attach()
+        outer = QSplitter(Qt.Orientation.Vertical)
+        outer.addWidget(splitter)
+        outer.addWidget(self.console)
+        outer.setStretchFactor(0, 1)
+        outer.setStretchFactor(1, 0)
+        outer.setSizes([760, 160])
+        self.setCentralWidget(outer)
 
         self._info_label = QLabel()
         self._zoom_label = QLabel()
@@ -137,6 +155,14 @@ class MainWindow(QMainWindow):
         actual_act = QAction("&Actual Pixels", self, shortcut=QKeySequence("1"), triggered=self.viewer.actual_pixels)
         view_menu.addAction(fit_act)
         view_menu.addAction(actual_act)
+        view_menu.addSeparator()
+        console_act = QAction("Show &Console", self, shortcut=QKeySequence("Ctrl+J"), checkable=True, checked=True)
+        console_act.toggled.connect(self.console.setVisible)
+        view_menu.addAction(console_act)
+
+    def closeEvent(self, event):
+        self.console.detach()
+        super().closeEvent(event)
 
     # --- loading ---
 
@@ -151,11 +177,13 @@ class MainWindow(QMainWindow):
         self._request_id += 1
         self.source_a.set_loading(p.name)
         self.statusBar().showMessage(f"Loading {p}…")
+        log.info("Opening %s", p)
         QThreadPool.globalInstance().start(_LoadTask(self._request_id, p, self._max_long_side, self._signals))
 
     def _on_loaded(self, request_id: int, proxy: Proxy, image: QImage) -> None:
         if request_id != self._request_id:
-            return  # a newer load superseded this one
+            log.debug("Dropped outdated load of %s", proxy.source.name)
+            return
         self.statusBar().clearMessage()
         self.proxy_a = proxy
         name = proxy.source.name

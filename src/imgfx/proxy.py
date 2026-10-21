@@ -11,13 +11,14 @@ import hashlib
 import logging
 import os
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import OpenImageIO as oiio
 
-from imgfx.io import load_image
+from imgfx.io import ImageLoadError, load_image
 
 log = logging.getLogger(__name__)
 
@@ -114,18 +115,33 @@ def get_proxy(
     """Return the proxy for an image file, from the cache if it is current."""
     path = Path(path)
     cache_dir = cache_dir or default_cache_dir()
-    file = cache_dir / f"{cache_key(path, max_long_side)}.npz"
+    try:
+        file = cache_dir / f"{cache_key(path, max_long_side)}.npz"
+    except OSError as e:
+        raise ImageLoadError(f"Cannot open {path}: {e.strerror}") from e
 
+    t0 = time.perf_counter()
     cached = _read_cached(file, path)
     if cached is not None:
+        log.debug("%s: proxy from cache (%s) in %.0f ms", path.name, file.name, (time.perf_counter() - t0) * 1000)
         return cached
 
+    log.info("%s: no cached proxy, decoding full image…", path.name)
     img, info = load_image(path)
+    t1 = time.perf_counter()
+    log.info("%s: decoded %d × %d in %.2f s", path.name, info.width, info.height, t1 - t0)
     small, scale = make_proxy(img, max_long_side)
     del img
+    t2 = time.perf_counter()
     proxy = Proxy(small, scale, info.width, info.height, path)
     try:
         _write_cached(file, proxy)
     except OSError as e:
         log.warning("Could not write proxy cache for %s: %s", path.name, e)
+    t3 = time.perf_counter()
+    h, w = small.shape[:2]
+    log.info(
+        "%s: proxy %d × %d (scale %.3f), downsample %.2f s, cache write %.2f s",
+        path.name, w, h, scale, t2 - t1, t3 - t2,
+    )
     return proxy

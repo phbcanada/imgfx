@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from imgfx import proxy
+from imgfx.io import ImageLoadError
 
 
 @pytest.mark.parametrize(
@@ -93,3 +94,8 @@ def test_corrupt_cache_file_is_rebuilt(tmp_path, big_png):
     (cache / f"{proxy.cache_key(big_png, 150)}.npz").write_bytes(b"garbage")
     p = proxy.get_proxy(big_png, 150, cache)
     assert p.image.shape == (100, 150, 3)
+
+
+def test_get_proxy_missing_file_raises_load_error(tmp_path):
+    with pytest.raises(ImageLoadError, match="Cannot open"):
+        proxy.get_proxy(tmp_path / "missing.png", 150, tmp_path / "cache")
