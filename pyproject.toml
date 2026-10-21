@@ -12,6 +12,7 @@ dependencies = [
     "scipy>=1.11",
     "PySide6>=6.6",
     "OpenImageIO>=2.5",
+    "rawpy>=0.24",
 ]
 
 [project.optional-dependencies]

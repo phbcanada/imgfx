@@ -17,9 +17,15 @@ from PySide6.QtWidgets import (
 from imgfx.gui.display import to_qimage
 from imgfx.gui.source_slot import SourceSlot
 from imgfx.gui.viewer import Viewer
+from imgfx.io import RAW_EXTENSIONS
 from imgfx.proxy import DEFAULT_MAX_LONG_SIDE, Proxy, get_proxy
 
-IMAGE_FILTER = "Images (*.png *.jpg *.jpeg *.tif *.tiff *.exr *.hdr *.bmp *.webp);;All files (*)"
+_RAW_PATTERNS = " ".join(f"*{ext} *{ext.upper()}" for ext in sorted(RAW_EXTENSIONS))
+IMAGE_FILTER = (
+    f"Images (*.png *.jpg *.jpeg *.tif *.tiff *.exr *.hdr *.bmp *.webp {_RAW_PATTERNS});;"
+    f"Camera raw ({_RAW_PATTERNS});;"
+    "All files (*)"
+)
 
 
 class _LoadSignals(QObject):

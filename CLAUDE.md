@@ -64,9 +64,16 @@ When two inputs differ in size, the algorithm receives both unchanged and decide
 ### Color pipeline
 Decode to linear float on load, process in linear, and convert to sRGB only for display and for 8-bit export. Keep this boundary even in early milestones.
 
-- Integer files (8/16-bit PNG, JPEG, TIFF) are decoded with the sRGB curve unless tagged linear. Float files (EXR, float TIFF) are treated as already linear.
+The **working space is linear ProPhoto RGB** (ROMM primaries, D50 white). Every source is converted into it on load. All color math lives in `color.py`.
+
+- Integer files (8/16-bit PNG, JPEG, TIFF) are decoded with the sRGB curve unless tagged linear, then converted from sRGB primaries to ProPhoto (Bradford adaptation D65 → D50).
+- Float files (EXR, float TIFF) are treated as already linear and **assumed to use Rec.709/sRGB primaries**; they are converted to ProPhoto the same way.
+- Camera raw files (NEF and other LibRaw formats) are decoded with `rawpy`, since the PyPI OpenImageIO has no raw reader: as-shot white balance, ProPhoto output, linear 16-bit, no auto-brightening, highlight mode Clip (blown areas become neutral white at 1.0). LibRaw's default crop and the camera orientation are applied.
 - Embedded ICC profiles are not applied yet; they are logged. Full ICC handling is a later addition.
 - Unassociated alpha (PNG, most TIFF) is linearized first, then premultiplied.
+- Display converts ProPhoto → linear sRGB → sRGB curve. Out-of-gamut colors are clipped on screen only.
+- Export: 16-bit TIFF and EXR stay in ProPhoto (TIFF tagged with a ProPhoto ICC profile); 8-bit PNG/JPEG are converted to sRGB.
+- Algorithms must not hard-code Rec.709 luminance weights. `ctx` will expose `ctx.working_space` and `ctx.luminance(rgb)`.
 
 ## GUI layout
 

@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 
 DEFAULT_MAX_LONG_SIDE = 2000
 # Bump when the proxy contents change (filter, color handling, file layout).
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 
 
 @dataclass(frozen=True)
