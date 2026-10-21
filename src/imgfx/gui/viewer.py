@@ -119,9 +119,10 @@ class Viewer(QGraphicsView):
 
     def drawBackground(self, painter, rect):
         super().drawBackground(painter, rect)
-        if not self.has_image():
+        if not self.has_image() or not self._item.pixmap().hasAlphaChannel():
             return
-        target = self.mapFromScene(self._item.sceneBoundingRect()).boundingRect()
+        # Exact (fractional) bounds, so the checkerboard never peeks out at the edges.
+        target = self.viewportTransform().mapRect(self._item.sceneBoundingRect())
         painter.save()
         painter.resetTransform()
         painter.fillRect(target, self._checker)
