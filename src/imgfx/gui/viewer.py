@@ -1,0 +1,128 @@
+"""Zoomable, pannable image viewer."""
+
+from PySide6.QtCore import QEvent, QRectF, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPixmap, QTransform
+from PySide6.QtWidgets import QFrame, QGraphicsPixmapItem, QGraphicsScene, QGraphicsView
+
+
+def _checker_brush(size: int = 8) -> QBrush:
+    pm = QPixmap(2 * size, 2 * size)
+    pm.fill(QColor(90, 90, 90))
+    p = QPainter(pm)
+    p.fillRect(0, 0, size, size, QColor(120, 120, 120))
+    p.fillRect(size, size, size, size, QColor(120, 120, 120))
+    p.end()
+    return QBrush(pm)
+
+
+class Viewer(QGraphicsView):
+    """Shows one image. Wheel or pinch zooms around the cursor, drag pans.
+
+    Zoom is reported as image pixels per physical screen pixel, so 100%
+    means one proxy pixel per device pixel on HiDPI screens too.
+    """
+
+    zoom_changed = Signal(float)
+
+    MIN_ZOOM = 0.01
+    MAX_ZOOM = 64.0
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._scene = QGraphicsScene(self)
+        self.setScene(self._scene)
+        self._item = QGraphicsPixmapItem()
+        self._scene.addItem(self._item)
+        self._fit_mode = True
+        self._checker = _checker_brush()
+
+        self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # The checkerboard is drawn in viewport coordinates, so repaint everything.
+        self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
+        self.setBackgroundBrush(QColor(38, 38, 38))
+        self.setFrameShape(QFrame.Shape.NoFrame)
+
+    # --- content ---
+
+    def set_image(self, image: QImage, keep_view: bool = False) -> None:
+        self._item.setPixmap(QPixmap.fromImage(image))
+        self._scene.setSceneRect(QRectF(self._item.pixmap().rect()))
+        if keep_view and not self._fit_mode:
+            self._update_zoom()
+        else:
+            self.fit()
+
+    def clear(self) -> None:
+        self._item.setPixmap(QPixmap())
+        self.viewport().update()
+
+    def has_image(self) -> bool:
+        return not self._item.pixmap().isNull()
+
+    # --- zoom ---
+
+    def zoom(self) -> float:
+        return self.transform().m11() * self.devicePixelRatioF()
+
+    def fit(self) -> None:
+        self._fit_mode = True
+        if self.has_image():
+            self.fitInView(self._item, Qt.AspectRatioMode.KeepAspectRatio)
+            self._update_zoom()
+
+    def actual_pixels(self) -> None:
+        self._fit_mode = False
+        s = 1.0 / self.devicePixelRatioF()
+        self.setTransform(QTransform.fromScale(s, s))
+        self._update_zoom()
+
+    def _zoom_by(self, factor: float) -> None:
+        if not self.has_image() or factor <= 0:
+            return
+        self._fit_mode = False
+        current = self.zoom()
+        target = min(max(current * factor, self.MIN_ZOOM), self.MAX_ZOOM)
+        f = target / current
+        self.scale(f, f)
+        self._update_zoom()
+
+    def _update_zoom(self) -> None:
+        # Smooth when shrinking; show crisp pixels when magnifying.
+        smooth = self.zoom() < 1.0
+        mode = Qt.TransformationMode.SmoothTransformation if smooth else Qt.TransformationMode.FastTransformation
+        self._item.setTransformationMode(mode)
+        self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, smooth)
+        self.zoom_changed.emit(self.zoom())
+
+    # --- events ---
+
+    def wheelEvent(self, event):
+        dy = event.angleDelta().y()
+        if dy:
+            self._zoom_by(1.0015 ** dy)  # about 1.2× per mouse-wheel notch
+        event.accept()
+
+    def viewportEvent(self, event):
+        if event.type() == QEvent.Type.NativeGesture and event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture:
+            self._zoom_by(1.0 + event.value())
+            return True
+        return super().viewportEvent(event)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._fit_mode:
+            self.fit()
+
+    def drawBackground(self, painter, rect):
+        super().drawBackground(painter, rect)
+        if not self.has_image():
+            return
+        target = self.mapFromScene(self._item.sceneBoundingRect()).boundingRect()
+        painter.save()
+        painter.resetTransform()
+        painter.fillRect(target, self._checker)
+        painter.restore()

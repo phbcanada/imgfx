@@ -1,0 +1,171 @@
+"""Main window: sources (left), operator settings (center), result viewer (right)."""
+
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
+from PySide6.QtGui import QAction, QImage, QKeySequence
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QSplitter,
+    QVBoxLayout,
+    QWidget,
+)
+
+from imgfx.gui.display import to_qimage
+from imgfx.gui.source_slot import SourceSlot
+from imgfx.gui.viewer import Viewer
+from imgfx.proxy import DEFAULT_MAX_LONG_SIDE, Proxy, get_proxy
+
+IMAGE_FILTER = "Images (*.png *.jpg *.jpeg *.tif *.tiff *.exr *.hdr *.bmp *.webp);;All files (*)"
+
+
+class _LoadSignals(QObject):
+    finished = Signal(int, object, QImage)   # request id, Proxy, display image
+    failed = Signal(int, str, str)           # request id, path, message
+
+
+class _LoadTask(QRunnable):
+    def __init__(self, request_id: int, path: Path, max_long_side: int, signals: _LoadSignals):
+        super().__init__()
+        self.request_id = request_id
+        self.path = path
+        self.max_long_side = max_long_side
+        self.signals = signals
+
+    def run(self):
+        try:
+            proxy = get_proxy(self.path, self.max_long_side)
+            image = to_qimage(proxy.image)
+        except Exception as e:
+            self.signals.failed.emit(self.request_id, str(self.path), f"{type(e).__name__}: {e}")
+        else:
+            self.signals.finished.emit(self.request_id, proxy, image)
+
+
+def _heading(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setStyleSheet("font-weight: bold; font-size: 14px;")
+    return label
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, max_long_side: int = DEFAULT_MAX_LONG_SIDE):
+        super().__init__()
+        self.setWindowTitle("imgfx")
+        self._max_long_side = max_long_side
+        self._request_id = 0
+        self._last_dir = ""
+        self.proxy_a: Proxy | None = None
+
+        self._signals = _LoadSignals()
+        self._signals.finished.connect(self._on_loaded)
+        self._signals.failed.connect(self._on_failed)
+
+        # Left: sources
+        self.source_a = SourceSlot("Source A")
+        self.source_a.open_requested.connect(self.open_dialog)
+        self.source_a.file_dropped.connect(self.load_source)
+        self.source_b = SourceSlot("Source B")
+        self.source_b.set_unavailable("Needs a binary operator")
+        left = QWidget()
+        left_layout = QVBoxLayout(left)
+        left_layout.addWidget(_heading("Sources"))
+        left_layout.addWidget(self.source_a, 1)
+        left_layout.addWidget(self.source_b, 1)
+
+        # Center: operator and parameters (milestone 2)
+        center = QWidget()
+        center_layout = QVBoxLayout(center)
+        center_layout.addWidget(_heading("Operator"))
+        placeholder = QLabel("No operator yet.\n\nThe algorithm list and its parameters appear here in milestone 2.")
+        placeholder.setWordWrap(True)
+        placeholder.setStyleSheet("color: #888;")
+        center_layout.addWidget(placeholder)
+        center_layout.addStretch(1)
+
+        # Right: result
+        self.viewer = Viewer()
+        self.viewer.zoom_changed.connect(self._on_zoom)
+        self.canvas_label = QLabel("Canvas: —")
+        header = QHBoxLayout()
+        header.addWidget(_heading("Result"))
+        header.addStretch(1)
+        header.addWidget(self.canvas_label)
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        right_layout.addLayout(header)
+        right_layout.addWidget(self.viewer, 1)
+
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.addWidget(left)
+        splitter.addWidget(center)
+        splitter.addWidget(right)
+        splitter.setChildrenCollapsible(False)
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 0)
+        splitter.setStretchFactor(2, 1)
+        splitter.setSizes([300, 280, 1020])
+        self.setCentralWidget(splitter)
+
+        self._info_label = QLabel()
+        self._zoom_label = QLabel()
+        self.statusBar().addWidget(self._info_label, 1)
+        self.statusBar().addPermanentWidget(self._zoom_label)
+
+        self._build_menus()
+        self.resize(1600, 950)
+
+    def _build_menus(self) -> None:
+        file_menu = self.menuBar().addMenu("&File")
+        open_act = QAction("&Open…", self, shortcut=QKeySequence.StandardKey.Open, triggered=self.open_dialog)
+        quit_act = QAction("&Quit", self, shortcut=QKeySequence.StandardKey.Quit, triggered=self.close)
+        file_menu.addAction(open_act)
+        file_menu.addSeparator()
+        file_menu.addAction(quit_act)
+
+        view_menu = self.menuBar().addMenu("&View")
+        fit_act = QAction("&Fit to Window", self, shortcut=QKeySequence("F"), triggered=self.viewer.fit)
+        actual_act = QAction("&Actual Pixels", self, shortcut=QKeySequence("1"), triggered=self.viewer.actual_pixels)
+        view_menu.addAction(fit_act)
+        view_menu.addAction(actual_act)
+
+    # --- loading ---
+
+    def open_dialog(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Open image", self._last_dir, IMAGE_FILTER)
+        if path:
+            self.load_source(path)
+
+    def load_source(self, path: str) -> None:
+        p = Path(path)
+        self._last_dir = str(p.parent)
+        self._request_id += 1
+        self.source_a.set_loading(p.name)
+        self.statusBar().showMessage(f"Loading {p}…")
+        QThreadPool.globalInstance().start(_LoadTask(self._request_id, p, self._max_long_side, self._signals))
+
+    def _on_loaded(self, request_id: int, proxy: Proxy, image: QImage) -> None:
+        if request_id != self._request_id:
+            return  # a newer load superseded this one
+        self.statusBar().clearMessage()
+        self.proxy_a = proxy
+        name = proxy.source.name
+        full = f"{proxy.full_width} × {proxy.full_height}"
+        self.source_a.set_image(image, f"{name}\n{full}")
+        # Milestone 1 has no operator: the result is source A itself.
+        self.viewer.set_image(image)
+        self.canvas_label.setText(f"Canvas: {full}")
+        ph, pw = proxy.image.shape[:2]
+        self._info_label.setText(f"{proxy.source}  ·  proxy {pw} × {ph}  ·  scale {proxy.scale:.3f}")
+
+    def _on_failed(self, request_id: int, path: str, message: str) -> None:
+        if request_id != self._request_id:
+            return
+        self.statusBar().showMessage(f"Failed to load {path}")
+        self.source_a.set_error(message)
+
+    def _on_zoom(self, zoom: float) -> None:
+        self._zoom_label.setText(f"Zoom {zoom * 100:.0f}%")
