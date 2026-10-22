@@ -69,8 +69,7 @@ class StagePanel(QWidget):
         defaults: dict[str, Any] | None = None,
     ) -> None:
         """Show one stage. `defaults` are what double-clicking a slider resets to."""
-        while self._inputs.rowCount():
-            self._inputs.removeRow(0)
+        self._clear_inputs()
         self._run.hide()
         self._replace.hide()
         if pipeline is None or stage_id is None:
@@ -97,6 +96,17 @@ class StagePanel(QWidget):
         self._fill_inputs(pipeline, stage, alg, algorithms)
         self._params.build(alg, stage.values, defaults)
         self._run.setVisible(not alg.live)
+
+    def _clear_inputs(self) -> None:
+        """Remove the input rows. The widgets are deleted later, not now: this runs from a
+        drop-down's own signal when an input is changed, and deleting that drop-down while
+        Qt is still handling its click crashes (use after free)."""
+        while self._inputs.rowCount():
+            row = self._inputs.takeRow(0)
+            for item in (row.labelItem, row.fieldItem):
+                if item is not None and item.widget() is not None:
+                    item.widget().hide()
+                    item.widget().deleteLater()
 
     def _fill_inputs(self, pipeline: Pipeline, stage: AlgoStage, alg: Algorithm, algorithms) -> None:
         earlier = pipeline.stages[: pipeline.index(stage.id)]
