@@ -188,11 +188,22 @@ class Pipeline:
     def _insert_at(self, after: int | None) -> int:
         return len(self.stages) if after is None else self.index(after) + 1
 
-    def remove(self, stage_id: int) -> None:
-        users = self.users(stage_id)
-        if users:
-            names = ", ".join(str(self.index(u) + 1) for u in users)
-            raise PipelineError(f"stage {self.index(stage_id) + 1} is used by stage {names}")
+    def remove(self, stage_id: int, algorithms: dict[str, Algorithm]) -> None:
+        """Remove a stage. Inputs that used it are reconnected to its first input where
+        that fits, as if the stage were bypassed, and are otherwise left unconnected."""
+        removed = self.stage(stage_id)
+        bypass = removed.inputs[0] if isinstance(removed, AlgoStage) and removed.inputs else None
+        for uid in self.users(stage_id):
+            s = self._algo(uid)
+            alg = algorithms.get(s.algorithm)
+            inputs = []
+            for k, source in enumerate(s.inputs):
+                if source == stage_id:
+                    declared = alg.types[k] if alg is not None and k < len(alg.types) else "any"
+                    fits = bypass is not None and self.compatible(declared, bypass, algorithms)
+                    source = bypass if fits else None
+                inputs.append(source)
+            self._replace(dataclasses.replace(s, inputs=tuple(inputs)))
         del self.stages[self.index(stage_id)]
         if self.output == stage_id:
             self.output = None

@@ -285,7 +285,7 @@ class MainWindow(QMainWindow):
             return
         try:
             i = self.pipeline.index(sid)
-            self.pipeline.remove(sid)
+            self.pipeline.remove(sid, self.algorithms)
         except PipelineError as e:
             self.statusBar().showMessage(str(e), 5000)
             return

@@ -186,7 +186,7 @@ class StageList(QWidget):
         i = pipeline.index(sid) if has else -1
         self._up.setEnabled(has and pipeline.can_move(sid, i - 1))
         self._down.setEnabled(has and pipeline.can_move(sid, i + 1))
-        self._remove.setEnabled(has and not pipeline.users(sid))
+        self._remove.setEnabled(has)
         self._output.setEnabled(has)
         self._pipeline = pipeline
 

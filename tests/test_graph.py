@@ -99,13 +99,25 @@ def test_unconnectable_input_is_none():
     assert p.stage(s).inputs == (None,)
 
 
-def test_remove_refuses_stages_in_use(photo):
-    p, _, _, (f, e, u) = chain(photo)
-    with pytest.raises(PipelineError, match="used by stage 3"):
-        p.remove(e)
-    p.remove(u)
-    p.remove(e)
-    assert [s.id for s in p.stages] == [f]
+def test_remove_reconnects_users(photo):
+    p, found, _, (f, e, u) = chain(photo)
+    g = p.add_algorithm(found["gain"], found, after=f)  # f, g, e, u
+    p.set_input(e, 0, g)
+    p.set_input(u, 0, g)
+    p.remove(g, found)
+    assert [s.id for s in p.stages] == [f, e, u]
+    assert p.stage(e).inputs == (f,) and p.stage(u).inputs == (f, e)
+
+
+def test_remove_leaves_incompatible_inputs_unconnected(photo):
+    p, found, _, (f, e, u) = chain(photo)
+    p.set_output(e)
+    p.remove(e, found)  # edges' input is an image; push wants a scalar there
+    assert [s.id for s in p.stages] == [f, u]
+    assert p.stage(u).inputs == (f, None)
+    assert p.output is None
+    p.remove(f, found)
+    assert p.stage(u).inputs == (None, None)
 
 
 def test_move_keeps_inputs_before_users(photo):
