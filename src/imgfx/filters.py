@@ -3,12 +3,16 @@
 `edge_aware_base` is the fast guided filter used for local tone adjustments: a smooth
 version of a plane (e.g. lightness) that keeps strong edges, computed on a fixed-size
 grid so a proxy and the full render get the same result.
+
+`edge_strength` is the lightness-gradient edge measure shared by Edges and Edge Colors.
 """
 
 from __future__ import annotations
 
 import numpy as np
-from scipy.ndimage import affine_transform, median_filter, uniform_filter
+from scipy.ndimage import affine_transform, gaussian_filter, median_filter, sobel, uniform_filter
+
+from imgfx.color import rgb_to_oklab
 
 
 def edge_aware_base(
@@ -85,3 +89,33 @@ def _guided_coeffs(p, radius, eps, weight=None):
     a = var / (var + np.float32(eps))
     b = mean - a * mean
     return box(a), box(b)
+
+
+MIN_EDGE_SIGMA = 0.5  # pixels at the current scale; below this the blur would do nothing
+
+
+def unpremultiply(image: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
+    """An rgb or rgba image's straight colour and its alpha (None for rgb).
+    Fully transparent pixels get colour 0."""
+    rgb = image[..., :3]
+    if image.shape[2] != 4:
+        return rgb, None
+    alpha = image[..., 3]
+    return np.divide(rgb, alpha[..., None], out=np.zeros_like(rgb), where=alpha[..., None] > 0), alpha
+
+
+def edge_strength(rgb: np.ndarray, alpha: np.ndarray | None, blur: float, strength: float) -> np.ndarray:
+    """Edge strength in 0–1 from the gradient of OKLab lightness, blurred by `blur`
+    (sigma in pixels at the current scale) and normalised so a full black-to-white step
+    reaches 1 at strength 1 at every resolution (see algorithms/edges.py). `rgb` is
+    straight (unpremultiplied) colour; the result is multiplied by `alpha` if given."""
+    lightness = rgb_to_oklab(np.maximum(rgb, 0))[..., 0]
+    sigma = max(blur, MIN_EDGE_SIGMA)
+    smooth = gaussian_filter(lightness, sigma)
+    # Sobel is 8 × the central difference across 3 rows: divide by 8 for a per-pixel slope.
+    gx, gy = sobel(smooth, axis=1) / 8, sobel(smooth, axis=0) / 8
+    out = np.hypot(gx, gy) * np.float32(np.sqrt(2 * np.pi) * sigma * strength)
+    np.clip(out, 0, 1, out=out)
+    if alpha is not None:
+        out *= alpha
+    return out.astype(np.float32)

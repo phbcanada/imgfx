@@ -10,7 +10,7 @@ from imgfx.pipeline import evaluate
 @pytest.fixture(scope="module")
 def algs():
     found = {}
-    for name in ("edges", "distance", "gradient_field", "displace", "mask_merge"):
+    for name in ("edges", "edge_colors", "distance", "gradient_field", "displace", "mask_merge"):
         a = algorithms.load_file(algorithms.default_algorithms_dir() / f"{name}.py")
         assert isinstance(a, algorithms.Algorithm), getattr(a, "message", a)
         found[name] = a
@@ -42,6 +42,20 @@ def test_edges_ignore_transparent_pixels(algs):
     img = np.zeros((40, 40, 4), np.float32)
     img[:, 20:] = (0.5, 0.5, 0.5, 1.0)
     assert run(algs["edges"], [img])[:, :15].max() < 1e-3
+
+
+def test_edge_colors_are_the_image_premultiplied_by_edge_strength(algs):
+    img = np.zeros((40, 40, 4), np.float32)
+    img[:, 20:] = (0.6, 0.3, 0.1, 1.0)
+    img[:, 30:] *= 0.5  # half transparent: same straight colour
+    out = run(algs["edge_colors"], [img], blur=1.5)
+    edges = run(algs["edges"], [img], blur=1.5)
+    assert out.shape == (40, 40, 4)
+    np.testing.assert_allclose(out[..., 3], edges, atol=1e-6)
+    lit = out[..., 3] > 0.05
+    straight = out[..., :3][lit] / out[..., 3][lit][:, None]
+    np.testing.assert_allclose(straight, np.broadcast_to([0.6, 0.3, 0.1], straight.shape), atol=1e-5)
+    assert out[:, 5:15].max() < 1e-3  # flat and transparent: nothing
 
 
 def test_distance_rises_to_one_at_range(algs):
