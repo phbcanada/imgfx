@@ -1,6 +1,6 @@
 """Mask Merge: lay a second image over the first where a mask says so.
 
-The other image is fitted to the canvas (Align), then composited over the base with
+Both images are fitted to the canvas (Align), then the other is composited over the base with
 Porter-Duff "over" on premultiplied colour, its coverage multiplied by the mask and
 Opacity: out = base * (1 - m * other_alpha) + other * m. With an opaque other image
 this is a plain blend by the mask. Softness blurs the mask first (a spatial
@@ -27,6 +27,8 @@ PARAMS = {
 
 
 def run(base, other, mask, opacity, softness, invert, align, ctx):
+    if base.shape[:2] != (ctx.height, ctx.width):
+        base = place(base, ctx.width, ctx.height, align)
     other = place(other, ctx.width, ctx.height, align)
     m = np.clip(mask, 0, 1)
     if softness > 0.3:

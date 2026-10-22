@@ -119,3 +119,11 @@ def test_the_slice_looks_the_same_at_proxy_and_full_resolution(algs):
         tolerance = {"edges": 0.06, "distance": 0.03, "gradient": 1.5, "displace": 0.04}[name]
         assert np.abs(shrunk - b).mean() < tolerance / 4, name
         assert np.percentile(np.abs(shrunk - b), 99) < tolerance * 3, name
+
+
+def test_mask_merge_fits_a_base_of_another_size(algs):
+    base = np.ones((40, 40, 3), np.float32)
+    other = np.zeros((10, 20, 3), np.float32)
+    mask = np.zeros((10, 20), np.float32)
+    out = evaluate(algs["mask_merge"], [base, other, mask], {}, 1.0, canvas=(20, 10))
+    assert out.shape == (10, 20, 3) and out.min() == pytest.approx(1)

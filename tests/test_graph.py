@@ -75,14 +75,14 @@ def test_add_algorithm_wires_nearest_compatible_inputs(photo):
     assert p.output_id() == u
 
 
-def test_second_image_input_prefers_an_unused_stage(photo, tmp_path, write_img):
+def test_first_input_prefers_the_canvas_chain_over_a_second_file(photo, tmp_path, write_img):
     found, _ = algos()
     found["mix"] = make_alg("mix", lambda a, b, ctx: a, ["a", "b"], ["image", "image"])
     p = Pipeline()
     f1 = p.add_file(photo)
     f2 = p.add_file(write_img(tmp_path / "b.png", np.zeros((5, 5, 3), np.uint8)))
     m = p.add_algorithm(found["mix"], found)
-    assert p.stage(m).inputs == (f2, f1)
+    assert p.stage(m).inputs == (f1, f2)
 
 
 def test_add_after_a_stage_inserts_there(photo):

@@ -167,12 +167,18 @@ class Pipeline:
     ) -> int:
         """Add an algorithm stage after stage `after` (default: at the end), wiring each
         input to the nearest compatible earlier stage not already used by another input
-        (or, failing that, the nearest compatible one)."""
+        (or, failing that, the nearest compatible one). The first input passes over
+        secondary files (any file but the canvas file) if something else fits: a second
+        image is usually meant for a later input, as in "merge this into my photo"."""
         at = self._insert_at(after)
         earlier = [s.id for s in reversed(self.stages[:at])]
+        canvas = self.snapshot().canvas_file()
+        secondary = {s.id for s in self.stages if isinstance(s, FileStage) and s.id != (canvas.id if canvas else None)}
         inputs: list[int | None] = []
-        for declared in alg.types:
+        for k, declared in enumerate(alg.types):
             fits = [sid for sid in earlier if self.compatible(declared, sid, algorithms)]
+            if k == 0:
+                fits.sort(key=lambda sid: sid in secondary)  # stable: nearest first within each group
             unused = [sid for sid in fits if sid not in inputs]
             inputs.append(unused[0] if unused else fits[0] if fits else None)
         stage = AlgoStage(self._new_id(), alg.id, dict(values if values is not None else alg.defaults()), tuple(inputs))
@@ -396,9 +402,14 @@ class Evaluator:
 
     def cached(self, snap: Snapshot, stage_id: int) -> StageResult | None:
         """The cached result of a stage, without running or loading anything."""
+        entry = self.cached_entry(snap, stage_id)
+        return entry[1] if entry else None
+
+    def cached_entry(self, snap: Snapshot, stage_id: int) -> tuple[str, StageResult] | None:
+        """(cache key, result) of a stage if cached; the key identifies the result exactly."""
         try:
             canvas = self.canvas(snap, cached_only=True)
-            return self._eval(snap, stage_id, canvas, frozenset(), {}, cached_only=True)[1]
+            return self._eval(snap, stage_id, canvas, frozenset(), {}, cached_only=True)
         except (StageError, NeedsRun, _NotCached):
             return None
 

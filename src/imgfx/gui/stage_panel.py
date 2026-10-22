@@ -1,0 +1,128 @@
+"""Center column: the selected stage's inputs, parameters, Run button and errors."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+
+from imgfx.algorithms import Algorithm
+from imgfx.graph import AlgoStage, FileStage, Pipeline
+from imgfx.gui.param_panel import ParamPanel
+
+
+class StagePanel(QWidget):
+    value_changed = Signal(str, object)        # parameter name, value
+    input_changed = Signal(int, object)        # input index, source stage id or None
+    run_requested = Signal()
+    replace_file_requested = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._title = QLabel()
+        self._title.setStyleSheet("font-weight: bold;")
+        self._description = QLabel()
+        self._description.setWordWrap(True)
+        self._description.setStyleSheet("color: #666;")
+
+        self._inputs_box = QWidget()
+        self._inputs = QFormLayout(self._inputs_box)
+        self._inputs.setContentsMargins(0, 0, 0, 0)
+
+        self._params = ParamPanel()
+        self._params.value_changed.connect(self.value_changed)
+
+        self._run = QPushButton("Run")
+        self._run.setToolTip("This algorithm is slow, so it runs only when asked")
+        self._run.clicked.connect(self.run_requested)
+        self._replace = QPushButton("Replace File…")
+        self._replace.clicked.connect(self.replace_file_requested)
+
+        self._error = QLabel()
+        self._error.setWordWrap(True)
+        self._error.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._error.setStyleSheet("color: #c0392b; background: #fbeaea; padding: 6px; border-radius: 4px;")
+        self._error.hide()
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self._title)
+        layout.addWidget(self._description)
+        layout.addSpacing(6)
+        layout.addWidget(self._inputs_box)
+        layout.addSpacing(6)
+        layout.addWidget(self._params)
+        layout.addWidget(self._run)
+        layout.addWidget(self._replace)
+        layout.addSpacing(8)
+        layout.addWidget(self._error)
+        layout.addStretch(1)
+        self.show_stage(None, None, {})
+
+    def show_stage(
+        self,
+        pipeline: Pipeline | None,
+        stage_id: int | None,
+        algorithms: dict[str, Algorithm],
+        file_info: str = "",
+        defaults: dict[str, Any] | None = None,
+    ) -> None:
+        """Show one stage. `defaults` are what double-clicking a slider resets to."""
+        while self._inputs.rowCount():
+            self._inputs.removeRow(0)
+        self._run.hide()
+        self._replace.hide()
+        if pipeline is None or stage_id is None:
+            self._title.setText("No stage selected")
+            self._description.setText("Add an image file with + File…, then algorithms with + Algorithm.")
+            self._params.build(None, {})
+            return
+        stage = pipeline.stage(stage_id)
+        n = pipeline.index(stage_id) + 1
+        if isinstance(stage, FileStage):
+            self._title.setText(f"{n} · {stage.path.name}")
+            self._description.setText(f"{stage.path}\n{file_info}".strip())
+            self._params.build(None, {})
+            self._replace.show()
+            return
+        alg = algorithms.get(stage.algorithm)
+        if alg is None:
+            self._title.setText(f"{n} · {stage.algorithm}")
+            self._description.setText("This algorithm is not loaded: it is missing or broken (see the console).")
+            self._params.build(None, {})
+            return
+        self._title.setText(f"{n} · {alg.name}")
+        self._description.setText(alg.description)
+        self._fill_inputs(pipeline, stage, alg, algorithms)
+        self._params.build(alg, stage.values, defaults)
+        self._run.setVisible(not alg.live)
+
+    def _fill_inputs(self, pipeline: Pipeline, stage: AlgoStage, alg: Algorithm, algorithms) -> None:
+        earlier = pipeline.stages[: pipeline.index(stage.id)]
+        for i, (name, declared, src) in enumerate(zip(alg.inputs, alg.types, stage.inputs)):
+            combo = QComboBox()
+            combo.addItem("—", None)
+            for n, s in enumerate(earlier, start=1):
+                if pipeline.compatible(declared, s.id, algorithms):
+                    combo.addItem(f"{n} · {_stage_name(s, algorithms)}", s.id)
+            index = combo.findData(src)
+            combo.setCurrentIndex(index if index >= 0 else 0)
+            combo.currentIndexChanged.connect(lambda _=0, c=combo, k=i: self.input_changed.emit(k, c.currentData()))
+            label = QLabel(f"{name} ({declared})")
+            label.setToolTip(f"Accepts {declared}")
+            self._inputs.addRow(label, combo)
+
+    def show_error(self, message: str) -> None:
+        self._error.setText(message)
+        self._error.show()
+
+    def clear_error(self) -> None:
+        self._error.hide()
+
+
+def _stage_name(stage, algorithms) -> str:
+    if isinstance(stage, FileStage):
+        return stage.path.name
+    alg = algorithms.get(stage.algorithm)
+    return alg.name if alg else stage.algorithm
