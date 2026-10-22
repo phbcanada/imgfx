@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 
 DEFAULT_MAX_LONG_SIDE = 2000
 # Bump when the proxy contents change (filter, color handling, file layout).
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 
 
 @dataclass(frozen=True)
@@ -34,6 +34,7 @@ class Proxy:
     full_width: int
     full_height: int
     source: Path
+    referred: str = "scene"  # "display" or "scene" (see imgfx.io.ImageInfo)
 
 
 def proxy_size(width: int, height: int, max_long_side: int) -> tuple[int, int, float]:
@@ -82,7 +83,7 @@ def _read_cached(file: Path, source: Path) -> Proxy | None:
     try:
         with np.load(file) as npz:
             full_w, full_h = (int(v) for v in npz["full_size"])
-            return Proxy(npz["image"], float(npz["scale"]), full_w, full_h, source)
+            return Proxy(npz["image"], float(npz["scale"]), full_w, full_h, source, str(npz["referred"]))
     except FileNotFoundError:
         return None
     except Exception as e:  # truncated or stale file: rebuild
@@ -100,6 +101,7 @@ def _write_cached(file: Path, proxy: Proxy) -> None:
                 image=proxy.image,
                 scale=np.float64(proxy.scale),
                 full_size=np.array([proxy.full_width, proxy.full_height], np.int64),
+                referred=np.array(proxy.referred),
             )
         os.replace(tmp, file)
     except BaseException:
@@ -133,7 +135,7 @@ def get_proxy(
     small, scale = make_proxy(img, max_long_side)
     del img
     t2 = time.perf_counter()
-    proxy = Proxy(small, scale, info.width, info.height, path)
+    proxy = Proxy(small, scale, info.width, info.height, path, info.referred)
     try:
         _write_cached(file, proxy)
     except OSError as e:

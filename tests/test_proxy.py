@@ -99,3 +99,9 @@ def test_corrupt_cache_file_is_rebuilt(tmp_path, big_png):
 def test_get_proxy_missing_file_raises_load_error(tmp_path):
     with pytest.raises(ImageLoadError, match="Cannot open"):
         proxy.get_proxy(tmp_path / "missing.png", 150, tmp_path / "cache")
+
+
+def test_proxy_keeps_the_referred_kind_through_the_cache(tmp_path, big_png):
+    cache = tmp_path / "cache"
+    assert proxy.get_proxy(big_png, 150, cache).referred == "display"
+    assert proxy.get_proxy(big_png, 150, cache).referred == "display"  # from the cache

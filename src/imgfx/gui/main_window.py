@@ -24,6 +24,7 @@ from imgfx.gui.preview import PreviewController
 from imgfx.gui.source_slot import SourceSlot
 from imgfx.gui.viewer import Viewer
 from imgfx.io import RAW_EXTENSIONS, ImageLoadError
+from imgfx.pipeline import SourceInfo
 from imgfx.proxy import DEFAULT_MAX_LONG_SIDE, Proxy, get_proxy
 
 log = logging.getLogger(__name__)
@@ -264,7 +265,8 @@ class MainWindow(QMainWindow):
         if self.proxy_a is None:
             return
         alg, values = self.operator_panel.current()
-        self.preview.request(alg, [self.proxy_a.image], values, self.proxy_a.scale)
+        sources = [SourceInfo(referred=self.proxy_a.referred)]
+        self.preview.request(alg, [self.proxy_a.image], values, self.proxy_a.scale, sources)
 
     def _on_rendered(self, result, image: QImage, hist) -> None:
         self.operator_panel.clear_error()

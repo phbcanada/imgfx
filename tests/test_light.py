@@ -222,3 +222,14 @@ def test_proxy_and_full_res_agree(light):
 def test_scalar_input_is_rejected(light):
     with pytest.raises(AlgorithmError, match="rgb or rgba"):
         run(light, np.ones((10, 10), np.float32))
+
+
+def test_auto_base_look_follows_the_source(light, chart):
+    from imgfx.pipeline import SourceInfo
+
+    display = evaluate(light, [chart], {}, 1.0, [SourceInfo(referred="display")])
+    scene = evaluate(light, [chart], {}, 1.0, [SourceInfo(referred="scene")])
+    unknown = evaluate(light, [chart], {}, 1.0)
+    np.testing.assert_array_equal(display, run(light, chart, base="none"))
+    np.testing.assert_array_equal(scene, run(light, chart, base="adobe"))
+    np.testing.assert_array_equal(unknown, scene)  # no information: treat as raw data

@@ -126,3 +126,15 @@ def test_load_real_raw_file():
     assert img.dtype == np.float32 and img.ndim == 3 and img.shape[2] == 3
     assert (info.height, info.width) == img.shape[:2]
     assert 0.0 <= img.min() and img.max() <= 1.0
+
+
+def test_referred_kind_is_recorded(tmp_path, write_img):
+    _, png = io.load_image(write_img(tmp_path / "a.png", np.full((2, 2, 3), 128, np.uint8)))
+    _, exr = io.load_image(write_img(tmp_path / "a.exr", np.full((2, 2, 3), 0.5, np.float32), fmt=oiio.HALF, unassociated=False))
+    assert png.referred == "display" and exr.referred == "scene"
+
+
+@pytest.mark.skipif(not RAW_SAMPLE, reason="set IMGFX_RAW_SAMPLE to a raw file to run")
+def test_raw_is_scene_referred():
+    _, info = io.load_image(Path(RAW_SAMPLE))
+    assert info.referred == "scene"

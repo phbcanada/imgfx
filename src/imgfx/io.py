@@ -43,6 +43,8 @@ class ImageInfo:
     channels: int          # channels in the returned array: 3 or 4
     colorspace: str        # as tagged in the file, "" if untagged, or "camera raw"
     decoded_srgb: bool     # True if the sRGB curve was removed on load
+    referred: str          # "display" (an already-rendered image, decoded from sRGB) or
+                           # "scene" (raw camera data or linear float: not yet tone mapped)
 
 
 # --- alpha -------------------------------------------------------------------
@@ -143,6 +145,7 @@ def _load_oiio(path: Path) -> tuple[np.ndarray, ImageInfo]:
         channels=img.shape[2],
         colorspace=colorspace,
         decoded_srgb=decode_srgb,
+        referred="display" if decode_srgb else "scene",
     )
     return img, info
 
@@ -182,7 +185,9 @@ def _load_raw(path: Path) -> tuple[np.ndarray, ImageInfo]:
         np.multiply(view[y:y + STRIP_ROWS], np.float32(1 / 65535), out=img[y:y + STRIP_ROWS])
     del rgb16, view
 
-    info = ImageInfo(path=path, width=w, height=h, channels=3, colorspace="camera raw", decoded_srgb=False)
+    info = ImageInfo(
+        path=path, width=w, height=h, channels=3, colorspace="camera raw", decoded_srgb=False, referred="scene"
+    )
     return img, info
 
 

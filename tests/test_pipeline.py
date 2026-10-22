@@ -111,3 +111,18 @@ def test_float64_output_is_converted():
 def test_wrong_number_of_inputs():
     with pytest.raises(AlgorithmError, match="needs 1 input"):
         evaluate(make_alg(lambda image, ctx: image), [IMG, IMG], {}, 1.0)
+
+
+def test_source_info_reaches_ctx():
+    from imgfx.pipeline import SourceInfo
+
+    seen = {}
+
+    def run(image, ctx):
+        seen["sources"] = ctx.sources
+        return image.copy()
+
+    evaluate(make_alg(run), [IMG], {}, 1.0, [SourceInfo(referred="display")])
+    assert seen["sources"] == (SourceInfo(referred="display"),)
+    evaluate(make_alg(run), [IMG], {}, 1.0)
+    assert seen["sources"] == ()

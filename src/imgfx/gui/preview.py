@@ -17,7 +17,7 @@ from PySide6.QtGui import QImage
 
 from imgfx.algorithms import Algorithm
 from imgfx.gui.display import to_qimage_and_histogram
-from imgfx.pipeline import AlgorithmError, evaluate
+from imgfx.pipeline import AlgorithmError, SourceInfo, evaluate
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +31,7 @@ class _Request:
     inputs: list[np.ndarray]
     values: dict[str, Any]
     scale: float
+    sources: list[SourceInfo]
 
 
 class _Signals(QObject):
@@ -48,7 +49,7 @@ class _RenderTask(QRunnable):
         r = self.request
         t0 = time.perf_counter()
         try:
-            result = r.inputs[0] if r.alg is None else evaluate(r.alg, r.inputs, r.values, r.scale)
+            result = r.inputs[0] if r.alg is None else evaluate(r.alg, r.inputs, r.values, r.scale, r.sources)
             image, hist = to_qimage_and_histogram(result)
         except AlgorithmError as e:
             self.signals.failed.emit(r.generation, str(e), e.details)
@@ -73,9 +74,16 @@ class PreviewController(QObject):
         self._timer = QTimer(self, singleShot=True, interval=DEBOUNCE_MS)
         self._timer.timeout.connect(self._start)
 
-    def request(self, alg: Algorithm | None, inputs: list[np.ndarray], values: dict[str, Any], scale: float) -> None:
+    def request(
+        self,
+        alg: Algorithm | None,
+        inputs: list[np.ndarray],
+        values: dict[str, Any],
+        scale: float,
+        sources: list[SourceInfo] | None = None,
+    ) -> None:
         self._generation += 1
-        self._pending = _Request(self._generation, alg, inputs, values, scale)
+        self._pending = _Request(self._generation, alg, inputs, values, scale, list(sources or []))
         self._timer.start()
 
     def _start(self) -> None:

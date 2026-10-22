@@ -31,11 +31,19 @@ class AlgorithmError(Exception):
 
 
 @dataclass(frozen=True)
+class SourceInfo:
+    """What the framework knows about one input, beyond its pixels."""
+    referred: str = "unknown"    # "display" (already rendered, e.g. a JPEG), "scene"
+                                 # (raw or linear float, not yet tone mapped), or "unknown"
+
+
+@dataclass(frozen=True)
 class Context:
     scale: float                 # 1.0 for full res, < 1 for proxies
     width: int                   # canvas size at this scale
     height: int
     working_space: str = field(default=color.WORKING_SPACE)
+    sources: tuple[SourceInfo, ...] = ()  # one per input, in INPUTS order (empty if unknown)
 
     @staticmethod
     def luminance(rgb: np.ndarray) -> np.ndarray:
@@ -78,14 +86,23 @@ def validate_output(result: Any, alg: Algorithm, first_input: np.ndarray) -> np.
     return result
 
 
-def evaluate(alg: Algorithm, inputs: list[np.ndarray], values: dict[str, Any], scale: float) -> np.ndarray:
-    """Run `alg` on `inputs`. The canvas is the size of the first input."""
+def evaluate(
+    alg: Algorithm,
+    inputs: list[np.ndarray],
+    values: dict[str, Any],
+    scale: float,
+    sources: list[SourceInfo] | None = None,
+) -> np.ndarray:
+    """Run `alg` on `inputs`. The canvas is the size of the first input.
+
+    `sources` describes the inputs (see SourceInfo) and reaches the algorithm as ctx.sources.
+    """
     if len(inputs) != len(alg.inputs):
         raise AlgorithmError(f"{alg.name} needs {len(alg.inputs)} input(s), got {len(inputs)}")
     if not inputs:
         raise AlgorithmError(f"{alg.name} is a generator; generators arrive in milestone 4")
     height, width = inputs[0].shape[:2]
-    ctx = Context(scale=scale, width=width, height=height)
+    ctx = Context(scale=scale, width=width, height=height, sources=tuple(sources or ()))
 
     kwargs: dict[str, Any] = {}
     for name, arr in zip(alg.inputs, inputs):

@@ -8,7 +8,8 @@ smooth and hues never shift at any slider setting.
 
 Steps:
 1. Exposure multiplies scene-linear light by 2**stops.
-2. Base look: "adobe" (raw files) applies Adobe's default raw rendering (DNG SDK
+2. Base look ("auto" picks "none" for already-rendered sources such as JPEGs, "adobe"
+   otherwise): "adobe" (raw files) applies Adobe's default raw rendering (DNG SDK
    exposure ramp + ACR3 curve, imgfx.acr3) to each pixel's lightness, and takes the
    chroma Adobe's per-channel rendering would give (its saturation boost) while
    keeping the hue; "none" (JPEGs and other rendered files) leaves the pixel as it is.
@@ -44,7 +45,7 @@ PARAMS = {
     "shadows":    {"type": "int",   "default": 0,   "min": -100, "max": 100},
     "whites":     {"type": "int",   "default": 0,   "min": -100, "max": 100},
     "blacks":     {"type": "int",   "default": 0,   "min": -100, "max": 100},
-    "base":       {"type": "enum",  "default": "adobe", "options": ["adobe", "none"],
+    "base":       {"type": "enum",  "default": "auto", "options": ["auto", "adobe", "none"],
                    "label": "Base look"},
 }
 
@@ -81,6 +82,9 @@ _BASE_LUT_N = 4096
 def run(image, exposure, contrast, highlights, shadows, whites, blacks, base, ctx):
     if image.ndim != 3:
         raise ValueError("Light needs an rgb or rgba image, not a scalar mask")
+    if base == "auto":
+        # An already-rendered image (e.g. a JPEG) has its look; raw data needs one.
+        base = "none" if ctx.sources and ctx.sources[0].referred == "display" else "adobe"
     out = image.astype(np.float32, copy=True)
     rgb = out[..., :3]
     alpha = out[..., 3] if out.shape[2] == 4 else None
