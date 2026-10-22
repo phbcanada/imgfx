@@ -180,11 +180,13 @@ def _load_raw(path: Path) -> tuple[np.ndarray, ImageInfo]:
     view = crop_and_orient(rgb16, sizes)
     h, w = view.shape[:2]
     img = np.empty((h, w, 3), np.float32)
-    # LibRaw's integer sRGB output would clip saturated colours, so it outputs ProPhoto
-    # and we convert to the working space here.
+    # LibRaw's integer sRGB output would clip saturated colours, so it outputs ProPhoto;
+    # we convert to the working space here and compress what falls outside it.
     to_working = np.ascontiguousarray(color.PROPHOTO_TO_WORKING.T)
     for y in range(0, h, STRIP_ROWS):
-        np.matmul(view[y:y + STRIP_ROWS] * np.float32(1 / 65535), to_working, out=img[y:y + STRIP_ROWS])
+        strip = img[y:y + STRIP_ROWS]
+        np.matmul(view[y:y + STRIP_ROWS] * np.float32(1 / 65535), to_working, out=strip)
+        color.compress_gamut(strip, out=strip)
     del rgb16, view
 
     info = ImageInfo(

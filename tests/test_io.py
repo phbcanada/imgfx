@@ -121,7 +121,8 @@ def test_load_real_raw_file():
     img, info = io.load_image(Path(RAW_SAMPLE))
     assert img.dtype == np.float32 and img.ndim == 3 and img.shape[2] == 3
     assert (info.height, info.width) == img.shape[:2]
-    assert 0.0 <= img.min() and img.max() <= 1.0
+    # Gamut compression leaves no negatives; saturated colours may exceed 1 in sRGB.
+    assert img.min() >= -1e-4 and np.isfinite(img).all()
 
 
 def test_referred_kind_is_recorded(tmp_path, write_img):

@@ -120,6 +120,50 @@ def luminance(img: np.ndarray) -> np.ndarray:
     return img[..., :3] @ LUMINANCE_WEIGHTS
 
 
+# --- gamut compression ---------------------------------------------------------
+# The ACES Reference Gamut Compression (Academy Color Encoding System, ACES 1.3,
+# LMT.Academy.ReferenceGamutCompress), reimplemented. Per channel, it measures how far
+# a colour is from the achromatic axis (its largest channel) relative to that axis:
+# 1 at the gamut edge, more than 1 outside. Distances below a threshold are kept;
+# above it they roll smoothly into the edge, reaching it exactly at the limit.
+# Scene-linear values above 1 are fine: only ratios to the largest channel change.
+
+GAMUT_THRESHOLD = (0.815, 0.803, 0.880)  # cyan, magenta, yellow (ACES defaults)
+GAMUT_POWER = 1.2
+# Farthest any colour of the ProPhoto cube (LibRaw's output) lies outside sRGB, rounded
+# up, so every raw colour lands inside the gamut (cyan: ProPhoto's imaginary green).
+PROPHOTO_GAMUT_LIMIT = (1.89, 1.15, 1.16)
+
+
+def _compress_distance(d: np.ndarray, threshold: float, limit: float, power: float) -> np.ndarray:
+    scale = (limit - threshold) / (((1 - threshold) / (limit - threshold)) ** -power - 1) ** (1 / power)
+    n = np.maximum(d - threshold, 0) / np.float32(scale)
+    compressed = threshold + scale * n / (1 + n ** np.float32(power)) ** np.float32(1 / power)
+    return np.where(d < threshold, d, compressed).astype(np.float32)
+
+
+def compress_gamut(
+    rgb: np.ndarray,
+    limit=PROPHOTO_GAMUT_LIMIT,
+    threshold=GAMUT_THRESHOLD,
+    power: float = GAMUT_POWER,
+    out: np.ndarray | None = None,
+) -> np.ndarray:
+    """Bring colours with negative channels softly inside the gamut (...×3, straight colour).
+
+    Colours within `threshold` of the edge are unchanged; colours at `limit` land on it.
+    `out` may be `rgb`.
+    """
+    def block(x):
+        ach = x.max(axis=-1, keepdims=True)
+        mag = np.abs(ach)
+        d = np.divide(ach - x, mag, out=np.zeros_like(x), where=mag > 0)
+        dc = np.stack([_compress_distance(d[..., c], threshold[c], limit[c], power) for c in range(3)], axis=-1)
+        return np.where(dc != d, ach - dc * mag, x)  # untouched channels pass through exactly
+
+    return apply_in_strips(block, rgb, out)
+
+
 # --- OKLab ---------------------------------------------------------------------
 # Björn Ottosson's perceptual space (https://bottosson.github.io/posts/oklab/):
 # L is perceived lightness (0 black, 1 white), a/b are opponent colour axes, so

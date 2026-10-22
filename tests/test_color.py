@@ -89,3 +89,58 @@ def test_oklab_neutral_lightness_is_cube_root_of_luminance():
     lab = color.rgb_to_oklab(grey)
     assert lab[0, 0] == pytest.approx(0.18 ** (1 / 3), abs=1e-5)
     assert abs(lab[0, 1]) < 1e-6 and abs(lab[0, 2]) < 1e-6
+
+
+# --- gamut compression ---------------------------------------------------------
+
+def _prophoto_cube_surface(n=65):
+    g = np.linspace(0, 1, n, dtype=np.float32)
+    a, b = np.meshgrid(g, g)
+    faces = []
+    for fixed in range(3):
+        for v in (0.0, 1.0):
+            p = np.empty((n, n, 3), np.float32)
+            p[..., fixed] = v
+            others = [i for i in range(3) if i != fixed]
+            p[..., others[0]], p[..., others[1]] = a, b
+            faces.append(p.reshape(-1, 3))
+    return np.concatenate(faces)
+
+
+def test_compress_gamut_leaves_colours_inside_the_threshold_alone():
+    rgb = np.random.default_rng(5).uniform(0.25, 1.0, (1000, 3)).astype(np.float32)
+    np.testing.assert_array_equal(color.compress_gamut(rgb), rgb)
+
+
+def test_compress_gamut_brings_every_prophoto_colour_inside():
+    rgb = _prophoto_cube_surface() @ color.PROPHOTO_TO_WORKING.T
+    assert rgb.min() < -0.5
+    out = color.compress_gamut(rgb)
+    assert out.min() >= -1e-5
+    # The largest channel (the achromatic axis) is kept.
+    np.testing.assert_allclose(out.max(axis=1), rgb.max(axis=1), rtol=1e-6)
+
+
+def test_compress_gamut_maps_the_limit_onto_the_edge():
+    lim = color.PROPHOTO_GAMUT_LIMIT[0]
+    out = color.compress_gamut(np.array([[1 - lim, 1.0, 1.0]], np.float32))
+    assert out[0, 0] == pytest.approx(0.0, abs=1e-5)
+
+
+def test_compress_gamut_is_monotone_and_scale_invariant():
+    # From grey towards ProPhoto green, which lies far outside sRGB.
+    t = np.linspace(0, 1, 2001, dtype=np.float32)[:, None]
+    grey = np.full(3, 0.5, np.float32)
+    green = color.PROPHOTO_TO_WORKING @ np.array([0, 1, 0], np.float32)
+    rgb = grey + t * (green - grey)
+    out = color.compress_gamut(rgb)
+    assert np.all(np.diff(out[:, 0]) <= 1e-6) and np.all(np.diff(out[:, 2]) <= 1e-6)
+    np.testing.assert_allclose(color.compress_gamut(rgb * 4), out * 4, rtol=1e-5, atol=1e-6)
+
+
+def test_compress_gamut_in_place_and_black():
+    rgb = np.array([[0, 0, 0], [-0.2, 1.0, 0.5]], np.float32)
+    expected = color.compress_gamut(rgb.copy())
+    color.compress_gamut(rgb, out=rgb)
+    np.testing.assert_array_equal(rgb, expected)
+    np.testing.assert_array_equal(rgb[0], 0)
