@@ -13,7 +13,7 @@ from imgfx.algorithms import Algorithm, LoadError
 from imgfx.graph import AlgoStage, FileStage, Pipeline
 
 THUMB_W, THUMB_H = 72, 54
-BADGE = 18  # side of the output-type badge, in points
+BADGE_W = 18  # width of the output-type badge, in points; it is as tall as a thumbnail
 
 TYPE_TIPS = {
     "rgb": "Output: rgb (colour)",
@@ -27,13 +27,13 @@ TYPE_TIPS = {
 
 
 class TypeBadge(QWidget):
-    """A small glyph for a stage's output type: colour bars for rgb (plus a grey alpha
-    bar for rgba), a grey ramp for scalar, an arrow for vector, a patchwork
+    """A tall strip showing a stage's output type: R, G, B bands from top to bottom for
+    rgb (plus a grey alpha band for rgba), a white-to-black ramp for scalar, an arrow for vector, a patchwork
     for labels."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedSize(BADGE, BADGE)
+        self.setFixedSize(BADGE_W, THUMB_H)
         self.kind = "unknown"
         self.set_type("unknown")
 
@@ -45,7 +45,7 @@ class TypeBadge(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(0.5, 0.5, BADGE - 1, BADGE - 1)
+        r = QRectF(0.5, 0.5, BADGE_W - 1, THUMB_H - 1)
         clip = QPainterPath()
         clip.addRoundedRect(r, 3, 3)
         p.setClipPath(clip)
@@ -54,18 +54,19 @@ class TypeBadge(QWidget):
         k = self.kind
         if k in ("rgb", "rgba", "image"):
             colors = ["#e5484d", "#46a758", "#3e7bfa"] + (["#b0b0b0"] if k == "rgba" else [])
-            w = inner.width() / len(colors)
+            h = inner.height() / len(colors)
             for i, c in enumerate(colors):
                 color = QColor(c)
                 if k == "image":
                     color.setAlpha(150)
-                p.fillRect(QRectF(inner.left() + i * w, inner.top(), w, inner.height()), color)
+                p.fillRect(QRectF(inner.left(), inner.top() + i * h, inner.width(), h), color)
         elif k == "scalar":
-            g = QLinearGradient(inner.topLeft(), inner.topRight())
-            g.setColorAt(0, QColor("black"))
-            g.setColorAt(1, QColor("white"))
+            g = QLinearGradient(inner.topLeft(), inner.bottomLeft())
+            g.setColorAt(0, QColor("white"))
+            g.setColorAt(1, QColor("black"))
             p.fillRect(inner, g)
         elif k == "vector":
+            inner = QRectF(inner.left(), inner.center().y() - inner.width() / 2, inner.width(), inner.width())
             pen = QPen(QColor("#5ccfe6"), 1.6)
             p.setPen(pen)
             a, b = QPointF(inner.left(), inner.bottom()), QPointF(inner.right(), inner.top())
@@ -74,9 +75,13 @@ class TypeBadge(QWidget):
             p.setBrush(QColor("#5ccfe6"))
             p.drawPolygon(QPolygonF([b, b + QPointF(-6, 1), b + QPointF(-1, 6)]))
         elif k == "labels":
-            half = inner.width() / 2
-            for (i, j), c in zip([(0, 0), (1, 0), (0, 1), (1, 1)], ("#f2a03d", "#8e6ad8", "#3fb6a8", "#d9568a")):
-                p.fillRect(QRectF(inner.left() + i * half, inner.top() + j * half, half, half), QColor(c))
+            colors = ("#f2a03d", "#8e6ad8", "#3fb6a8", "#d9568a")
+            rows = 6
+            w, h = inner.width() / 2, inner.height() / rows
+            for j in range(rows):
+                for i in range(2):
+                    c = colors[(j * 2 + i + j // 2) % len(colors)]
+                    p.fillRect(QRectF(inner.left() + i * w, inner.top() + j * h, w, h), QColor(c))
         else:
             p.setPen(QColor("#999"))
             p.drawText(r, Qt.AlignmentFlag.AlignCenter, "?")
@@ -105,7 +110,7 @@ class _Row(QWidget):
         self.badge = TypeBadge()
         layout.addWidget(self.thumb)
         layout.addLayout(text, 1)
-        layout.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addWidget(self.badge)
 
     def set_thumbnail(self, image: QImage | None, note: str) -> None:
         if image is None:
