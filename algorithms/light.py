@@ -37,6 +37,7 @@ from imgfx.color import LUMINANCE_WEIGHTS, oklab_to_rgb, rgb_to_oklab
 from imgfx.filters import edge_aware_base
 
 NAME = "Light"
+CATEGORY = "Finishing"
 DESCRIPTION = "Exposure, contrast, highlights, shadows, whites, blacks on perceptual lightness: hues never shift, colours never clip."
 INPUTS = ["image"]
 OUTPUT = "same"

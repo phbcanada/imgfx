@@ -35,6 +35,7 @@ from scipy.ndimage import affine_transform, median_filter, uniform_filter
 from imgfx.acr3 import DEFAULT_BLACK, acr3, exposure_ramp, exposure_tone, rgb_tone
 
 NAME = "Lighting"
+CATEGORY = "Finishing"
 DESCRIPTION = "Lightroom-style Light panel: exposure, contrast, highlights, shadows, whites, blacks, with a filmic tone map."
 INPUTS = ["image"]
 OUTPUT = "same"
