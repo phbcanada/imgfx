@@ -20,7 +20,8 @@ class OperatorPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._algorithms: dict[str, Algorithm] = {}
-        self._values: dict[str, dict[str, Any]] = {}  # per algorithm id, kept for the session
+        self._values: dict[str, dict[str, Any]] = {}  # per algorithm id, until a new input loads
+        self._referred: str | None = None  # kind of the current input ("display" / "scene"), for defaults
 
         self._combo = QComboBox()
         self._combo.currentIndexChanged.connect(self._on_operator_changed)
@@ -77,10 +78,11 @@ class OperatorPanel(QWidget):
             old = self._values.get(algo_id, {})
             kept = {}
             for name, spec in alg.params.items():
+                default = spec.default_given(self._referred)
                 try:
-                    kept[name] = spec.coerce(old[name]) if name in old else spec.default
+                    kept[name] = spec.coerce(old[name]) if name in old else default
                 except (ValueError, TypeError):
-                    kept[name] = spec.default
+                    kept[name] = default
             self._values[algo_id] = kept
         self._on_operator_changed()
 
@@ -90,6 +92,13 @@ class OperatorPanel(QWidget):
         item.setText(text)
         item.setToolTip(tooltip)
         item.setEnabled(False)
+
+    def reset_for_input(self, referred: str | None) -> None:
+        """A new input image: every operator's parameters go back to their defaults,
+        chosen for this kind of input ("display" or "scene", see ParamSpec.default_for)."""
+        self._referred = referred
+        self._values = {algo_id: alg.defaults(referred) for algo_id, alg in self._algorithms.items()}
+        self._on_operator_changed()
 
     def current(self) -> tuple[Algorithm | None, dict[str, Any]]:
         alg = self._algorithms.get(self._combo.currentData() or _NONE_ID)
@@ -109,7 +118,7 @@ class OperatorPanel(QWidget):
     def _on_operator_changed(self, *_):
         alg, values = self.current()
         self._description.setText(alg.description if alg else "Shows source A unchanged.")
-        self._params.build(alg, values)
+        self._params.build(alg, values, alg.defaults(self._referred) if alg else {})
         self.clear_error()
         self.changed.emit()
 

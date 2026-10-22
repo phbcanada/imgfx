@@ -250,7 +250,8 @@ class MainWindow(QMainWindow):
         self.canvas_label.setText(f"Canvas: {full}")
         ph, pw = proxy.image.shape[:2]
         self._info_label.setText(f"{proxy.source}  ·  proxy {pw} × {ph}  ·  scale {proxy.scale:.3f}")
-        self._request_render()
+        log.info("%s is %s-referred; parameters reset to their defaults for it", name, proxy.referred)
+        self.operator_panel.reset_for_input(proxy.referred)  # emits changed -> re-render
 
     # --- algorithms and preview ---
 

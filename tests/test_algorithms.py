@@ -154,3 +154,27 @@ def test_enum_coerce_rejects_unknown():
 def test_repo_algorithms_all_load():
     for r in algorithms.discover():
         assert isinstance(r, Algorithm), f"{r.path.name}: {r.message}"
+
+
+def test_default_for_selects_a_default_by_source_kind(tmp_path):
+    src = GOOD.replace('"mode":     {"type": "enum",  "default": "a", "options": ["a", "b"]},',
+                       '"mode":     {"type": "enum",  "default": "a", "options": ["a", "b"], "default_for": {"display": "b"}},')
+    alg = load(tmp_path, src)
+    assert isinstance(alg, Algorithm), getattr(alg, "message", alg)
+    assert alg.defaults()["mode"] == "a"
+    assert alg.defaults("scene")["mode"] == "a"
+    assert alg.defaults("display")["mode"] == "b"
+
+
+@pytest.mark.parametrize(
+    "default_for, fragment",
+    [
+        ('{"jpeg": "b"}', "keys must be in"),
+        ('{"display": "z"}', "default_for['display']: default 'z' is not in options"),
+        ('["b"]', "default_for must be a dict"),
+    ],
+)
+def test_default_for_is_validated(tmp_path, default_for, fragment):
+    src = GOOD.replace('"options": ["a", "b"]},', f'"options": ["a", "b"], "default_for": {default_for}}},')
+    result = load(tmp_path, src)
+    assert isinstance(result, LoadError) and fragment in result.message, getattr(result, "message", result)

@@ -40,9 +40,10 @@ class _ParamEditor(QWidget):
 
     changed = Signal(object)
 
-    def __init__(self, spec: ParamSpec, parent=None):
+    def __init__(self, spec: ParamSpec, default: Any = None, parent=None):
         super().__init__(parent)
         self.spec = spec
+        self.default = spec.default if default is None else default  # may depend on the input
         self._slider: _ResetSlider | None = None
         self._value_label: QLabel | None = None
         self._spin: QSpinBox | QDoubleSpinBox | None = None
@@ -74,7 +75,7 @@ class _ParamEditor(QWidget):
             top.addWidget(self._value_label)
             self._slider = _ResetSlider(Qt.Orientation.Horizontal)
             self._slider.setRange(0, self._slider_steps())
-            self._slider.setToolTip(f"Double-click to reset to {self._format(spec.default)}")
+            self._slider.setToolTip(f"Double-click to reset to {self._format(self.default)}")
             self._slider.valueChanged.connect(self._from_slider)
             self._slider.double_clicked.connect(self.reset)
             layout.addWidget(self._slider)
@@ -140,8 +141,8 @@ class _ParamEditor(QWidget):
                 self._combo.setCurrentText(value)
 
     def reset(self) -> None:
-        self.set_value(self.spec.default)
-        self.changed.emit(self.spec.default)
+        self.set_value(self.default)
+        self.changed.emit(self.default)
 
     def _from_slider(self, pos: int) -> None:
         value = self.spec.coerce(self.spec.min + pos * self._unit())
@@ -161,7 +162,9 @@ class ParamPanel(QWidget):
         self._layout.setSpacing(12)
         self._editors: dict[str, _ParamEditor] = {}
 
-    def build(self, alg: Algorithm | None, values: dict[str, Any]) -> None:
+    def build(self, alg: Algorithm | None, values: dict[str, Any], defaults: dict[str, Any] | None = None) -> None:
+        """Editors for `alg`'s parameters showing `values`; `defaults` are what a reset returns to."""
+        defaults = defaults or {}
         while self._layout.count():
             item = self._layout.takeAt(0)
             if item.widget():
@@ -173,8 +176,9 @@ class ParamPanel(QWidget):
             self._layout.addWidget(QLabel("No parameters."))
             return
         for name, spec in alg.params.items():
-            editor = _ParamEditor(spec)
-            editor.set_value(values.get(name, spec.default))
+            default = defaults.get(name, spec.default)
+            editor = _ParamEditor(spec, default)
+            editor.set_value(values.get(name, default))
             editor.changed.connect(lambda v, n=name: self.value_changed.emit(n, v))
             if spec.spatial:
                 editor.setToolTip("Measured in full-resolution pixels")

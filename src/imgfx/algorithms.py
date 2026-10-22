@@ -25,7 +25,9 @@ OUTPUT_TYPES = ("rgb", "rgba", "scalar", "same")
 PARAM_TYPES = ("float", "int", "bool", "enum")
 # In the contract but not implemented until an algorithm needs them.
 DEFERRED_PARAM_TYPES = ("color", "seed")
-_PARAM_KEYS = {"type", "default", "min", "max", "step", "options", "spatial", "label"}
+_PARAM_KEYS = {"type", "default", "default_for", "min", "max", "step", "options", "spatial", "label"}
+# Kinds of first input a parameter can have its own default for (see ParamSpec.default_for).
+SOURCE_KINDS = ("display", "scene")
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,13 @@ class ParamSpec:
     options: tuple[str, ...] = ()
     spatial: bool = False
     label: str = ""
+    # Defaults that depend on the first input: ((kind, value), ...) with kind "display"
+    # (an already-rendered image such as a JPEG) or "scene" (raw or linear float data).
+    default_for: tuple[tuple[str, Any], ...] = ()
+
+    def default_given(self, referred: str | None) -> Any:
+        """The default for a first input of this kind (`default` if none is declared)."""
+        return dict(self.default_for).get(referred, self.default)
 
     @property
     def display_label(self) -> str:
@@ -76,8 +85,9 @@ class Algorithm:
     def kind(self) -> str:
         return ("generator", "unary", "binary")[len(self.inputs)]
 
-    def defaults(self) -> dict[str, Any]:
-        return {name: p.default for name, p in self.params.items()}
+    def defaults(self, referred: str | None = None) -> dict[str, Any]:
+        """Default values; `referred` (the first input's kind) selects any `default_for`."""
+        return {name: p.default_given(referred) for name, p in self.params.items()}
 
 
 @dataclass(frozen=True)
@@ -161,9 +171,25 @@ def _parse_param(name: str, spec: Any, errors: list[str]) -> ParamSpec | None:
     if not isinstance(label, str):
         errors.append(f"{where}: label must be a string")
 
+    default_for = ()
+    raw_for = spec.get("default_for", {})
+    if not isinstance(raw_for, dict):
+        errors.append(f"{where}: default_for must be a dict like {{\"display\": ..., \"scene\": ...}}")
+    else:
+        for kind, value in raw_for.items():
+            if kind not in SOURCE_KINDS:
+                errors.append(f"{where}: default_for keys must be in {list(SOURCE_KINDS)}, got {kind!r}")
+                continue
+            # Check each value exactly as a default would be checked.
+            sub = {k: v for k, v in spec.items() if k != "default_for"} | {"default": value}
+            sub_errors: list[str] = []
+            _parse_param(name, sub, sub_errors)
+            errors.extend(e.replace(where, f"{where}.default_for[{kind!r}]", 1) for e in sub_errors)
+        default_for = tuple(sorted(raw_for.items())) if isinstance(raw_for, dict) else ()
+
     if len(errors) != n_before:
         return None
-    return ParamSpec(name, ptype, default, lo, hi, step, options, spatial, label)
+    return ParamSpec(name, ptype, default, lo, hi, step, options, spatial, label, default_for)
 
 
 def _validate(module: types.ModuleType, errors: list[str]) -> dict[str, Any]:
