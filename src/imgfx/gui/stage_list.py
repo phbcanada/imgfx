@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QAction, QImage, QPixmap
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QAction, QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton, QSizePolicy, QToolButton,
     QVBoxLayout, QWidget,
@@ -13,6 +13,88 @@ from imgfx.algorithms import Algorithm, LoadError
 from imgfx.graph import AlgoStage, FileStage, Pipeline
 
 THUMB_W, THUMB_H = 72, 54
+BADGE = 18  # side of the output-type badge, in points
+
+TYPE_TIPS = {
+    "rgb": "Output: rgb (colour)",
+    "rgba": "Output: rgba (colour with alpha)",
+    "image": "Output: image (rgb or rgba; known once loaded)",
+    "scalar": "Output: scalar (mask, depth, distance)",
+    "vector": "Output: vector field (offsets in pixels)",
+    "labels": "Output: labels (segments)",
+    "unknown": "Output: not known yet",
+}
+
+
+class TypeBadge(QWidget):
+    """A small glyph for a stage's output type: colour bars for rgb (fading over a
+    checkerboard for rgba), a grey ramp for scalar, an arrow for vector, a patchwork
+    for labels."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(BADGE, BADGE)
+        self.kind = "unknown"
+        self.set_type("unknown")
+
+    def set_type(self, kind: str) -> None:
+        self.kind = kind if kind in TYPE_TIPS else "unknown"
+        self.setToolTip(TYPE_TIPS[self.kind])
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(0.5, 0.5, BADGE - 1, BADGE - 1)
+        clip = QPainterPath()
+        clip.addRoundedRect(r, 3, 3)
+        p.setClipPath(clip)
+        p.fillRect(r, QColor("#262626"))
+        inner = r.adjusted(3, 3, -3, -3)
+        k = self.kind
+        if k in ("rgb", "rgba", "image"):
+            if k == "rgba":
+                cell = inner.width() / 4
+                for i in range(4):
+                    for j in range(4):
+                        shade = "#9a9a9a" if (i + j) % 2 else "#5a5a5a"
+                        p.fillRect(QRectF(inner.left() + i * cell, inner.top() + j * cell, cell, cell), QColor(shade))
+            w = inner.width() / 3
+            for i, c in enumerate(("#e5484d", "#46a758", "#3e7bfa")):
+                bar = QRectF(inner.left() + i * w, inner.top(), w, inner.height())
+                if k == "rgba":
+                    g = QLinearGradient(bar.topLeft(), bar.bottomLeft())
+                    g.setColorAt(0, QColor(c))
+                    clear = QColor(c)
+                    clear.setAlpha(0)
+                    g.setColorAt(1, clear)
+                    p.fillRect(bar, g)
+                else:
+                    color = QColor(c)
+                    if k == "image":
+                        color.setAlpha(150)
+                    p.fillRect(bar, color)
+        elif k == "scalar":
+            g = QLinearGradient(inner.topLeft(), inner.topRight())
+            g.setColorAt(0, QColor("black"))
+            g.setColorAt(1, QColor("white"))
+            p.fillRect(inner, g)
+        elif k == "vector":
+            pen = QPen(QColor("#5ccfe6"), 1.6)
+            p.setPen(pen)
+            a, b = QPointF(inner.left(), inner.bottom()), QPointF(inner.right(), inner.top())
+            p.drawLine(a, b - QPointF(1.5, -1.5))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#5ccfe6"))
+            p.drawPolygon(QPolygonF([b, b + QPointF(-6, 1), b + QPointF(-1, 6)]))
+        elif k == "labels":
+            half = inner.width() / 2
+            for (i, j), c in zip([(0, 0), (1, 0), (0, 1), (1, 1)], ("#f2a03d", "#8e6ad8", "#3fb6a8", "#d9568a")):
+                p.fillRect(QRectF(inner.left() + i * half, inner.top() + j * half, half, half), QColor(c))
+        else:
+            p.setPen(QColor("#999"))
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, "?")
+        p.end()
 
 
 class _Row(QWidget):
@@ -34,8 +116,10 @@ class _Row(QWidget):
         text.addStretch(1)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
+        self.badge = TypeBadge()
         layout.addWidget(self.thumb)
         layout.addLayout(text, 1)
+        layout.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignTop)
 
     def set_thumbnail(self, image: QImage | None, note: str) -> None:
         if image is None:
@@ -161,6 +245,7 @@ class StageList(QWidget):
                 row.title.setText(f"{n} · {name}{star}")
                 row.detail.setText(_input_summary(pipeline, stage, alg))
             row.set_thumbnail(thumbs.get(stage.id), notes.get(stage.id, ""))
+            row.badge.set_type(pipeline.produces(stage.id, algorithms))
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, stage.id)
             item.setSizeHint(QSize(0, THUMB_H + 10))
@@ -175,6 +260,12 @@ class StageList(QWidget):
     def set_thumbnails(self, thumbs: dict[int, QImage], notes: dict[int, str]) -> None:
         for sid, row in self._rows.items():
             row.set_thumbnail(thumbs.get(sid), notes.get(sid, ""))
+
+    def set_types(self, types: dict[int, str]) -> None:
+        """Actual output types of evaluated stages (refresh shows the declared ones)."""
+        for sid, kind in types.items():
+            if sid in self._rows:
+                self._rows[sid].badge.set_type(kind)
 
     def current_id(self) -> int | None:
         item = self._list.currentItem()

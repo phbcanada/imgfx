@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QSplitter, QVBoxLayout, QWidget,
 )
 
+from imgfx import fields
 from imgfx.algorithms import Algorithm, discover
 from imgfx.graph import Evaluator, FileStage, NeedsRun, Pipeline, PipelineError, StageCache, StageError
 from imgfx.gui.console import LEVELS as CONSOLE_LEVELS, Console
@@ -344,6 +345,7 @@ class MainWindow(QMainWindow):
             if select is None and self._selected() not in {s.id for s in self.pipeline.stages}:
                 select = self.pipeline.output_id()
             self.stage_list.refresh(self.pipeline, self.algorithms, self._thumbs, self._notes, select)
+            self._update_types()
             self._show_panel()
         self._request()
 
@@ -417,6 +419,17 @@ class MainWindow(QMainWindow):
     def _update_thumbs(self, thumbs: dict) -> None:
         self._thumbs = thumbs
         self.stage_list.set_thumbnails(thumbs, self._notes)
+        self._update_types()
+
+    def _update_types(self) -> None:
+        """Show each evaluated stage's actual output type (e.g. rgb or rgba for a file)."""
+        snap = self.pipeline.snapshot()
+        types = {}
+        for s in snap.stages:
+            cached = self.evaluator.cached(snap, s.id)
+            if cached is not None:
+                types[s.id] = fields.data_type(cached.array)
+        self.stage_list.set_types(types)
 
     def _on_zoom(self, zoom: float) -> None:
         self._zoom_label.setText(f"Zoom {zoom * 100:.0f}%")
