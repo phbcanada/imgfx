@@ -101,7 +101,7 @@ The **working space is linear sRGB / Rec.709 primaries (D65 white)**, chosen so 
 
 - Integer files (8/16-bit PNG, JPEG, TIFF) are decoded with the sRGB curve unless tagged linear.
 - Float files (EXR, float TIFF) are treated as already linear and **assumed to use Rec.709/sRGB primaries**.
-- Camera raw files (NEF and other LibRaw formats) are a convenience path: their quirks never drive design decisions. They are decoded with `rawpy` (the PyPI OpenImageIO has no raw reader): as-shot white balance, linear 16-bit, no auto-brightening, highlight mode Clip (blown areas become neutral white at 1.0), LibRaw's default crop and the camera orientation. LibRaw outputs ProPhoto (its integer sRGB output would clip saturated colours); the loader converts that to linear sRGB with **soft gamut compression**, so very saturated camera colours become slightly less saturated instead of negative.
+- Camera raw files (NEF and other LibRaw formats) are a convenience path: their quirks never drive design decisions. They are decoded with `rawpy` (the PyPI OpenImageIO has no raw reader): as-shot white balance, linear 16-bit, no auto-brightening, highlight mode Clip (blown areas become neutral white at 1.0), LibRaw's default crop and the camera orientation. LibRaw outputs ProPhoto (its integer sRGB output would clip saturated colours); the loader converts that to linear sRGB with **soft gamut compression** (`color.compress_gamut`, a reimplementation of the ACES Reference Gamut Compression, limits set from the ProPhoto cube), so very saturated camera colours become slightly less saturated instead of negative. Colours well inside sRGB are untouched, and saturated colours may still exceed 1 (scene-referred).
 - Embedded ICC profiles are not applied yet; they are logged. Until ICC conversion lands, 16-bit TIFFs should be exported in sRGB (Lightroom's 16-bit default is often ProPhoto, which would show washed out).
 - Unassociated alpha (PNG, most TIFF) is linearized first, then premultiplied.
 - Display applies the sRGB curve to linear sRGB. Out-of-range colors are clipped on screen only.
@@ -182,9 +182,8 @@ samples/              # small low-res test images only
 
 ## Milestones
 
-Implement one at a time. Each one should leave the app runnable. Done: (1) proxy of a single image file; (2) algorithm loader, auto-generated parameter panel, Lighting and Light.
+Implement one at a time. Each one should leave the app runnable. Done: (1) proxy of a single image file; (2) algorithm loader, auto-generated parameter panel, Lighting and Light; (3) linear sRGB working space, with raw gamut compression.
 
-3. **Linear sRGB working space.** Switch `color.py` and `io.py` to linear Rec.709, raw via ProPhoto with soft gamut compression, `acr3.py` converting to ProPhoto internally, Light's gamut handling targeting sRGB. Update tests; check Light against `samples/6291c.jpg` again.
 4. **Stages and fields.** The stage graph and cache, typed `INPUTS` (up to 3), `vector` and `labels` outputs with correct resizing, `ANALYSIS_SIZE`, `LIVE`, the shared proxy scale, `imgfx.align`, the stage-list GUI, and field visualisation. Proven with one vertical slice: *Edges(A) → Distance field → Displace A*, plus a two-file stage (a second image) feeding an operator.
 5. **Extractor and mask toolkit.** About 8–10 classic extractors and mask makers (edges and orientation via the structure tensor, distance fields, skeleton, colour and luminance range masks with soft feathering, texture energy, superpixels and watershed, Voronoi, reaction-diffusion), simple generators (gradients, noise; the canvas rule for generator-only pipelines), and `imgfx.ml` with the first two models (depth, subject matte).
 6. **Consumers.** Distortion (displace, refract from a height field, smear along orientation, swirl/pinch around features), mask-driven merging of two images, pixel sorting within masks or along flow, per-segment operations.

@@ -32,7 +32,7 @@ class SourceSlot(QFrame):
         self._open_btn.clicked.connect(self.open_requested)
         self._gen_btn = QPushButton("Generator ▾")
         self._gen_btn.setEnabled(False)
-        self._gen_btn.setToolTip("Generators arrive in milestone 4")
+        self._gen_btn.setToolTip("Generators arrive in milestone 5")
 
         buttons = QHBoxLayout()
         buttons.addWidget(self._open_btn)

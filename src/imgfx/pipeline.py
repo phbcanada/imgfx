@@ -100,7 +100,7 @@ def evaluate(
     if len(inputs) != len(alg.inputs):
         raise AlgorithmError(f"{alg.name} needs {len(alg.inputs)} input(s), got {len(inputs)}")
     if not inputs:
-        raise AlgorithmError(f"{alg.name} is a generator; generators arrive in milestone 4")
+        raise AlgorithmError(f"{alg.name} is a generator; generators arrive in milestone 5")
     height, width = inputs[0].shape[:2]
     ctx = Context(scale=scale, width=width, height=height, sources=tuple(sources or ()))
 
