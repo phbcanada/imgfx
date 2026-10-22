@@ -19,10 +19,11 @@ Steps:
    L: zero at black (Shadows keeps the black point), and Highlights pulled down keeps
    full strength up to and past white so blown areas are recovered.
 4. Contrast (S-curve about the middle of L), Whites and Blacks are curves on L.
-5. Back to linear ProPhoto RGB through soft gamut compression: chroma near the edge
-   of the gamut (at that lightness and hue) rolls smoothly into it, so there are no
-   creases where a gradient meets the edge. Fully saturated colours lose ~2-3 % chroma.
-   The output is display-referred (0..1).
+5. Back to linear ProPhoto RGB, inside the gamut without changing hue: colours too
+   bright for it are scaled down as a whole (keeping their saturation, as a clipped
+   channel would), and colours too saturated for it get soft chroma compression at
+   constant lightness, rolling smoothly into the edge so gradients don't crease. Fully
+   saturated colours lose ~2-3 % chroma. The output is display-referred (0..1).
 
 The constants below are the knobs to experiment with: edit, save, Ctrl+R.
 """
@@ -56,6 +57,7 @@ HIGHLIGHT_SHIFT = 0.22      # largest change in L at highlights = ±100
 SHADOW_BUMP = (1.5, 3.5)    # peak at L = 0.3
 HIGHLIGHT_BUMP = (3.5, 1.5)  # peak at L = 0.7
 MIN_SLOPE = 0.3             # Shadows + Highlights together never flatten tones more than this
+SHOULDER_START = 0.75       # base "none" with Exposure > 0: lightness above this rolls into white
 BASE_EPS = 0.01             # edge-aware base: lightness edges above ~0.1 are kept
 BASE_RADIUS = 0.015         # neighbourhood radius, fraction of the long side
 
@@ -94,7 +96,7 @@ def run(image, exposure, contrast, highlights, shadows, whites, blacks, base, ct
 
     lab = prophoto_to_oklab(rgb)
     l0 = lab[..., 0].copy()
-    lightness = _base_look(l0, base)
+    lightness = _base_look(l0, base, exposure)
     l_base = lightness.copy()
 
     if highlights or shadows:
@@ -103,7 +105,7 @@ def run(image, exposure, contrast, highlights, shadows, whites, blacks, base, ct
         del smooth
 
     lightness = _curves(lightness, contrast, whites, blacks)
-    np.clip(lightness, 0, 1, out=lightness)
+    np.maximum(lightness, 0, out=lightness)  # past white is left to the gamut step
 
     # Chroma: the base look sets it (see _base_chroma_gain); the sliders' change in L
     # then carries it along partly (lifting noisy shadows with full chroma amplifies
@@ -121,16 +123,31 @@ def run(image, exposure, contrast, highlights, shadows, whites, blacks, base, ct
 
 # --- lightness ------------------------------------------------------------------
 
-def _base_look(l0, base):
+def _base_look(l0, base, exposure):
     """Scene lightness -> displayed lightness. Past white it keeps rising (slope 1),
-    so Highlights can still pull those values back; the final clip is at the end."""
+    so Highlights can still pull those values back; the gamut step brings the rest in."""
     if base == "none":
-        return l0.astype(np.float32, copy=True)
+        return _shoulder(l0, 2.0 ** (max(exposure, 0.0) / 3))
     grid = np.linspace(0, 1, _BASE_LUT_N, dtype=np.float32)
     # Treat each pixel's lightness as that of a grey and run it through Adobe's curve.
     lut = np.cbrt(acr3(exposure_ramp(grid ** 3)))
     inside = np.interp(np.clip(l0, 0, 1) * (_BASE_LUT_N - 1), np.arange(_BASE_LUT_N), lut).astype(np.float32)
     return inside + np.maximum(l0 - 1, 0)
+
+
+def _shoulder(x, white):
+    """For an already-rendered image brightened by Exposure: the image's own white now
+    sits at lightness `white` (> 1). Below SHOULDER_START nothing changes; above it the
+    tones roll smoothly into 1, which `white` reaches exactly: x -> S + (1 - S)(1 - (1 - u)**n)
+    with u = (x - S) / (white - S) and n = (white - S) / (1 - S), so the slope is 1 where the
+    shoulder starts and 0 at white. With white = 1 (Exposure <= 0) it is the identity."""
+    x = x.astype(np.float32, copy=True)
+    if white <= 1:
+        return x
+    start = np.float32(SHOULDER_START)
+    n = np.float32((white - SHOULDER_START) / (1 - SHOULDER_START))
+    u = np.clip((x - start) / np.float32(white - SHOULDER_START), 0, 1)
+    return np.where(x > start, start + (1 - start) * (1 - (1 - u) ** n), x)
 
 
 def _base_chroma_gain(rgb, lab, l0, l_base, base):
@@ -142,7 +159,9 @@ def _base_chroma_gain(rgb, lab, l0, l_base, base):
     Only its chroma is used: lightness and hue stay Light's own. "none": unchanged.
     """
     if base == "none":
-        return np.ones_like(l0)
+        # The shoulder compresses lightness near white; chroma follows (partly) as for the sliders.
+        gain = np.divide(l_base, l0, out=np.ones_like(l0), where=l0 > 1e-4)
+        return np.clip(gain, 0, CHROMA_MAX_GAIN) ** np.float32(CHROMA_FOLLOW)
     grid = np.linspace(0, 1, _BASE_LUT_N, dtype=np.float32)
     table = acr3(exposure_ramp(grid))
     adobe = rgb_tone(np.array(rgb, dtype=np.float32), lambda v: np.interp(v * (_BASE_LUT_N - 1), np.arange(_BASE_LUT_N), table).astype(np.float32))
@@ -283,16 +302,27 @@ def _max_chroma_table():
     return _CMAX_CACHE[GAMUT]
 
 
-def _to_rgb_in_gamut(lab):
-    """OKLab -> linear ProPhoto inside GAMUT, by soft chroma compression at constant
-    lightness and hue (hue never shifts).
+def _scale_into_white(rgb):
+    """Colours brighter than the gamut allows (a channel above 1) are scaled down as a
+    whole until their brightest channel is 1. Scaling linear RGB uniformly keeps hue and
+    saturation exactly (in OKLab it moves straight towards black), so an overexposed
+    red stays red, as a clipped channel would, instead of bleaching towards white."""
+    t = rgb @ PROPHOTO_TO_SRGB.T if GAMUT == "srgb" else rgb
+    peak = t.max(axis=-1)
+    over = peak > 1
+    if over.any():
+        rgb = rgb.copy()
+        rgb[over] /= peak[over, None]
+    return rgb
 
-    Chroma up to GAMUT_KNEE of the maximum available at that lightness and hue is
-    kept; above it, chroma rolls smoothly (tanh) towards the maximum without reaching
-    it, so gradients that run into the gamut edge stay smooth. The maximum comes from
-    a table, refined exactly for colours near the edge (the table's interpolation
-    underestimates it at the gamut's sharp corners, the primaries).
-    """
+
+def _compress_chroma(lab):
+    """Soft chroma compression at constant lightness and hue, for colours too saturated
+    for the gamut (a channel below 0). Chroma up to GAMUT_KNEE of the maximum available at
+    that lightness and hue is kept; above it, chroma rolls smoothly (tanh) towards the
+    maximum without reaching it, so gradients that run into the edge stay smooth. The
+    maximum comes from a table, refined exactly for colours near the edge (interpolation
+    underestimates it at the gamut's sharp corners, the primaries)."""
     L = np.clip(lab[..., 0], 0, 1)
     a, b = lab[..., 1], lab[..., 2]
     c = np.hypot(a, b)
@@ -311,4 +341,16 @@ def _to_rgb_in_gamut(lab):
     scale[(cmax <= 1e-6) & (c > 0)] = 0  # black or white: no colour fits
     lab = lab.copy()
     lab[..., 1:] *= scale[..., None]
-    return oklab_to_prophoto(lab)
+    return lab
+
+
+def _to_rgb_in_gamut(lab):
+    """OKLab -> linear ProPhoto inside GAMUT. Hue never changes.
+
+    Too bright: scale down as a whole (keeps saturation). Too saturated: soft chroma
+    compression at constant lightness. Then once more for brightness, since giving up
+    chroma at constant lightness can lift a channel past 1 near white.
+    """
+    rgb = _scale_into_white(oklab_to_prophoto(lab))
+    rgb = oklab_to_prophoto(_compress_chroma(prophoto_to_oklab(rgb)))
+    return _scale_into_white(rgb)

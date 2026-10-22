@@ -233,3 +233,40 @@ def test_auto_base_look_follows_the_source(light, chart):
     np.testing.assert_array_equal(display, run(light, chart, base="none"))
     np.testing.assert_array_equal(scene, run(light, chart, base="adobe"))
     np.testing.assert_array_equal(unknown, scene)  # no information: treat as raw data
+
+
+# --- Exposure on saturated colours and greys (base "none") ---------------------------
+
+PATCH_XS = [60 + 120 * i for i in range(12)]  # the chart's 12 saturated patches, row 60
+GREY_XS = PATCH_XS                             # the grey steps, row 540
+
+
+@pytest.mark.parametrize("ev", [0.5, 1.0, 2.0])
+def test_exposure_keeps_saturated_colours_coloured_and_alike(light, chart, ev):
+    lab_in = color.prophoto_to_oklab(chart[60, PATCH_XS])
+    lab = color.prophoto_to_oklab(run(light, chart, base="none", exposure=ev)[60, PATCH_XS])
+    kept = np.hypot(lab[:, 1], lab[:, 2]) / np.hypot(lab_in[:, 1], lab_in[:, 2])
+    assert kept.min() > 0.9, "no patch bleaches towards white"
+    assert kept.max() - kept.min() < 0.05, "every hue responds alike"
+    drift = np.degrees(np.abs((np.arctan2(lab[:, 2], lab[:, 1]) - np.arctan2(lab_in[:, 2], lab_in[:, 1]) + np.pi) % (2 * np.pi) - np.pi))
+    assert drift.max() < 0.5
+
+
+def test_exposure_rolls_greys_smoothly_into_white(light, chart):
+    greys = chart[540, GREY_XS, 1]
+    keep = greys > 0  # the last sample point falls on the black "100%" label
+    order = np.argsort(greys[keep])
+    g_in = greys[keep][order]
+    out = run(light, chart, base="none", exposure=1.0)[540, GREY_XS, 1][keep][order]
+    assert np.all(np.diff(out) > 0), "no flat stretch before white"
+    assert out.max() <= 1.0 and out[-1] > 0.95
+    dark = g_in < 0.15
+    np.testing.assert_allclose(out[dark], 2 * g_in[dark], rtol=1e-3)  # below the shoulder: a plain x2
+
+
+def test_shoulder_is_identity_without_positive_exposure(light):
+    g = light.run.__globals__
+    x = np.linspace(0, 1, 101, dtype=np.float32)
+    np.testing.assert_array_equal(g["_shoulder"](x, 1.0), x)
+    y = g["_shoulder"](np.linspace(0, 2 ** (1 / 3), 501, dtype=np.float32), 2 ** (1 / 3))
+    assert np.all(np.diff(y) > 0) and y[-1] == pytest.approx(1.0, abs=1e-6)
