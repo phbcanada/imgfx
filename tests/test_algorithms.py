@@ -212,3 +212,23 @@ def test_field_outputs_are_accepted(tmp_path, output):
 def test_output_same_needs_a_typed_first_input(tmp_path):
     a = load(tmp_path, 'NAME = "F"\nINPUTS = {"x": "any"}\nOUTPUT = "same"\ndef run(x, ctx):\n    pass\n')
     assert isinstance(a, LoadError) and "typed first input" in a.message
+
+
+def test_seed_params(tmp_path):
+    src = GOOD.replace('"type": "bool",  "default": True', '"type": "seed", "default": 7')
+    a = load(tmp_path, src)
+    assert isinstance(a, Algorithm), a
+    spec = a.params["enabled"]
+    assert spec.type == "seed" and spec.default == 7
+    assert spec.coerce(12.4) == 12 and spec.coerce(-5) == 0 and spec.coerce(2**40) == algorithms.SEED_MAX
+
+
+@pytest.mark.parametrize("spec", [
+    '"type": "seed", "default": -1',
+    '"type": "seed", "default": 1.5',
+    '"type": "seed", "default": 1, "min": 0',
+    '"type": "seed", "default": 1, "spatial": True',
+])
+def test_bad_seed_params(tmp_path, spec):
+    result = load(tmp_path, GOOD.replace('"type": "bool",  "default": True', spec))
+    assert isinstance(result, LoadError)

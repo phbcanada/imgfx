@@ -277,11 +277,9 @@ def test_algorithm_errors_become_stage_errors(photo, tmp_path):
     assert info.value.stage_id == b and "Traceback" in info.value.details
 
 
-def test_missing_algorithm_and_missing_canvas(photo, tmp_path):
+def test_missing_algorithm(photo, tmp_path):
     found, _ = algos()
     p = Pipeline()
-    with pytest.raises(StageError, match="Add an image file first"):
-        evaluator(found, tmp_path).canvas(p.snapshot())
     p.add_file(photo)
     p.stages.append(AlgoStage(99, "gone", {}, (p.stages[0].id,)))
     with pytest.raises(StageError, match="not loaded"):
@@ -313,3 +311,45 @@ def test_cache_drops_least_recently_used_beyond_budget():
         if k == "b":
             cache.get("a")  # a is now more recent than b
     assert cache.get("b") is None and cache.get("a") is not None and cache.get("c") is not None
+
+
+# --- canvas without file stages -------------------------------------------------------
+
+def test_generator_canvas_without_files(tmp_path):
+    def ramp(ctx):
+        return np.tile(np.linspace(0, 1, ctx.width, dtype=np.float32), (ctx.height, 1))
+
+    found = {"ramp": make_alg("ramp", ramp, output="scalar")}
+    p = Pipeline()
+    p.set_canvas_size(4000, 1000)
+    g = p.add_algorithm(found["ramp"], found)
+    ev = Evaluator(found, StageCache(), max_long_side=200, cache_dir=tmp_path)
+    c = ev.canvas(p.snapshot())
+    assert (c.full_width, c.full_height, c.width, c.height) == (4000, 1000, 200, 50) and c.scale == 0.05
+    r = ev.evaluate(p.snapshot(), g)
+    assert r.array.shape == (50, 200) and r.referred == "unknown"
+
+
+def test_small_canvas_is_not_enlarged(tmp_path):
+    p = Pipeline()
+    p.set_canvas_size(100, 80)
+    c = Evaluator({}, StageCache(), max_long_side=200, cache_dir=tmp_path).canvas(p.snapshot())
+    assert (c.width, c.height, c.scale) == (100, 80, 1.0)
+
+
+def test_file_overrides_canvas_size(photo, tmp_path):
+    p = Pipeline()
+    p.set_canvas_size(500, 500)
+    p.add_file(photo)
+    c = Evaluator({}, StageCache(), max_long_side=200, cache_dir=tmp_path).canvas(p.snapshot())
+    assert (c.full_width, c.full_height) == (40, 30)
+
+
+def test_canvas_size_round_trip_and_default():
+    p = Pipeline()
+    p.set_canvas_size(1234, 567)
+    assert Pipeline.loads(p.dumps()).canvas_size == (1234, 567)
+    old = {"version": 1, "output": None, "stages": []}  # saved before canvas sizes existed
+    assert Pipeline.from_json(old).canvas_size == (2000, 2000)
+    with pytest.raises(PipelineError):
+        p.set_canvas_size(0, 10)

@@ -28,9 +28,11 @@ INPUT_TYPES = (*DATA_TYPES, "image", "any")
 OUTPUT_TYPES = (*DATA_TYPES, "same")
 MAX_INPUTS = 3
 DEFAULT_CATEGORY = "Other"
-PARAM_TYPES = ("float", "int", "bool", "enum")
+PARAM_TYPES = ("float", "int", "bool", "enum", "seed")
 # In the contract but not implemented until an algorithm needs them.
-DEFERRED_PARAM_TYPES = ("color", "seed")
+DEFERRED_PARAM_TYPES = ("color",)
+# A seed is a whole number in this range (fits NumPy's and OpenCV's seeds).
+SEED_MAX = 2**31 - 1
 _PARAM_KEYS = {"type", "default", "default_for", "min", "max", "step", "options", "spatial", "label"}
 # Kinds of first input a parameter can have its own default for (see ParamSpec.default_for).
 SOURCE_KINDS = ("display", "scene")
@@ -67,6 +69,8 @@ class ParamSpec:
             if value not in self.options:
                 raise ValueError(f"{self.name}: {value!r} is not one of {list(self.options)}")
             return value
+        if self.type == "seed":
+            return min(max(int(round(value)), 0), SEED_MAX)
         v = float(value) if self.type == "float" else int(round(value))
         if self.min is not None:
             v = max(v, type(v)(self.min))
@@ -167,6 +171,8 @@ def _parse_param(name: str, spec: Any, errors: list[str]) -> ParamSpec | None:
         if spatial:
             errors.append(f"{where}: spatial only applies to float and int")
 
+    if ptype == "seed" and not (isinstance(default, int) and not isinstance(default, bool) and 0 <= default <= SEED_MAX):
+        errors.append(f"{where}: default must be a whole number from 0 to {SEED_MAX}")
     if ptype == "bool" and not isinstance(default, bool):
         errors.append(f"{where}: default must be True or False")
     if ptype == "enum":

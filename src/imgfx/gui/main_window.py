@@ -3,10 +3,10 @@
 import logging
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QSettings, QSignalBlocker, Qt
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
-    QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QSplitter, QVBoxLayout, QWidget,
+    QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QSpinBox, QSplitter, QVBoxLayout, QWidget,
 )
 
 from imgfx import fields
@@ -86,11 +86,26 @@ class MainWindow(QMainWindow):
         self.viewer.zoom_changed.connect(self._on_zoom)
         self.viewing_label = QLabel()
         self.canvas_label = QLabel("Canvas: —")
+        # Without file stages the canvas size is set here (a file sets it otherwise).
+        self.canvas_edit = QWidget()
+        edit_layout = QHBoxLayout(self.canvas_edit)
+        edit_layout.setContentsMargins(0, 0, 0, 0)
+        self.canvas_w, self.canvas_h = QSpinBox(), QSpinBox()
+        for spin in (self.canvas_w, self.canvas_h):
+            spin.setRange(16, 20000)
+            spin.setKeyboardTracking(False)
+            spin.setToolTip("Full-resolution canvas size, used while there are no file stages")
+            spin.valueChanged.connect(self._on_canvas_size)
+        edit_layout.addWidget(QLabel("Canvas:"))
+        edit_layout.addWidget(self.canvas_w)
+        edit_layout.addWidget(QLabel("×"))
+        edit_layout.addWidget(self.canvas_h)
         header = QHBoxLayout()
         header.addWidget(_heading("Result"))
         header.addWidget(self.viewing_label)
         header.addStretch(1)
         header.addWidget(self.canvas_label)
+        header.addWidget(self.canvas_edit)
         right = QWidget()
         right_layout = QVBoxLayout(right)
         right_layout.addLayout(header)
@@ -328,6 +343,22 @@ class MainWindow(QMainWindow):
             self.pipeline.set_input(sid, index, source)
             self._changed(structure=True)
 
+    def _on_canvas_size(self) -> None:
+        size = (self.canvas_w.value(), self.canvas_h.value())
+        if size != self.pipeline.canvas_size:
+            self.pipeline.set_canvas_size(*size)
+            self._changed()
+
+    def _show_canvas_size(self) -> None:
+        """The editable size without file stages, the canvas file's size (as text) otherwise."""
+        editable = self.pipeline.snapshot().canvas_file() is None
+        self.canvas_edit.setVisible(editable)
+        self.canvas_label.setVisible(not editable)
+        if editable:
+            for spin, v in zip((self.canvas_w, self.canvas_h), self.pipeline.canvas_size):
+                with QSignalBlocker(spin):
+                    spin.setValue(v)
+
     def _on_run(self) -> None:
         sid = self._selected()
         if sid is not None:
@@ -372,6 +403,7 @@ class MainWindow(QMainWindow):
         return sid
 
     def _request(self) -> None:
+        self._show_canvas_size()
         viewed = self._viewed()
         if viewed is None:
             self.viewer.clear()

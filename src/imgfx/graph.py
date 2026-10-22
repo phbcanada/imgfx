@@ -33,6 +33,8 @@ from imgfx.proxy import DEFAULT_MAX_LONG_SIDE, get_proxy
 log = logging.getLogger(__name__)
 
 PIPELINE_VERSION = 1
+# The canvas of a pipeline without file stages, until the user sets one.
+DEFAULT_CANVAS_SIZE = (2000, 2000)
 
 
 class PipelineError(Exception):
@@ -77,6 +79,7 @@ Stage = FileStage | AlgoStage
 class Snapshot:
     stages: tuple[Stage, ...]
     output: int | None
+    canvas_size: tuple[int, int] = DEFAULT_CANVAS_SIZE  # used only when there is no file stage
 
     def index(self, stage_id: int) -> int:
         for i, s in enumerate(self.stages):
@@ -98,12 +101,13 @@ class Pipeline:
     def __init__(self) -> None:
         self.stages: list[Stage] = []
         self.output: int | None = None
+        self.canvas_size: tuple[int, int] = DEFAULT_CANVAS_SIZE  # full-res size without file stages
         self._next_id = 1
 
     # --- reading ---
 
     def snapshot(self) -> Snapshot:
-        return Snapshot(tuple(self.stages), self.output_id())
+        return Snapshot(tuple(self.stages), self.output_id(), self.canvas_size)
 
     def index(self, stage_id: int) -> int:
         return self.snapshot().index(stage_id)
@@ -244,6 +248,12 @@ class Pipeline:
             raise PipelineError(f"stage {self.index(stage_id) + 1} is not a file")
         self._replace(dataclasses.replace(s, path=Path(path)))
 
+    def set_canvas_size(self, width: int, height: int) -> None:
+        """The full-resolution canvas when there is no file stage (a file sets it otherwise)."""
+        if width < 1 or height < 1:
+            raise PipelineError(f"canvas size must be positive, got {width} × {height}")
+        self.canvas_size = (int(width), int(height))
+
     def set_output(self, stage_id: int | None) -> None:
         if stage_id is not None:
             self.index(stage_id)  # must exist
@@ -282,7 +292,8 @@ class Pipeline:
             if isinstance(s, FileStage):
                 return {"id": s.id, "kind": "file", "path": str(s.path)}
             return {"id": s.id, "kind": "algorithm", "algorithm": s.algorithm, "values": s.values, "inputs": list(s.inputs)}
-        return {"version": PIPELINE_VERSION, "stages": [one(s) for s in self.stages], "output": self.output}
+        return {"version": PIPELINE_VERSION, "stages": [one(s) for s in self.stages], "output": self.output,
+                "canvas": list(self.canvas_size)}
 
     @classmethod
     def from_json(cls, data: dict) -> Pipeline:
@@ -300,6 +311,8 @@ class Pipeline:
         if not _valid_order(p.stages):
             raise PipelineError("stages refer to later or missing stages")
         p.output = data.get("output")
+        if "canvas" in data:
+            p.set_canvas_size(*(int(v) for v in data["canvas"]))
         p._next_id = max((s.id for s in p.stages), default=0) + 1
         return p
 
@@ -381,7 +394,8 @@ class Evaluator:
     """Evaluates stages of a snapshot at proxy scale, through the cache.
 
     The first file stage sets the canvas and the scale (its proxy fits `max_long_side`);
-    every other file's proxy is made at that same scale.
+    every other file's proxy is made at that same scale. Without file stages the canvas
+    is the snapshot's `canvas_size`, at the scale that fits `max_long_side`.
     """
 
     def __init__(
@@ -399,7 +413,9 @@ class Evaluator:
     def canvas(self, snap: Snapshot, cached_only: bool = False) -> Canvas:
         first = snap.canvas_file()
         if first is None:
-            raise StageError(-1, "Add an image file first: it sets the canvas size")
+            fw, fh = snap.canvas_size
+            scale = min(1.0, self.max_long_side / max(fw, fh))
+            return Canvas(max(1, round(fw * scale)), max(1, round(fh * scale)), scale, fw, fh)
         _, r = self._file(first, None, cached_only)
         h, w = r.array.shape[:2]
         fw, fh = r.full_size

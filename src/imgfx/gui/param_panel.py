@@ -2,10 +2,12 @@
 
 Numeric parameters with a min and max get a label/value line above a
 full-width slider; double-clicking the slider resets it to its default.
-Numeric parameters without bounds fall back to a spin box.
+Numeric parameters without bounds fall back to a spin box. A seed is a spin box
+with a 🎲 button that picks a new random seed.
 """
 
 import math
+import random
 from typing import Any
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
@@ -17,11 +19,12 @@ from PySide6.QtWidgets import (
     QLabel,
     QSlider,
     QSpinBox,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from imgfx.algorithms import Algorithm, ParamSpec
+from imgfx.algorithms import SEED_MAX, Algorithm, ParamSpec
 
 # Slider resolution for floats without a step.
 _FLOAT_SLIDER_STEPS = 1000
@@ -65,7 +68,20 @@ class _ParamEditor(QWidget):
         top.addStretch(1)
         layout.addLayout(top)
 
-        if spec.type == "enum":
+        if spec.type == "seed":
+            self._spin = QSpinBox()
+            self._spin.setRange(0, SEED_MAX)
+            self._spin.setKeyboardTracking(False)
+            self._spin.valueChanged.connect(lambda v: self.changed.emit(int(v)))
+            dice = QToolButton()
+            dice.setText("🎲")
+            dice.setToolTip("Pick a new random seed")
+            dice.clicked.connect(lambda: self._spin.setValue(random.randint(0, SEED_MAX)))
+            row = QHBoxLayout()
+            row.addWidget(self._spin, 1)
+            row.addWidget(dice)
+            layout.addLayout(row)
+        elif spec.type == "enum":
             self._combo = QComboBox()
             self._combo.addItems(spec.options)
             self._combo.currentTextChanged.connect(lambda v: self.changed.emit(v))
