@@ -220,7 +220,7 @@ def test_proxy_and_full_res_agree(light):
 
 
 def test_scalar_input_is_rejected(light):
-    with pytest.raises(AlgorithmError, match="rgb or rgba"):
+    with pytest.raises(AlgorithmError, match="expects image, got scalar"):
         run(light, np.ones((10, 10), np.float32))
 
 

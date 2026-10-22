@@ -345,7 +345,7 @@ def test_subsampled_base_ignores_transparent_neighbours(lighting, small_grid):
 
 
 def test_scalar_input_is_rejected(lighting):
-    with pytest.raises(AlgorithmError, match="rgb or rgba"):
+    with pytest.raises(AlgorithmError, match="expects image, got scalar"):
         run(lighting, np.ones((10, 10), np.float32), shadows=10)
 
 

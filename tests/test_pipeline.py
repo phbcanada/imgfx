@@ -7,7 +7,7 @@ from imgfx import algorithms
 from imgfx.pipeline import AlgorithmError, Context, evaluate, resolve_params
 
 
-def make_alg(run, inputs=("image",), output="rgb", params=None):
+def make_alg(run, inputs=("image",), output="rgb", params=None, input_types=(), analysis_size=None):
     parsed = {}
     for name, spec in (params or {}).items():
         errors = []
@@ -15,7 +15,7 @@ def make_alg(run, inputs=("image",), output="rgb", params=None):
         assert not errors
     return algorithms.Algorithm(
         id="t", path=Path("t.py"), name="T", description="", inputs=tuple(inputs),
-        output=output, params=parsed, run=run,
+        output=output, params=parsed, run=run, input_types=tuple(input_types), analysis_size=analysis_size,
     )
 
 
@@ -90,10 +90,10 @@ def test_output_validation(output, result, fragment):
     assert fragment in str(info.value)
 
 
-@pytest.mark.parametrize("shape", [(4, 6, 3), (4, 6, 4), (4, 6)])
-def test_output_same_follows_first_input(shape):
+@pytest.mark.parametrize("shape, kind", [((4, 6, 3), "image"), ((4, 6, 4), "image"), ((4, 6), "scalar"), ((4, 6, 2), "vector")])
+def test_output_same_follows_first_input(shape, kind):
     img = np.zeros(shape, np.float32)
-    alg = make_alg(lambda image, ctx: image.copy(), output="same")
+    alg = make_alg(lambda image, ctx: image.copy(), output="same", input_types=(kind,))
     assert evaluate(alg, [img], {}, 1.0).shape == shape
 
 
@@ -126,3 +126,75 @@ def test_source_info_reaches_ctx():
     assert seen["sources"] == (SourceInfo(referred="display"),)
     evaluate(make_alg(run), [IMG], {}, 1.0)
     assert seen["sources"] == ()
+
+
+# --- types, canvas and ANALYSIS_SIZE ---------------------------------------------
+
+def test_input_type_is_checked():
+    alg = make_alg(lambda image, field, ctx: image.copy(), inputs=("image", "field"), output="same",
+                   input_types=("image", "vector"))
+    with pytest.raises(AlgorithmError, match="input 'field' expects vector, got scalar"):
+        evaluate(alg, [IMG, np.zeros((4, 6), np.float32)], {}, 1.0)
+    out = evaluate(alg, [IMG, np.zeros((4, 6, 2), np.float32)], {}, 1.0)
+    assert out.shape == IMG.shape
+
+
+@pytest.mark.parametrize("declared, arr", [
+    ("any", np.zeros((4, 6), np.int32)),
+    ("image", np.zeros((4, 6, 4), np.float32)),
+    ("labels", np.zeros((4, 6), np.int64)),
+])
+def test_accepted_input_types(declared, arr):
+    alg = make_alg(lambda image, ctx: np.zeros((4, 6), np.float32), output="scalar", input_types=(declared,))
+    assert evaluate(alg, [arr], {}, 1.0).shape == (4, 6)
+
+
+def test_vector_and_label_outputs_are_validated():
+    vec = make_alg(lambda image, ctx: np.zeros((4, 6, 2), np.float64), output="vector")
+    assert evaluate(vec, [IMG], {}, 1.0).dtype == np.float32
+    lab = make_alg(lambda image, ctx: np.zeros((4, 6), np.int64), output="labels")
+    assert evaluate(lab, [IMG], {}, 1.0).dtype == np.int32
+    bad = make_alg(lambda image, ctx: np.zeros((4, 6), np.float32), output="labels")
+    with pytest.raises(AlgorithmError, match="integer array"):
+        evaluate(bad, [IMG], {}, 1.0)
+
+
+def test_canvas_size_is_explicit_and_inputs_may_differ():
+    seen = {}
+
+    def run(base, other, ctx):
+        seen["sizes"] = (base.shape, other.shape, ctx.width, ctx.height)
+        return np.zeros((ctx.height, ctx.width, 3), np.float32)
+
+    alg = make_alg(run, inputs=("base", "other"))
+    out = evaluate(alg, [IMG, np.zeros((10, 20, 3), np.float32)], {}, 1.0, canvas=(6, 4))
+    assert out.shape == (4, 6, 3) and seen["sizes"] == ((4, 6, 3), (10, 20, 3), 6, 4)
+
+
+def test_analysis_size_runs_small_and_resizes_to_the_canvas():
+    seen = {}
+
+    def run(image, radius, ctx):
+        seen.update(shape=image.shape, scale=ctx.scale, size=(ctx.width, ctx.height), radius=radius)
+        return np.full((ctx.height, ctx.width, 2), 1.0, np.float32)  # offsets of 1 px at that size
+
+    alg = make_alg(run, output="vector", analysis_size=50,
+                   params={"radius": {"type": "float", "default": 40.0, "spatial": True}})
+    img = np.zeros((100, 200, 3), np.float32)
+    out = evaluate(alg, [img], {}, scale=0.5)
+    assert seen["shape"] == (25, 50, 3) and seen["size"] == (50, 25)
+    assert seen["scale"] == pytest.approx(0.125) and seen["radius"] == pytest.approx(5.0)
+    assert out.shape == (100, 200, 2)
+    np.testing.assert_allclose(out, 4.0, rtol=1e-5)  # 1 px at a quarter of the size is 4 px here
+
+
+def test_analysis_size_does_not_enlarge_small_canvases():
+    seen = {}
+
+    def run(image, ctx):
+        seen["shape"] = image.shape
+        return image.copy()
+
+    alg = make_alg(run, output="same", analysis_size=1000)
+    evaluate(alg, [IMG], {}, 1.0)
+    assert seen["shape"] == IMG.shape

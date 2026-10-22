@@ -37,8 +37,9 @@ def test_good_file_loads(tmp_path):
     path = write_algo(tmp_path, GOOD, "soft_screen.py")
     a = algorithms.load_file(path)
     assert isinstance(a, Algorithm), a
-    assert a.id == "soft_screen" and a.name == "Soft Screen" and a.kind == "binary"
-    assert a.inputs == ("base", "overlay") and a.output == "rgba"
+    assert a.id == "soft_screen" and a.name == "Soft Screen" and not a.is_generator
+    assert a.inputs == ("base", "overlay") and a.types == ("image", "image") and a.output == "rgba"
+    assert a.category == "Other" and a.analysis_size is None and a.live
     assert list(a.params) == ["radius", "count", "enabled", "mode"]
     assert a.params["radius"].spatial and a.params["mode"].options == ("a", "b")
     assert a.defaults() == {"radius": 20.0, "count": 3, "enabled": True, "mode": "a"}
@@ -47,14 +48,20 @@ def test_good_file_loads(tmp_path):
 
 def test_generator_with_no_params(tmp_path):
     a = load(tmp_path, 'NAME = "G"\nINPUTS = []\nOUTPUT = "scalar"\ndef run(ctx):\n    pass\n')
-    assert isinstance(a, Algorithm) and a.kind == "generator" and a.params == {}
+    assert isinstance(a, Algorithm) and a.is_generator and a.params == {}
 
 
 @pytest.mark.parametrize(
     "replace, fragment",
     [
         (('NAME = "Soft Screen"', "NAME = 3"), "NAME must be"),
-        (('INPUTS = ["base", "overlay"]', 'INPUTS = ["a", "b", "c"]'), "at most 2"),
+        (('INPUTS = ["base", "overlay"]', 'INPUTS = ["a", "b", "c", "d"]'), "at most 3"),
+        (('INPUTS = ["base", "overlay"]', 'INPUTS = {"base": "image", "overlay": "mask"}'), "INPUTS['overlay'] must be one of"),
+        (('INPUTS = ["base", "overlay"]', 'INPUTS = "base"'), "INPUTS must be a list"),
+        (('OUTPUT = "rgba"', 'OUTPUT = "rgba"\nCATEGORY = ""'), "CATEGORY must be"),
+        (('OUTPUT = "rgba"', 'OUTPUT = "rgba"\nANALYSIS_SIZE = 8'), "ANALYSIS_SIZE must be"),
+        (('OUTPUT = "rgba"', 'OUTPUT = "rgba"\nANALYSIS_SIZE = 512.0'), "ANALYSIS_SIZE must be"),
+        (('OUTPUT = "rgba"', 'OUTPUT = "rgba"\nLIVE = 0'), "LIVE must be"),
         (('INPUTS = ["base", "overlay"]', 'INPUTS = ["base", "base"]'), "distinct"),
         (('OUTPUT = "rgba"', 'OUTPUT = "rgbx"'), "OUTPUT must be"),
         (('"type": "float", "default": 20.0', '"type": "flaot", "default": 20.0'), "type must be"),
@@ -178,3 +185,30 @@ def test_default_for_is_validated(tmp_path, default_for, fragment):
     src = GOOD.replace('"options": ["a", "b"]},', f'"options": ["a", "b"], "default_for": {default_for}}},')
     result = load(tmp_path, src)
     assert isinstance(result, LoadError) and fragment in result.message, getattr(result, "message", result)
+
+
+def test_typed_inputs_and_new_declarations(tmp_path):
+    a = load(tmp_path, """
+NAME = "Displace"
+CATEGORY = "Distort"
+ANALYSIS_SIZE = 1024
+LIVE = False
+INPUTS = {"image": "image", "field": "vector", "mask": "scalar"}
+OUTPUT = "same"
+def run(image, field, mask, ctx):
+    return image
+""")
+    assert isinstance(a, Algorithm), a
+    assert a.inputs == ("image", "field", "mask") and a.types == ("image", "vector", "scalar")
+    assert a.category == "Distort" and a.analysis_size == 1024 and a.live is False
+
+
+@pytest.mark.parametrize("output", ["vector", "labels"])
+def test_field_outputs_are_accepted(tmp_path, output):
+    a = load(tmp_path, f'NAME = "F"\nINPUTS = {{"x": "any"}}\nOUTPUT = "{output}"\ndef run(x, ctx):\n    pass\n')
+    assert isinstance(a, Algorithm) and a.output == output
+
+
+def test_output_same_needs_a_typed_first_input(tmp_path):
+    a = load(tmp_path, 'NAME = "F"\nINPUTS = {"x": "any"}\nOUTPUT = "same"\ndef run(x, ctx):\n    pass\n')
+    assert isinstance(a, LoadError) and "typed first input" in a.message

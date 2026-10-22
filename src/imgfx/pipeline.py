@@ -1,8 +1,9 @@
 """Sources, operator and canvas; evaluation.
 
-`evaluate` calls one algorithm on its inputs at a given scale: it resolves
-parameters (scaling spatial ones), builds `ctx`, protects the inputs from
-modification, and checks that the result matches the declared OUTPUT.
+`evaluate` calls one algorithm on its inputs at a given scale: it checks the
+inputs' types, resolves parameters (scaling spatial ones), builds `ctx`, protects
+the inputs from modification, and checks that the result matches the declared
+OUTPUT at canvas size. The stage graph (imgfx.graph) builds on it.
 """
 
 from __future__ import annotations
@@ -14,12 +15,12 @@ from typing import Any
 
 import numpy as np
 
-from imgfx import color
+from imgfx import color, fields
 from imgfx.algorithms import Algorithm
 
 log = logging.getLogger(__name__)
 
-_OUTPUT_CHANNELS = {"rgb": 3, "rgba": 4, "scalar": None}
+_CHANNELS = {"rgb": 3, "rgba": 4, "scalar": None, "vector": 2, "labels": None}
 
 
 class AlgorithmError(Exception):
@@ -62,21 +63,24 @@ def resolve_params(alg: Algorithm, values: dict[str, Any], scale: float) -> dict
     return resolved
 
 
-def validate_output(result: Any, alg: Algorithm, first_input: np.ndarray) -> np.ndarray:
-    """Check `result` against OUTPUT. The canvas is the first input's size."""
-    height, width = first_input.shape[:2]
+def validate_output(result: Any, alg: Algorithm, first_input: np.ndarray | None, width: int, height: int) -> np.ndarray:
+    """Check `result` against OUTPUT and the expected size (width × height)."""
     where = f"{alg.name} ({alg.path.name})"
     if not isinstance(result, np.ndarray):
         raise AlgorithmError(f"{where}: run returned {type(result).__name__}, expected a NumPy array")
-    if not np.issubdtype(result.dtype, np.floating):
+    expected_type = fields.data_type(first_input) if alg.output == "same" else alg.output
+    if expected_type == "labels":
+        if not np.issubdtype(result.dtype, np.integer):
+            raise AlgorithmError(f"{where}: OUTPUT is labels, so expected an integer array, got {result.dtype}")
+    elif not np.issubdtype(result.dtype, np.floating):
         raise AlgorithmError(f"{where}: run returned dtype {result.dtype}, expected float32")
-    if alg.output == "same":
-        expected = (height, width, *first_input.shape[2:])
-    else:
-        channels = _OUTPUT_CHANNELS[alg.output]
-        expected = (height, width) if channels is None else (height, width, channels)
+    channels = _CHANNELS[expected_type]
+    expected = (height, width) if channels is None else (height, width, channels)
     if result.shape != expected:
-        raise AlgorithmError(f"{where}: OUTPUT is {alg.output!r}, so expected shape {expected}, got {result.shape}")
+        out = f"OUTPUT is {alg.output!r}" + (f" (here {expected_type})" if alg.output == "same" else "")
+        raise AlgorithmError(f"{where}: {out}, so expected shape {expected}, got {result.shape}")
+    if expected_type == "labels":
+        return result.astype(np.int32, copy=False)
     if result.dtype != np.float32:
         log.debug("%s returned %s; converting to float32", where, result.dtype)
         result = result.astype(np.float32)
@@ -86,34 +90,60 @@ def validate_output(result: Any, alg: Algorithm, first_input: np.ndarray) -> np.
     return result
 
 
+def check_inputs(alg: Algorithm, inputs: list[np.ndarray]) -> None:
+    """Raise AlgorithmError if the inputs don't match INPUTS in number or type."""
+    if len(inputs) != len(alg.inputs):
+        raise AlgorithmError(f"{alg.name} needs {len(alg.inputs)} input(s), got {len(inputs)}")
+    for name, declared, arr in zip(alg.inputs, alg.types, inputs):
+        actual = fields.data_type(arr)
+        if not fields.accepts(declared, actual):
+            raise AlgorithmError(f"{alg.name}: input {name!r} expects {declared}, got {actual}")
+
+
 def evaluate(
     alg: Algorithm,
     inputs: list[np.ndarray],
     values: dict[str, Any],
     scale: float,
     sources: list[SourceInfo] | None = None,
+    canvas: tuple[int, int] | None = None,
 ) -> np.ndarray:
-    """Run `alg` on `inputs`. The canvas is the size of the first input.
+    """Run `alg` on `inputs` and return a canvas-sized result.
 
+    `canvas` is (width, height) at this scale; by default the first input's size.
     `sources` describes the inputs (see SourceInfo) and reaches the algorithm as ctx.sources.
+    With ANALYSIS_SIZE, the inputs are shrunk by one common factor so the canvas fits,
+    the algorithm runs at that size, and its result is resized to the canvas.
     """
-    if len(inputs) != len(alg.inputs):
-        raise AlgorithmError(f"{alg.name} needs {len(alg.inputs)} input(s), got {len(inputs)}")
-    if not inputs:
-        raise AlgorithmError(f"{alg.name} is a generator; generators arrive in milestone 5")
-    height, width = inputs[0].shape[:2]
-    ctx = Context(scale=scale, width=width, height=height, sources=tuple(sources or ()))
+    check_inputs(alg, inputs)
+    if canvas is None:
+        if not inputs:
+            raise AlgorithmError(f"{alg.name} is a generator and needs a canvas size")
+        canvas = (inputs[0].shape[1], inputs[0].shape[0])
+    width, height = canvas
+
+    factor = 1.0
+    if alg.analysis_size and max(width, height) > alg.analysis_size:
+        factor = alg.analysis_size / max(width, height)
+        inputs = [
+            fields.resize(a, max(1, round(a.shape[1] * factor)), max(1, round(a.shape[0] * factor))) for a in inputs
+        ]
+    run_w, run_h = (max(1, round(width * factor)), max(1, round(height * factor))) if factor != 1.0 else (width, height)
+    ctx = Context(scale=scale * factor, width=run_w, height=run_h, sources=tuple(sources or ()))
 
     kwargs: dict[str, Any] = {}
     for name, arr in zip(alg.inputs, inputs):
         view = arr.view()
         view.flags.writeable = False  # inputs may be cached proxies shared with the GUI
         kwargs[name] = view
-    kwargs.update(resolve_params(alg, values, scale))
+    kwargs.update(resolve_params(alg, values, ctx.scale))
     kwargs["ctx"] = ctx
 
     try:
         result = alg.run(**kwargs)
     except Exception as e:
         raise AlgorithmError(f"{alg.name}: {type(e).__name__}: {e}", traceback.format_exc()) from e
-    return validate_output(result, alg, inputs[0])
+    result = validate_output(result, alg, inputs[0] if inputs else None, run_w, run_h)
+    if factor != 1.0:
+        result = fields.resize(result, width, height)
+    return result

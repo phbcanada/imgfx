@@ -65,8 +65,8 @@ class OperatorPanel(QWidget):
             for r in results:
                 if isinstance(r, Algorithm):
                     self._combo.addItem(r.name, r.id)
-                    if r.kind != "unary":
-                        self._disable_last(model, f"{r.name}  ({r.kind}: not available yet)", r.description)
+                    if r.types != ("image",):
+                        self._disable_last(model, f"{r.name}  (needs the stage list)", r.description)
                 else:
                     self._combo.addItem("", r.id)
                     self._disable_last(model, f"⚠ {r.path.name}  (failed to load)", r.message)

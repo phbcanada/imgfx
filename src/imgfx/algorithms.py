@@ -1,7 +1,7 @@
 """Algorithm loader and validation.
 
-Each file in `algorithms/` declares NAME, INPUTS, OUTPUT, PARAMS and `run`
-(see CLAUDE.md). `load_file` returns either a validated `Algorithm` or a
+Each file in `algorithms/` declares NAME, INPUTS, OUTPUT, PARAMS and `run`, and
+optionally DESCRIPTION, CATEGORY, ANALYSIS_SIZE and LIVE (see CLAUDE.md). `load_file` returns either a validated `Algorithm` or a
 `LoadError`; it never raises, so one broken file can't take down the app.
 """
 
@@ -20,8 +20,14 @@ from typing import Any, Callable
 
 log = logging.getLogger(__name__)
 
-# "same": the result has the same layout (rgb, rgba or scalar) as the first input.
-OUTPUT_TYPES = ("rgb", "rgba", "scalar", "same")
+# Array types that flow between stages (see CLAUDE.md, "Data types").
+DATA_TYPES = ("rgb", "rgba", "scalar", "vector", "labels")
+# What an input accepts: a data type, "image" (rgb or rgba) or "any".
+INPUT_TYPES = (*DATA_TYPES, "image", "any")
+# "same": the result has the same layout as the first input.
+OUTPUT_TYPES = (*DATA_TYPES, "same")
+MAX_INPUTS = 3
+DEFAULT_CATEGORY = "Other"
 PARAM_TYPES = ("float", "int", "bool", "enum")
 # In the contract but not implemented until an algorithm needs them.
 DEFERRED_PARAM_TYPES = ("color", "seed")
@@ -75,15 +81,24 @@ class Algorithm:
     path: Path
     name: str
     description: str
-    inputs: tuple[str, ...]
+    inputs: tuple[str, ...]      # input names, in order
     output: str
     params: dict[str, ParamSpec] = field(hash=False)
     run: Callable = field(hash=False, compare=False)
     file_hash: str = ""          # sha256 of the source that was executed
+    input_types: tuple[str, ...] = ()  # one per input (see INPUT_TYPES); empty means all "image"
+    category: str = DEFAULT_CATEGORY   # group in the "add stage" menu
+    analysis_size: int | None = None   # run at most this long side, then resize to the canvas
+    live: bool = True                  # False: too slow to re-run on every change; run on demand
 
     @property
-    def kind(self) -> str:
-        return ("generator", "unary", "binary")[len(self.inputs)]
+    def types(self) -> tuple[str, ...]:
+        """The accepted type of each input."""
+        return self.input_types or ("image",) * len(self.inputs)
+
+    @property
+    def is_generator(self) -> bool:
+        return not self.inputs
 
     def defaults(self, referred: str | None = None) -> dict[str, Any]:
         """Default values; `referred` (the first input's kind) selects any `default_for`."""
@@ -201,12 +216,23 @@ def _validate(module: types.ModuleType, errors: list[str]) -> dict[str, Any]:
     if not isinstance(description, str):
         errors.append("DESCRIPTION must be a string")
 
-    inputs = ns.get("INPUTS")
-    if not isinstance(inputs, (list, tuple)) or not all(isinstance(i, str) for i in inputs):
-        errors.append("INPUTS must be a list of names")
-        inputs = []
-    elif len(inputs) > 2:
-        errors.append(f"INPUTS can have at most 2 names, got {len(inputs)}")
+    raw_inputs = ns.get("INPUTS")
+    inputs: list[str] = []
+    input_types: list[str] = []
+    if isinstance(raw_inputs, dict):
+        inputs, input_types = list(raw_inputs), list(raw_inputs.values())
+        for n, t in raw_inputs.items():
+            if t not in INPUT_TYPES:
+                errors.append(f"INPUTS[{n!r}] must be one of {list(INPUT_TYPES)}, got {t!r}")
+    elif isinstance(raw_inputs, (list, tuple)):
+        inputs, input_types = list(raw_inputs), ["image"] * len(raw_inputs)
+    else:
+        errors.append("INPUTS must be a list of names or a dict of name: type")
+    if not all(isinstance(i, str) for i in inputs):
+        errors.append("INPUTS names must be strings")
+        inputs, input_types = [], []
+    elif len(inputs) > MAX_INPUTS:
+        errors.append(f"INPUTS can have at most {MAX_INPUTS} names, got {len(inputs)}")
     elif len(set(inputs)) != len(inputs):
         errors.append("INPUTS names must be distinct")
 
@@ -214,7 +240,19 @@ def _validate(module: types.ModuleType, errors: list[str]) -> dict[str, Any]:
     if output not in OUTPUT_TYPES:
         errors.append(f"OUTPUT must be one of {list(OUTPUT_TYPES)}, got {output!r}")
     elif output == "same" and not inputs:
-        errors.append('OUTPUT "same" needs at least one input; generators must declare rgb, rgba or scalar')
+        errors.append(f'OUTPUT "same" needs at least one input; generators must declare one of {list(DATA_TYPES)}')
+    elif output == "same" and input_types and input_types[0] == "any":
+        errors.append('OUTPUT "same" needs a typed first input, not "any"')
+
+    category = ns.get("CATEGORY", DEFAULT_CATEGORY)
+    if not isinstance(category, str) or not category.strip():
+        errors.append("CATEGORY must be a non-empty string")
+    analysis_size = ns.get("ANALYSIS_SIZE")
+    if analysis_size is not None and (not isinstance(analysis_size, int) or isinstance(analysis_size, bool) or analysis_size < 16):
+        errors.append(f"ANALYSIS_SIZE must be a whole number of pixels, at least 16, got {analysis_size!r}")
+    live = ns.get("LIVE", True)
+    if not isinstance(live, bool):
+        errors.append(f"LIVE must be True or False, got {live!r}")
 
     raw_params = ns.get("PARAMS", {})
     params: dict[str, ParamSpec] = {}
@@ -250,7 +288,10 @@ def _validate(module: types.ModuleType, errors: list[str]) -> dict[str, Any]:
             parts = [f"missing {missing}" if missing else "", f"unexpected {extra}" if extra else ""]
             errors.append("run arguments must be the INPUTS, the PARAMS and ctx: " + "; ".join(p for p in parts if p))
 
-    return dict(name=name, description=description, inputs=tuple(inputs), output=output, params=params, run=run)
+    return dict(
+        name=name, description=description, inputs=tuple(inputs), output=output, params=params, run=run,
+        input_types=tuple(input_types), category=category, analysis_size=analysis_size, live=live,
+    )
 
 
 # --- loading -----------------------------------------------------------------
