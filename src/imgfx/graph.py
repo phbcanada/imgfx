@@ -1,0 +1,470 @@
+"""The stage graph: an ordered list of stages, their evaluation, and a result cache.
+
+A stage is a file or an algorithm whose inputs are earlier stages (see CLAUDE.md,
+"Stages"). Inputs can only come from earlier stages, so the list is always in a
+valid evaluation order and has no cycles.
+
+`Pipeline` is the editable list. Stages are frozen dataclasses that edits replace,
+so `Pipeline.snapshot()` is a cheap, immutable copy a worker thread can evaluate
+while the GUI keeps editing. `Evaluator` evaluates a stage of a snapshot, reusing
+`StageCache` results: a stage is re-run only when its algorithm file, its values,
+the scale or one of its inputs changed.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import json
+import logging
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from imgfx import fields
+from imgfx.algorithms import Algorithm
+from imgfx.pipeline import AlgorithmError, SourceInfo, evaluate
+from imgfx.proxy import DEFAULT_MAX_LONG_SIDE, get_proxy
+
+log = logging.getLogger(__name__)
+
+PIPELINE_VERSION = 1
+
+
+class PipelineError(Exception):
+    """An edit that would break the stage order (or refers to a missing stage)."""
+
+
+class StageError(Exception):
+    """Evaluating a stage failed. `stage_id` is the stage at fault; `details` a traceback."""
+
+    def __init__(self, stage_id: int, message: str, details: str = ""):
+        super().__init__(message)
+        self.stage_id = stage_id
+        self.details = details
+
+
+class NeedsRun(Exception):
+    """A stage declared LIVE = False has no cached result and wasn't asked to run."""
+
+    def __init__(self, stage_id: int):
+        super().__init__(f"stage {stage_id} needs Run")
+        self.stage_id = stage_id
+
+
+@dataclass(frozen=True)
+class FileStage:
+    id: int
+    path: Path
+
+
+@dataclass(frozen=True)
+class AlgoStage:
+    id: int
+    algorithm: str                                    # algorithm id (file stem)
+    values: dict[str, Any] = field(default_factory=dict, hash=False)  # replaced, never mutated
+    inputs: tuple[int | None, ...] = ()               # source stage id per input; None: not connected
+
+
+Stage = FileStage | AlgoStage
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    stages: tuple[Stage, ...]
+    output: int | None
+
+    def index(self, stage_id: int) -> int:
+        for i, s in enumerate(self.stages):
+            if s.id == stage_id:
+                return i
+        raise PipelineError(f"no stage {stage_id}")
+
+    def stage(self, stage_id: int) -> Stage:
+        return self.stages[self.index(stage_id)]
+
+    def canvas_file(self) -> FileStage | None:
+        """The first file stage: it sets the canvas size and the proxy scale."""
+        return next((s for s in self.stages if isinstance(s, FileStage)), None)
+
+
+class Pipeline:
+    """The editable stage list. Every edit keeps inputs pointing at earlier stages."""
+
+    def __init__(self) -> None:
+        self.stages: list[Stage] = []
+        self.output: int | None = None
+        self._next_id = 1
+
+    # --- reading ---
+
+    def snapshot(self) -> Snapshot:
+        return Snapshot(tuple(self.stages), self.output_id())
+
+    def index(self, stage_id: int) -> int:
+        return self.snapshot().index(stage_id)
+
+    def stage(self, stage_id: int) -> Stage:
+        return self.stages[self.index(stage_id)]
+
+    def output_id(self) -> int | None:
+        """The output stage: the one marked, or else the last."""
+        if self.output is not None and any(s.id == self.output for s in self.stages):
+            return self.output
+        return self.stages[-1].id if self.stages else None
+
+    def users(self, stage_id: int) -> list[int]:
+        """Stages that take `stage_id` as an input."""
+        return [s.id for s in self.stages if isinstance(s, AlgoStage) and stage_id in s.inputs]
+
+    def produces(self, stage_id: int, algorithms: dict[str, Algorithm]) -> str:
+        """What a stage outputs, as far as is known without running it: a data type,
+        "image" (rgb or rgba, not known until loaded) or "unknown"."""
+        s = self.stage(stage_id)
+        if isinstance(s, FileStage):
+            return "image"
+        alg = algorithms.get(s.algorithm)
+        if alg is None:
+            return "unknown"
+        if alg.output != "same":
+            return alg.output
+        if s.inputs and s.inputs[0] is not None:
+            return self.produces(s.inputs[0], algorithms)
+        return alg.types[0] if alg.types else "unknown"
+
+    def compatible(self, declared: str, stage_id: int, algorithms: dict[str, Algorithm]) -> bool:
+        """Whether stage `stage_id` can feed an input declared as `declared`."""
+        produced = self.produces(stage_id, algorithms)
+        if produced == "unknown":
+            return True
+        if produced == "image":
+            return declared in ("image", "rgb", "rgba", "any")
+        return fields.accepts(declared, produced)
+
+    # --- editing ---
+
+    def _new_id(self) -> int:
+        i = self._next_id
+        self._next_id += 1
+        return i
+
+    def add_file(self, path: str | Path, after: int | None = None) -> int:
+        """Add a file stage after stage `after` (default: at the end). Returns its id."""
+        stage = FileStage(self._new_id(), Path(path))
+        self.stages.insert(self._insert_at(after), stage)
+        return stage.id
+
+    def add_algorithm(
+        self,
+        alg: Algorithm,
+        algorithms: dict[str, Algorithm],
+        after: int | None = None,
+        values: dict[str, Any] | None = None,
+    ) -> int:
+        """Add an algorithm stage after stage `after` (default: at the end), wiring each
+        input to the nearest compatible earlier stage not already used by another input
+        (or, failing that, the nearest compatible one)."""
+        at = self._insert_at(after)
+        earlier = [s.id for s in reversed(self.stages[:at])]
+        inputs: list[int | None] = []
+        for declared in alg.types:
+            fits = [sid for sid in earlier if self.compatible(declared, sid, algorithms)]
+            unused = [sid for sid in fits if sid not in inputs]
+            inputs.append(unused[0] if unused else fits[0] if fits else None)
+        stage = AlgoStage(self._new_id(), alg.id, dict(values if values is not None else alg.defaults()), tuple(inputs))
+        self.stages.insert(at, stage)
+        return stage.id
+
+    def _insert_at(self, after: int | None) -> int:
+        return len(self.stages) if after is None else self.index(after) + 1
+
+    def remove(self, stage_id: int) -> None:
+        users = self.users(stage_id)
+        if users:
+            names = ", ".join(str(self.index(u) + 1) for u in users)
+            raise PipelineError(f"stage {self.index(stage_id) + 1} is used by stage {names}")
+        del self.stages[self.index(stage_id)]
+        if self.output == stage_id:
+            self.output = None
+
+    def can_move(self, stage_id: int, new_index: int) -> bool:
+        """Whether the stage can move to `new_index` (inputs stay earlier, users later)."""
+        if not 0 <= new_index < len(self.stages):
+            return False
+        order = [s for s in self.stages if s.id != stage_id]
+        order.insert(new_index, self.stage(stage_id))
+        return _valid_order(order)
+
+    def move(self, stage_id: int, new_index: int) -> None:
+        if not self.can_move(stage_id, new_index):
+            raise PipelineError("a stage must come after its inputs and before the stages that use it")
+        stage = self.stage(stage_id)
+        self.stages.remove(stage)
+        self.stages.insert(new_index, stage)
+
+    def set_input(self, stage_id: int, input_index: int, source: int | None) -> None:
+        s = self._algo(stage_id)
+        if source is not None and self.index(source) >= self.index(stage_id):
+            raise PipelineError("an input must come from an earlier stage")
+        inputs = list(s.inputs)
+        inputs[input_index] = source
+        self._replace(dataclasses.replace(s, inputs=tuple(inputs)))
+
+    def set_value(self, stage_id: int, name: str, value: Any) -> None:
+        s = self._algo(stage_id)
+        self._replace(dataclasses.replace(s, values={**s.values, name: value}))
+
+    def set_values(self, stage_id: int, values: dict[str, Any]) -> None:
+        self._replace(dataclasses.replace(self._algo(stage_id), values=dict(values)))
+
+    def set_path(self, stage_id: int, path: str | Path) -> None:
+        s = self.stage(stage_id)
+        if not isinstance(s, FileStage):
+            raise PipelineError(f"stage {self.index(stage_id) + 1} is not a file")
+        self._replace(dataclasses.replace(s, path=Path(path)))
+
+    def set_output(self, stage_id: int | None) -> None:
+        if stage_id is not None:
+            self.index(stage_id)  # must exist
+        self.output = stage_id
+
+    def update_algorithms(self, algorithms: dict[str, Algorithm]) -> None:
+        """After a reload: keep each stage's values for parameters that still exist (re-coerced
+        to the new spec), add defaults for new ones, and fit the inputs to the new INPUTS."""
+        for s in list(self.stages):
+            if not isinstance(s, AlgoStage) or s.algorithm not in algorithms:
+                continue
+            alg = algorithms[s.algorithm]
+            values = {}
+            for name, spec in alg.params.items():
+                try:
+                    values[name] = spec.coerce(s.values[name]) if name in s.values else spec.default
+                except (ValueError, TypeError):
+                    values[name] = spec.default
+            n = len(alg.inputs)
+            inputs = (s.inputs + (None,) * n)[:n]
+            self._replace(dataclasses.replace(s, values=values, inputs=inputs))
+
+    def _algo(self, stage_id: int) -> AlgoStage:
+        s = self.stage(stage_id)
+        if not isinstance(s, AlgoStage):
+            raise PipelineError(f"stage {self.index(stage_id) + 1} is not an algorithm")
+        return s
+
+    def _replace(self, stage: Stage) -> None:
+        self.stages[self.index(stage.id)] = stage
+
+    # --- saving ---
+
+    def to_json(self) -> dict:
+        def one(s: Stage) -> dict:
+            if isinstance(s, FileStage):
+                return {"id": s.id, "kind": "file", "path": str(s.path)}
+            return {"id": s.id, "kind": "algorithm", "algorithm": s.algorithm, "values": s.values, "inputs": list(s.inputs)}
+        return {"version": PIPELINE_VERSION, "stages": [one(s) for s in self.stages], "output": self.output}
+
+    @classmethod
+    def from_json(cls, data: dict) -> Pipeline:
+        if data.get("version") != PIPELINE_VERSION:
+            raise PipelineError(f"unsupported pipeline version {data.get('version')!r}")
+        p = cls()
+        for d in data["stages"]:
+            if d["kind"] == "file":
+                p.stages.append(FileStage(int(d["id"]), Path(d["path"])))
+            elif d["kind"] == "algorithm":
+                inputs = tuple(None if i is None else int(i) for i in d.get("inputs", []))
+                p.stages.append(AlgoStage(int(d["id"]), str(d["algorithm"]), dict(d.get("values", {})), inputs))
+            else:
+                raise PipelineError(f"unknown stage kind {d['kind']!r}")
+        if not _valid_order(p.stages):
+            raise PipelineError("stages refer to later or missing stages")
+        p.output = data.get("output")
+        p._next_id = max((s.id for s in p.stages), default=0) + 1
+        return p
+
+    def dumps(self) -> str:
+        return json.dumps(self.to_json(), indent=1)
+
+    @classmethod
+    def loads(cls, text: str) -> Pipeline:
+        return cls.from_json(json.loads(text))
+
+
+def _valid_order(stages: list[Stage]) -> bool:
+    seen: set[int] = set()
+    for s in stages:
+        if isinstance(s, AlgoStage) and any(i is not None and i not in seen for i in s.inputs):
+            return False
+        seen.add(s.id)
+    return True
+
+
+# --- cache -----------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class StageResult:
+    array: np.ndarray        # read-only
+    referred: str            # "display", "scene" or "unknown" (see SourceInfo)
+    full_size: tuple[int, int] | None = None  # files: full-resolution (width, height)
+
+
+class StageCache:
+    """Results by key, least recently used dropped first beyond `max_bytes`. Thread-safe."""
+
+    def __init__(self, max_bytes: int = 3 << 30):
+        self.max_bytes = max_bytes
+        self._items: OrderedDict[str, StageResult] = OrderedDict()
+        self._bytes = 0
+        self._lock = threading.Lock()
+
+    def get(self, key: str) -> StageResult | None:
+        with self._lock:
+            r = self._items.get(key)
+            if r is not None:
+                self._items.move_to_end(key)
+            return r
+
+    def put(self, key: str, result: StageResult) -> None:
+        result.array.flags.writeable = False  # shared between stages and threads
+        with self._lock:
+            old = self._items.pop(key, None)
+            if old is not None:
+                self._bytes -= old.array.nbytes
+            self._items[key] = result
+            self._bytes += result.array.nbytes
+            while self._bytes > self.max_bytes and len(self._items) > 1:
+                _, dropped = self._items.popitem(last=False)
+                self._bytes -= dropped.array.nbytes
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+            self._bytes = 0
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+
+# --- evaluation ------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Canvas:
+    width: int               # at this scale
+    height: int
+    scale: float
+    full_width: int
+    full_height: int
+
+
+class Evaluator:
+    """Evaluates stages of a snapshot at proxy scale, through the cache.
+
+    The first file stage sets the canvas and the scale (its proxy fits `max_long_side`);
+    every other file's proxy is made at that same scale.
+    """
+
+    def __init__(
+        self,
+        algorithms: dict[str, Algorithm],
+        cache: StageCache,
+        max_long_side: int = DEFAULT_MAX_LONG_SIDE,
+        cache_dir: Path | None = None,
+    ):
+        self.algorithms = algorithms
+        self.cache = cache
+        self.max_long_side = max_long_side
+        self.cache_dir = cache_dir
+
+    def canvas(self, snap: Snapshot, cached_only: bool = False) -> Canvas:
+        first = snap.canvas_file()
+        if first is None:
+            raise StageError(-1, "Add an image file first: it sets the canvas size")
+        _, r = self._file(first, None, cached_only)
+        h, w = r.array.shape[:2]
+        fw, fh = r.full_size
+        return Canvas(w, h, w / fw if fw else 1.0, fw, fh)
+
+    def evaluate(self, snap: Snapshot, stage_id: int, run: frozenset[int] = frozenset()) -> StageResult:
+        """The result of `stage_id`. Stages with LIVE = False run only if listed in `run`
+        (otherwise NeedsRun, unless cached)."""
+        canvas = self.canvas(snap)
+        return self._eval(snap, stage_id, canvas, run, {}, cached_only=False)[1]
+
+    def cached(self, snap: Snapshot, stage_id: int) -> StageResult | None:
+        """The cached result of a stage, without running or loading anything."""
+        try:
+            canvas = self.canvas(snap, cached_only=True)
+            return self._eval(snap, stage_id, canvas, frozenset(), {}, cached_only=True)[1]
+        except (StageError, NeedsRun, _NotCached):
+            return None
+
+    def _file(self, stage: FileStage, scale: float | None, cached_only: bool) -> tuple[str, StageResult]:
+        """A file's proxy: the canvas file's at `max_long_side` (scale None), others at `scale`."""
+        try:
+            st = stage.path.stat()
+        except OSError as e:
+            if cached_only:
+                raise _NotCached() from e
+            raise StageError(stage.id, f"Cannot open {stage.path}: {e.strerror}") from e
+        key = _key("file", str(stage.path.resolve()), st.st_mtime_ns, st.st_size, self.max_long_side,
+                   None if scale is None else f"{scale:.6f}")
+        hit = self.cache.get(key)
+        if hit is not None:
+            return key, hit
+        if cached_only:
+            raise _NotCached()
+        try:
+            proxy = get_proxy(stage.path, self.max_long_side, self.cache_dir, scale=scale)
+        except Exception as e:
+            raise StageError(stage.id, str(e)) from e
+        result = StageResult(proxy.image, proxy.referred, (proxy.full_width, proxy.full_height))
+        self.cache.put(key, result)
+        return key, result
+
+    def _eval(self, snap, stage_id, canvas, run, memo, cached_only) -> tuple[str, StageResult]:
+        if stage_id in memo:
+            return memo[stage_id]
+        stage = snap.stage(stage_id)
+        if isinstance(stage, FileStage):
+            is_canvas = stage.id == snap.canvas_file().id
+            memo[stage_id] = self._file(stage, None if is_canvas else canvas.scale, cached_only)
+            return memo[stage_id]
+
+        alg = self.algorithms.get(stage.algorithm)
+        if alg is None:
+            raise StageError(stage.id, f"Algorithm {stage.algorithm!r} is not loaded (see the console)")
+        inputs: list[tuple[str, StageResult]] = []
+        for name, src in zip(alg.inputs, stage.inputs):
+            if src is None:
+                raise StageError(stage.id, f"{alg.name}: input {name!r} is not connected")
+            inputs.append(self._eval(snap, src, canvas, run, memo, cached_only))
+        key = _key("algo", alg.id, alg.file_hash, sorted(stage.values.items(), key=lambda kv: kv[0]),
+                   canvas.scale, canvas.width, canvas.height, [k for k, _ in inputs])
+        hit = self.cache.get(key)
+        if hit is None:
+            if cached_only:
+                raise _NotCached()
+            if not alg.live and stage.id not in run:
+                raise NeedsRun(stage.id)
+            arrays = [r.array for _, r in inputs]
+            sources = [SourceInfo(referred=r.referred) for _, r in inputs]
+            try:
+                array = evaluate(alg, arrays, stage.values, canvas.scale, sources, (canvas.width, canvas.height))
+            except AlgorithmError as e:
+                raise StageError(stage.id, str(e), e.details) from e
+            hit = StageResult(array, inputs[0][1].referred if inputs else "unknown")
+            self.cache.put(key, hit)
+        memo[stage_id] = (key, hit)
+        return memo[stage_id]
+
+
+class _NotCached(Exception):
+    pass
+
+
+def _key(*parts: Any) -> str:
+    return hashlib.sha1(repr(parts).encode()).hexdigest()

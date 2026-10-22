@@ -1,0 +1,303 @@
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from imgfx import algorithms
+from imgfx.graph import (
+    AlgoStage, Evaluator, NeedsRun, Pipeline, PipelineError, StageCache, StageError,
+)
+
+
+def make_alg(alg_id, run, inputs=(), types=(), output="same", params=None, live=True):
+    parsed = {}
+    for name, spec in (params or {}).items():
+        errors = []
+        parsed[name] = algorithms._parse_param(name, spec, errors)
+        assert not errors
+    return algorithms.Algorithm(
+        id=alg_id, path=Path(f"{alg_id}.py"), name=alg_id.title(), description="", inputs=tuple(inputs),
+        output=output, params=parsed, run=run, input_types=tuple(types), file_hash=alg_id, live=live,
+    )
+
+
+class Counter:
+    def __init__(self):
+        self.calls = 0
+
+
+def algos():
+    """gain: image -> same; edges: image -> scalar; push: image + scalar -> same."""
+    counts = {"gain": Counter(), "edges": Counter(), "push": Counter()}
+
+    def gain(image, amount, ctx):
+        counts["gain"].calls += 1
+        return image * np.float32(amount)
+
+    def edges(image, ctx):
+        counts["edges"].calls += 1
+        return image[..., 0].copy()
+
+    def push(image, mask, ctx):
+        counts["push"].calls += 1
+        return image + mask[..., None]
+
+    found = {
+        "gain": make_alg("gain", gain, ["image"], ["image"],
+                         params={"amount": {"type": "float", "default": 2.0, "min": 0, "max": 10}}),
+        "edges": make_alg("edges", edges, ["image"], ["image"], output="scalar"),
+        "push": make_alg("push", push, ["image", "mask"], ["image", "scalar"]),
+    }
+    return found, counts
+
+
+@pytest.fixture
+def photo(tmp_path, write_img):
+    return write_img(tmp_path / "photo.png", np.full((30, 40, 3), 128, np.uint8))
+
+
+def chain(photo):
+    """photo -> edges -> push(photo, edges)"""
+    found, counts = algos()
+    p = Pipeline()
+    f = p.add_file(photo)
+    e = p.add_algorithm(found["edges"], found)
+    u = p.add_algorithm(found["push"], found)
+    return p, found, counts, (f, e, u)
+
+
+# --- editing -------------------------------------------------------------------------
+
+def test_add_algorithm_wires_nearest_compatible_inputs(photo):
+    p, found, _, (f, e, u) = chain(photo)
+    assert p.stage(e).inputs == (f,)
+    assert p.stage(u).inputs == (f, e)  # image from the file, mask from the scalar stage
+    assert p.output_id() == u
+
+
+def test_second_image_input_prefers_an_unused_stage(photo, tmp_path, write_img):
+    found, _ = algos()
+    found["mix"] = make_alg("mix", lambda a, b, ctx: a, ["a", "b"], ["image", "image"])
+    p = Pipeline()
+    f1 = p.add_file(photo)
+    f2 = p.add_file(write_img(tmp_path / "b.png", np.zeros((5, 5, 3), np.uint8)))
+    m = p.add_algorithm(found["mix"], found)
+    assert p.stage(m).inputs == (f2, f1)
+
+
+def test_add_after_a_stage_inserts_there(photo):
+    p, found, _, (f, e, u) = chain(photo)
+    g = p.add_algorithm(found["gain"], found, after=f)
+    assert [s.id for s in p.stages] == [f, g, e, u]
+    assert p.stage(g).inputs == (f,)
+
+
+def test_unconnectable_input_is_none():
+    found, _ = algos()
+    p = Pipeline()
+    s = p.add_algorithm(found["edges"], found)
+    assert p.stage(s).inputs == (None,)
+
+
+def test_remove_refuses_stages_in_use(photo):
+    p, _, _, (f, e, u) = chain(photo)
+    with pytest.raises(PipelineError, match="used by stage 3"):
+        p.remove(e)
+    p.remove(u)
+    p.remove(e)
+    assert [s.id for s in p.stages] == [f]
+
+
+def test_move_keeps_inputs_before_users(photo):
+    p, found, _, (f, e, u) = chain(photo)
+    assert not p.can_move(e, 0) and not p.can_move(u, 1)
+    g = p.add_algorithm(found["gain"], found, after=f)  # f, g, e, u; g is unused
+    assert p.can_move(g, 3)
+    p.move(g, 3)
+    assert [s.id for s in p.stages] == [f, e, u, g]
+    with pytest.raises(PipelineError):
+        p.move(f, 3)
+
+
+def test_set_input_only_from_earlier_stages(photo):
+    p, _, _, (f, e, u) = chain(photo)
+    with pytest.raises(PipelineError, match="earlier"):
+        p.set_input(e, 0, u)
+    p.set_input(u, 1, None)
+    assert p.stage(u).inputs == (f, None)
+
+
+def test_edits_replace_stages_so_snapshots_stay_unchanged(photo):
+    p, _, _, (f, e, u) = chain(photo)
+    snap = p.snapshot()
+    p.set_input(u, 1, None)
+    assert snap.stage(u).inputs == (f, e)
+
+
+def test_output_is_the_marked_stage_or_the_last(photo):
+    p, _, _, (f, e, u) = chain(photo)
+    p.set_output(e)
+    assert p.output_id() == e
+    p.set_output(None)
+    assert p.output_id() == u
+
+
+def test_update_algorithms_keeps_values_and_fits_inputs(photo):
+    p, found, _, (f, e, u) = chain(photo)
+    g = p.add_algorithm(found["gain"], found)
+    p.set_value(g, "amount", 50)
+    p.update_algorithms(found)
+    assert p.stage(g).values == {"amount": 10.0}  # re-coerced to max
+    found["push"] = make_alg("push", lambda image, ctx: image, ["image"], ["image"])
+    p.update_algorithms(found)
+    assert p.stage(u).inputs == (f,)
+
+
+def test_json_round_trip(photo):
+    p, found, _, (f, e, u) = chain(photo)
+    p.set_output(e)
+    q = Pipeline.loads(p.dumps())
+    assert q.stages == p.stages and q.output == e
+    assert q.add_file(photo) == max(f, e, u) + 1
+
+
+def test_json_rejects_bad_order():
+    data = {"version": 1, "output": None, "stages": [
+        {"id": 1, "kind": "algorithm", "algorithm": "gain", "values": {}, "inputs": [2]},
+        {"id": 2, "kind": "file", "path": "x.png"},
+    ]}
+    with pytest.raises(PipelineError):
+        Pipeline.from_json(data)
+
+
+# --- evaluation and cache --------------------------------------------------------------
+
+def evaluator(found, tmp_path, **kw):
+    return Evaluator(found, StageCache(), max_long_side=kw.pop("max_long_side", 20), cache_dir=tmp_path / "proxies")
+
+
+def test_evaluate_a_chain_at_proxy_scale(photo, tmp_path):
+    p, found, counts, (f, e, u) = chain(photo)
+    ev = evaluator(found, tmp_path)
+    canvas = ev.canvas(p.snapshot())
+    assert (canvas.width, canvas.height, canvas.full_width) == (20, 15, 40) and canvas.scale == 0.5
+    r = ev.evaluate(p.snapshot(), u)
+    assert r.array.shape == (15, 20, 3) and r.referred == "display"
+    assert counts["edges"].calls == 1 and counts["push"].calls == 1
+
+
+def test_changing_a_value_reruns_only_that_stage_and_later(photo, tmp_path):
+    p, found, counts, (f, e, u) = chain(photo)
+    g = p.add_algorithm(found["gain"], found)  # gain(push)
+    ev = evaluator(found, tmp_path)
+    ev.evaluate(p.snapshot(), g)
+    ev.evaluate(p.snapshot(), g)
+    assert (counts["edges"].calls, counts["push"].calls, counts["gain"].calls) == (1, 1, 1)
+    p.set_value(g, "amount", 3.0)
+    out = ev.evaluate(p.snapshot(), g)
+    assert (counts["edges"].calls, counts["push"].calls, counts["gain"].calls) == (1, 1, 2)
+    first = ev.evaluate(p.snapshot(), u).array
+    np.testing.assert_allclose(out.array, first * 3, rtol=1e-6)
+
+
+def test_rewiring_an_input_reruns_the_stage(photo, tmp_path):
+    p, found, counts, (f, e, u) = chain(photo)
+    ev = evaluator(found, tmp_path)
+    ev.evaluate(p.snapshot(), u)
+    g = p.add_algorithm(found["gain"], found, after=f)
+    p.set_input(u, 0, g)
+    ev.evaluate(p.snapshot(), u)
+    assert counts["push"].calls == 2 and counts["edges"].calls == 1
+
+
+def test_results_are_read_only(photo, tmp_path):
+    p, found, _, (f, e, u) = chain(photo)
+    r = evaluator(found, tmp_path).evaluate(p.snapshot(), u)
+    assert not r.array.flags.writeable
+
+
+def test_cached_lookup_never_runs_anything(photo, tmp_path):
+    p, found, counts, (f, e, u) = chain(photo)
+    ev = evaluator(found, tmp_path)
+    assert ev.cached(p.snapshot(), u) is None
+    ev.evaluate(p.snapshot(), u)
+    assert ev.cached(p.snapshot(), u) is not None and ev.cached(p.snapshot(), e) is not None
+    p.set_input(u, 1, None)
+    assert ev.cached(p.snapshot(), u) is None
+    assert counts["push"].calls == 1
+
+
+def test_second_file_is_proxied_at_the_canvas_scale(photo, tmp_path, write_img):
+    found, _ = algos()
+    seen = {}
+
+    def mix(a, b, ctx):
+        seen["b"] = b.shape
+        return a.copy()
+
+    found["mix"] = make_alg("mix", mix, ["a", "b"], ["image", "image"])
+    p = Pipeline()
+    f1 = p.add_file(photo)
+    f2 = p.add_file(write_img(tmp_path / "big.png", np.zeros((60, 100, 3), np.uint8)))
+    m = p.add_algorithm(found["mix"], found)
+    p.set_input(m, 0, f1)
+    p.set_input(m, 1, f2)
+    evaluator(found, tmp_path).evaluate(p.snapshot(), m)
+    assert seen["b"] == (30, 50, 3)  # same scale (0.5) as the canvas file, not fitted to 20 px
+
+
+def test_errors_name_the_stage(photo, tmp_path):
+    p, found, _, (f, e, u) = chain(photo)
+    p.set_input(u, 1, None)
+    with pytest.raises(StageError, match="input 'mask' is not connected") as info:
+        evaluator(found, tmp_path).evaluate(p.snapshot(), u)
+    assert info.value.stage_id == u
+
+
+def test_algorithm_errors_become_stage_errors(photo, tmp_path):
+    found, _ = algos()
+    found["bad"] = make_alg("bad", lambda image, ctx: 1 / 0, ["image"], ["image"])
+    p = Pipeline()
+    p.add_file(photo)
+    b = p.add_algorithm(found["bad"], found)
+    with pytest.raises(StageError, match="ZeroDivisionError") as info:
+        evaluator(found, tmp_path).evaluate(p.snapshot(), b)
+    assert info.value.stage_id == b and "Traceback" in info.value.details
+
+
+def test_missing_algorithm_and_missing_canvas(photo, tmp_path):
+    found, _ = algos()
+    p = Pipeline()
+    with pytest.raises(StageError, match="Add an image file first"):
+        evaluator(found, tmp_path).canvas(p.snapshot())
+    p.add_file(photo)
+    p.stages.append(AlgoStage(99, "gone", {}, (p.stages[0].id,)))
+    with pytest.raises(StageError, match="not loaded"):
+        evaluator(found, tmp_path).evaluate(p.snapshot(), 99)
+
+
+def test_slow_stages_run_only_on_request(photo, tmp_path):
+    found, counts = algos()
+    found["slow"] = make_alg("slow", lambda image, ctx: image.copy(), ["image"], ["image"], live=False)
+    p = Pipeline()
+    p.add_file(photo)
+    s = p.add_algorithm(found["slow"], found)
+    g = p.add_algorithm(found["gain"], found)
+    ev = evaluator(found, tmp_path)
+    with pytest.raises(NeedsRun) as info:
+        ev.evaluate(p.snapshot(), g)
+    assert info.value.stage_id == s
+    ev.evaluate(p.snapshot(), g, run=frozenset({s}))
+    p.set_value(g, "amount", 5.0)
+    ev.evaluate(p.snapshot(), g)  # the slow stage is cached now
+    assert counts["gain"].calls == 2
+
+
+def test_cache_drops_least_recently_used_beyond_budget():
+    from imgfx.graph import StageResult
+    cache = StageCache(max_bytes=250)
+    for k in "abc":
+        cache.put(k, StageResult(np.zeros(100, np.uint8), "unknown"))
+        if k == "b":
+            cache.get("a")  # a is now more recent than b
+    assert cache.get("b") is None and cache.get("a") is not None and cache.get("c") is not None
