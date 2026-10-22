@@ -46,10 +46,21 @@ def proxy_size(width: int, height: int, max_long_side: int) -> tuple[int, int, f
     return max(1, round(width * scale)), max(1, round(height * scale)), scale
 
 
-def make_proxy(img: np.ndarray, max_long_side: int = DEFAULT_MAX_LONG_SIDE) -> tuple[np.ndarray, float]:
-    """Downsample a linear image with a Lanczos3 filter. Returns (proxy, scale)."""
+def make_proxy(
+    img: np.ndarray, max_long_side: int = DEFAULT_MAX_LONG_SIDE, scale: float | None = None
+) -> tuple[np.ndarray, float]:
+    """Downsample a linear image with a Lanczos3 filter. Returns (proxy, scale).
+
+    By default the long side becomes at most `max_long_side`. With `scale`, the proxy is
+    that fraction of full size instead (never enlarged), so several files can share one
+    scale.
+    """
     h, w = img.shape[:2]
-    pw, ph, scale = proxy_size(w, h, max_long_side)
+    if scale is None:
+        pw, ph, scale = proxy_size(w, h, max_long_side)
+    else:
+        scale = min(scale, 1.0)
+        pw, ph = max(1, round(w * scale)), max(1, round(h * scale))
     if scale == 1.0:
         return img, 1.0
     nch = 1 if img.ndim == 2 else img.shape[2]
@@ -73,9 +84,10 @@ def default_cache_dir() -> Path:
     return Path.home() / ".cache" / "imgfx" / "proxies"
 
 
-def cache_key(path: Path, max_long_side: int) -> str:
+def cache_key(path: Path, max_long_side: int, scale: float | None = None) -> str:
     st = path.stat()
-    raw = f"{CACHE_VERSION}|{path.resolve()}|{st.st_mtime_ns}|{st.st_size}|{max_long_side}"
+    size = f"long {max_long_side}" if scale is None else f"scale {min(scale, 1.0):.6f}"
+    raw = f"{CACHE_VERSION}|{path.resolve()}|{st.st_mtime_ns}|{st.st_size}|{size}"
     return hashlib.sha1(raw.encode()).hexdigest()
 
 
@@ -113,12 +125,17 @@ def get_proxy(
     path: str | Path,
     max_long_side: int = DEFAULT_MAX_LONG_SIDE,
     cache_dir: Path | None = None,
+    scale: float | None = None,
 ) -> Proxy:
-    """Return the proxy for an image file, from the cache if it is current."""
+    """Return the proxy for an image file, from the cache if it is current.
+
+    Its long side is at most `max_long_side`, or with `scale` it is that fraction of
+    full size (the canvas scale, so every file's proxy shares it).
+    """
     path = Path(path)
     cache_dir = cache_dir or default_cache_dir()
     try:
-        file = cache_dir / f"{cache_key(path, max_long_side)}.npz"
+        file = cache_dir / f"{cache_key(path, max_long_side, scale)}.npz"
     except OSError as e:
         raise ImageLoadError(f"Cannot open {path}: {e.strerror}") from e
 
@@ -132,7 +149,7 @@ def get_proxy(
     img, info = load_image(path)
     t1 = time.perf_counter()
     log.info("%s: decoded %d × %d in %.2f s", path.name, info.width, info.height, t1 - t0)
-    small, scale = make_proxy(img, max_long_side)
+    small, scale = make_proxy(img, max_long_side, scale)
     del img
     t2 = time.perf_counter()
     proxy = Proxy(small, scale, info.width, info.height, path, info.referred)
@@ -142,6 +159,9 @@ def get_proxy(
         log.warning("Could not write proxy cache for %s: %s", path.name, e)
     t3 = time.perf_counter()
     h, w = small.shape[:2]
+    if max(w, h) > 2 * max_long_side:
+        log.warning("%s: proxy is %d × %d, much larger than usual: the file is far larger than the canvas file",
+                    path.name, w, h)
     log.info(
         "%s: proxy %d × %d (scale %.3f), downsample %.2f s, cache write %.2f s",
         path.name, w, h, scale, t2 - t1, t3 - t2,

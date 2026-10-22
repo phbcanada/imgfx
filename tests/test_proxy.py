@@ -105,3 +105,21 @@ def test_proxy_keeps_the_referred_kind_through_the_cache(tmp_path, big_png):
     cache = tmp_path / "cache"
     assert proxy.get_proxy(big_png, 150, cache).referred == "display"
     assert proxy.get_proxy(big_png, 150, cache).referred == "display"  # from the cache
+
+
+def test_make_proxy_at_a_given_scale_never_enlarges():
+    img = np.ones((400, 200, 3), np.float32)
+    small, scale = proxy.make_proxy(img, scale=0.25)
+    assert small.shape == (100, 50, 3) and scale == 0.25
+    same, scale = proxy.make_proxy(img, scale=2.0)
+    assert same is img and scale == 1.0
+
+
+def test_get_proxy_at_a_shared_scale(tmp_path, big_png):
+    cache = tmp_path / "cache"
+    default = proxy.get_proxy(big_png, 150, cache)
+    shared = proxy.get_proxy(big_png, 150, cache, scale=default.scale / 2)
+    assert shared.scale == pytest.approx(default.scale / 2)
+    assert shared.image.shape[1] == round(default.full_width * default.scale / 2)
+    assert proxy.cache_key(big_png, 150, 0.1) != proxy.cache_key(big_png, 150, 0.2)
+    assert proxy.cache_key(big_png, 150, 0.1) != proxy.cache_key(big_png, 150)
