@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from imgfx.color import PROPHOTO_TO_WORKING, WORKING_TO_PROPHOTO
 from imgfx.acr3 import ACR3_TABLE, DEFAULT_BLACK, acr3, exposure_ramp, exposure_tone, rgb_tone
 
 
@@ -37,10 +38,13 @@ def test_exposure_tone_darkens_but_keeps_white():
 
 
 def test_rgb_tone_curves_max_and_min_and_interpolates_the_middle():
-    rgb = np.array([[0.2, 0.5, 0.3], [0.4, 0.4, 0.4]], np.float32)
+    # RGBTone works in ProPhoto: give it a known ProPhoto colour via the working space.
+    prophoto = np.array([[0.2, 0.5, 0.3], [0.4, 0.4, 0.4]], np.float32)
+    rgb = prophoto @ PROPHOTO_TO_WORKING.T
     rgb_tone(rgb, lambda v: v ** 0.5)
-    np.testing.assert_allclose(rgb[0, 1], 0.5 ** 0.5)  # max
-    np.testing.assert_allclose(rgb[0, 0], 0.2 ** 0.5)  # min
+    out = rgb @ WORKING_TO_PROPHOTO.T
+    np.testing.assert_allclose(out[0, 1], 0.5 ** 0.5, rtol=1e-5)  # max
+    np.testing.assert_allclose(out[0, 0], 0.2 ** 0.5, rtol=1e-5)  # min
     expected_mid = 0.2 ** 0.5 + (0.5 ** 0.5 - 0.2 ** 0.5) * (0.3 - 0.2) / (0.5 - 0.2)
-    np.testing.assert_allclose(rgb[0, 2], expected_mid, rtol=1e-6)
-    np.testing.assert_allclose(rgb[1], 0.4 ** 0.5)  # grey stays grey
+    np.testing.assert_allclose(out[0, 2], expected_mid, rtol=1e-5)
+    np.testing.assert_allclose(rgb[1], 0.4 ** 0.5, rtol=1e-5)  # grey stays grey

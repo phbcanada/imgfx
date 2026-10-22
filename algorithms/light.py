@@ -20,7 +20,7 @@ Steps:
    L: zero at black (Shadows keeps the black point), and Highlights pulled down keeps
    full strength up to and past white so blown areas are recovered.
 4. Contrast (S-curve about the middle of L), Whites and Blacks are curves on L.
-5. Back to linear ProPhoto RGB, inside the gamut without changing hue: colours too
+5. Back to linear RGB, inside the gamut without changing hue: colours too
    bright for it are scaled down as a whole (keeping their saturation, as a clipped
    channel would), and colours too saturated for it get soft chroma compression at
    constant lightness, rolling smoothly into the edge so gradients don't crease. Fully
@@ -33,7 +33,7 @@ import numpy as np
 from scipy.ndimage import map_coordinates
 
 from imgfx.acr3 import acr3, exposure_ramp, rgb_tone
-from imgfx.color import LUMINANCE_WEIGHTS, PROPHOTO_TO_SRGB, oklab_to_prophoto, prophoto_to_oklab
+from imgfx.color import LUMINANCE_WEIGHTS, oklab_to_rgb, rgb_to_oklab
 from imgfx.filters import edge_aware_base
 
 NAME = "Light"
@@ -73,7 +73,6 @@ CHROMA_FOLLOW = 0.5         # chroma scales with (new L / old L) ** CHROMA_FOLLO
                             # 1 keeps saturation fully but also amplifies chroma noise in lifted shadows.
 CHROMA_MAX_GAIN = 2.0       # cap on that scale, so lifted near-blacks don't turn garish
 CURVE_CHROMA_MAX_GAIN = 4.0  # cap on the tone curve's chroma change
-GAMUT = "srgb"              # colours are brought inside this gamut: "srgb" (display) or "prophoto"
 GAMUT_KNEE = 0.9            # chroma above this fraction of the maximum (at that lightness and hue) is compressed
 GAMUT_TOLERANCE = 0.015     # relative to luminance: OKLab's constant-hue lines bulge out of sRGB
                             # along its blue edge, by up to 1.08 % of luminance (measured)
@@ -92,7 +91,7 @@ def run(image, exposure, contrast, highlights, shadows, whites, blacks, tone_cur
         np.divide(rgb, alpha[..., None], out=rgb, where=alpha[..., None] > 0)  # straight colour
     rgb *= np.float32(2.0 ** exposure)
 
-    lab = prophoto_to_oklab(rgb)
+    lab = rgb_to_oklab(rgb)
     l0 = lab[..., 0].copy()
     lightness = _tone_curve(l0, tone_curve, exposure)
     l_curve = lightness.copy()
@@ -113,7 +112,9 @@ def run(image, exposure, contrast, highlights, shadows, whites, blacks, tone_cur
     lab[..., 0] = lightness
     lab[..., 1:] *= chroma[..., None]
     rgb[...] = _to_rgb_in_gamut(lab)
-    np.clip(rgb, 0, 1, out=rgb)  # rounding only: colours inside sRGB are inside the ProPhoto cube
+    # Rounding only. The small negatives GAMUT_TOLERANCE allows are kept: clipping them
+    # would shift lightness and hue; the display clips them.
+    np.minimum(rgb, 1, out=rgb)
     if alpha is not None:
         rgb *= alpha[..., None]
     return out
@@ -163,7 +164,7 @@ def _tone_curve_chroma_gain(rgb, lab, l0, l_curve, tone_curve):
     grid = np.linspace(0, 1, _CURVE_LUT_N, dtype=np.float32)
     table = acr3(exposure_ramp(grid))
     adobe = rgb_tone(np.array(rgb, dtype=np.float32), lambda v: np.interp(v * (_CURVE_LUT_N - 1), np.arange(_CURVE_LUT_N), table).astype(np.float32))
-    c_adobe = np.hypot(*np.moveaxis(prophoto_to_oklab(adobe)[..., 1:], -1, 0))
+    c_adobe = np.hypot(*np.moveaxis(rgb_to_oklab(adobe)[..., 1:], -1, 0))
     c0 = np.hypot(lab[..., 1], lab[..., 2])
     return np.clip(np.divide(c_adobe, c0, out=np.ones_like(c0), where=c0 > 1e-5), 0, CURVE_CHROMA_MAX_GAIN)
 
@@ -269,35 +270,35 @@ def _curves(x, contrast, whites, blacks):
 # --- colour -----------------------------------------------------------------------
 
 def _outside(rgb):
-    """True where a linear ProPhoto colour is outside GAMUT. OKLab's constant-hue lines
+    """True where a linear RGB colour is outside the gamut. OKLab's constant-hue lines
     bulge slightly below 0 along sRGB's blue edge; a tolerance proportional to luminance
     absorbs that (and judges near-black colours as strictly as bright ones). The limit
     at 1 is strict."""
     tol = (GAMUT_TOLERANCE * np.clip(rgb @ LUMINANCE_WEIGHTS, 0, 1) + 1e-7)[..., None]
-    t = rgb @ PROPHOTO_TO_SRGB.T if GAMUT == "srgb" else rgb
-    return ((t < -tol) | (t > 1 + 1e-4)).any(axis=-1)
+    return ((rgb < -tol) | (rgb > 1 + 1e-4)).any(axis=-1)
 
 
 def _max_chroma(L, h):
-    """Largest OKLab chroma inside GAMUT at lightness L and hue angle h (bisection)."""
+    """Largest OKLab chroma inside the gamut at lightness L and hue angle h (bisection)."""
     lo, hi = np.zeros_like(L), np.full_like(L, 0.5)
     for _ in range(22):
         mid = (lo + hi) / 2
-        inside = ~_outside(oklab_to_prophoto(np.stack([L, mid * np.cos(h), mid * np.sin(h)], axis=-1)))
+        inside = ~_outside(oklab_to_rgb(np.stack([L, mid * np.cos(h), mid * np.sin(h)], axis=-1)))
         lo, hi = np.where(inside, mid, lo), np.where(inside, hi, mid)
     return lo
 
 
-_CMAX_CACHE = {}
+_CMAX_TABLE = None
 
 
 def _max_chroma_table():
     """_max_chroma on a lightness × hue grid, for a fast first estimate (cached)."""
-    if GAMUT not in _CMAX_CACHE:
+    global _CMAX_TABLE
+    if _CMAX_TABLE is None:
         L, h = np.meshgrid(np.linspace(0, 1, _CMAX_L, dtype=np.float32),
                            np.linspace(-np.pi, np.pi, _CMAX_H, dtype=np.float32), indexing="ij")
-        _CMAX_CACHE[GAMUT] = _max_chroma(L, h)
-    return _CMAX_CACHE[GAMUT]
+        _CMAX_TABLE = _max_chroma(L, h)
+    return _CMAX_TABLE
 
 
 def _scale_into_white(rgb):
@@ -305,8 +306,7 @@ def _scale_into_white(rgb):
     whole until their brightest channel is 1. Scaling linear RGB uniformly keeps hue and
     saturation exactly (in OKLab it moves straight towards black), so an overexposed
     red stays red, as a clipped channel would, instead of bleaching towards white."""
-    t = rgb @ PROPHOTO_TO_SRGB.T if GAMUT == "srgb" else rgb
-    peak = t.max(axis=-1)
+    peak = rgb.max(axis=-1)
     over = peak > 1
     if over.any():
         rgb = rgb.copy()
@@ -343,12 +343,12 @@ def _compress_chroma(lab):
 
 
 def _to_rgb_in_gamut(lab):
-    """OKLab -> linear ProPhoto inside GAMUT. Hue never changes.
+    """OKLab -> linear RGB inside the gamut. Hue never changes.
 
     Too bright: scale down as a whole (keeps saturation). Too saturated: soft chroma
     compression at constant lightness. Then once more for brightness, since giving up
     chroma at constant lightness can lift a channel past 1 near white.
     """
-    rgb = _scale_into_white(oklab_to_prophoto(lab))
-    rgb = oklab_to_prophoto(_compress_chroma(prophoto_to_oklab(rgb)))
+    rgb = _scale_into_white(oklab_to_rgb(lab))
+    rgb = oklab_to_rgb(_compress_chroma(rgb_to_oklab(rgb)))
     return _scale_into_white(rgb)

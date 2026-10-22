@@ -1,15 +1,16 @@
-"""Color math: transfer curves, working-space matrices, luminance.
+"""Color math: transfer curves, working-space matrices, luminance, OKLab.
 
-The working space is linear ProPhoto RGB (ROMM primaries, D50 white).
-Every source is converted into it on load; the display and 8-bit exports
-convert out of it to sRGB.
+The working space is linear sRGB (Rec.709 primaries, D65 white). Every source
+is converted into it on load; the display and exports apply the sRGB curve.
+ProPhoto conversions remain for camera raw (LibRaw outputs ProPhoto) and for
+Adobe's RGBTone (imgfx.acr3), which is defined in ProPhoto.
 """
 
 from __future__ import annotations
 
 import numpy as np
 
-WORKING_SPACE = "linear ProPhoto RGB (D50)"
+WORKING_SPACE = "linear sRGB (Rec.709, D65)"
 
 # Row strips keep temporaries small when converting very large images.
 STRIP_ROWS = 256
@@ -50,12 +51,13 @@ def bradford(src_white, dst_white) -> np.ndarray:
 _SRGB_TO_XYZ_D65 = rgb_to_xyz_matrix(SRGB_PRIMARIES, D65)
 _PROPHOTO_TO_XYZ_D50 = rgb_to_xyz_matrix(PROPHOTO_PRIMARIES, D50)
 
-_srgb_to_prophoto = np.linalg.inv(_PROPHOTO_TO_XYZ_D50) @ bradford(D65, D50) @ _SRGB_TO_XYZ_D65
-SRGB_TO_PROPHOTO = _srgb_to_prophoto.astype(np.float32)
-PROPHOTO_TO_SRGB = np.linalg.inv(_srgb_to_prophoto).astype(np.float32)
+# Working space (linear sRGB) <-> linear ProPhoto, with Bradford adaptation D65 <-> D50.
+_working_to_prophoto = np.linalg.inv(_PROPHOTO_TO_XYZ_D50) @ bradford(D65, D50) @ _SRGB_TO_XYZ_D65
+WORKING_TO_PROPHOTO = _working_to_prophoto.astype(np.float32)
+PROPHOTO_TO_WORKING = np.linalg.inv(_working_to_prophoto).astype(np.float32)
 
-# Luminance (Y) weights for the working space.
-LUMINANCE_WEIGHTS = _PROPHOTO_TO_XYZ_D50[1].astype(np.float32)
+# Luminance (Y) weights for the working space: Rec.709's 0.2126, 0.7152, 0.0722.
+LUMINANCE_WEIGHTS = _SRGB_TO_XYZ_D65[1].astype(np.float32)
 
 
 # --- helpers -----------------------------------------------------------------
@@ -133,22 +135,22 @@ _OKLAB_M2 = np.array(
      [1.9779984951, -2.4285922050, 0.4505937099],
      [0.0259040371, 0.7827717662, -0.8086757660]]
 )
-_prophoto_to_lms = _OKLAB_M1 @ bradford(D50, D65) @ _PROPHOTO_TO_XYZ_D50
-# Scale so ProPhoto white (1, 1, 1) lands exactly on L = 1, a = b = 0.
-_prophoto_to_lms = _prophoto_to_lms / (_prophoto_to_lms @ np.ones(3))[:, None]
-PROPHOTO_TO_LMS = _prophoto_to_lms.astype(np.float32)
-LMS_TO_PROPHOTO = np.linalg.inv(_prophoto_to_lms).astype(np.float32)
+_rgb_to_lms = _OKLAB_M1 @ _SRGB_TO_XYZ_D65
+# Scale so white (1, 1, 1) lands exactly on L = 1, a = b = 0.
+_rgb_to_lms = _rgb_to_lms / (_rgb_to_lms @ np.ones(3))[:, None]
+RGB_TO_LMS = _rgb_to_lms.astype(np.float32)
+LMS_TO_RGB = np.linalg.inv(_rgb_to_lms).astype(np.float32)
 LMS_TO_OKLAB = _OKLAB_M2.astype(np.float32)
 OKLAB_TO_LMS = np.linalg.inv(_OKLAB_M2).astype(np.float32)
 
 
-def prophoto_to_oklab(rgb: np.ndarray) -> np.ndarray:
-    """Linear ProPhoto RGB (...×3) -> OKLab (...×3). Out-of-gamut values are allowed."""
-    m1, m2 = PROPHOTO_TO_LMS.T, LMS_TO_OKLAB.T
+def rgb_to_oklab(rgb: np.ndarray) -> np.ndarray:
+    """Working-space linear RGB (...×3) -> OKLab (...×3). Out-of-gamut values are allowed."""
+    m1, m2 = RGB_TO_LMS.T, LMS_TO_OKLAB.T
     return apply_in_strips(lambda block: np.cbrt(block @ m1) @ m2, rgb)
 
 
-def oklab_to_prophoto(lab: np.ndarray) -> np.ndarray:
-    """OKLab (...×3) -> linear ProPhoto RGB (...×3)."""
-    m1, m2 = OKLAB_TO_LMS.T, LMS_TO_PROPHOTO.T
+def oklab_to_rgb(lab: np.ndarray) -> np.ndarray:
+    """OKLab (...×3) -> working-space linear RGB (...×3)."""
+    m1, m2 = OKLAB_TO_LMS.T, LMS_TO_RGB.T
     return apply_in_strips(lambda block: ((block @ m1) ** 3) @ m2, lab)

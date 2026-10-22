@@ -7,27 +7,22 @@ import OpenImageIO as oiio
 import pytest
 
 from imgfx import io
-from imgfx.color import SRGB_TO_PROPHOTO, srgb_to_linear
-
-
-def to_prophoto(rgb):
-    return SRGB_TO_PROPHOTO @ np.asarray(rgb, np.float32)
+from imgfx.color import srgb_to_linear
 
 
 def test_load_8bit_rgb_is_linearized(tmp_path, write_img):
     data = np.full((4, 5, 3), 128, np.uint8)
     img, info = io.load_image(write_img(tmp_path / "g.png", data))
     assert img.dtype == np.float32 and img.shape == (4, 5, 3)
-    # Gray stays gray in ProPhoto (shared white point after adaptation).
     np.testing.assert_allclose(img, srgb_to_linear(np.float32(128 / 255)), rtol=1e-5)
     assert info.decoded_srgb and (info.width, info.height, info.channels) == (5, 4, 3)
 
 
-def test_load_converts_srgb_colors_to_prophoto(tmp_path, write_img):
+def test_load_keeps_srgb_primaries(tmp_path, write_img):
     data = np.zeros((1, 1, 3), np.uint8)
     data[...] = (255, 0, 0)
     img, _ = io.load_image(write_img(tmp_path / "red.png", data))
-    np.testing.assert_allclose(img[0, 0], to_prophoto([1, 0, 0]), rtol=1e-5)
+    np.testing.assert_allclose(img[0, 0], np.float32([1, 0, 0]), rtol=1e-5)
 
 
 def test_load_rgba_png_linearizes_then_premultiplies(tmp_path, write_img):
@@ -35,7 +30,7 @@ def test_load_rgba_png_linearizes_then_premultiplies(tmp_path, write_img):
     data[...] = (255, 128, 0, 128)
     img, _ = io.load_image(write_img(tmp_path / "a.png", data))
     a = 128 / 255
-    rgb = to_prophoto([1.0, srgb_to_linear(np.float32(128 / 255)), 0.0]) * a
+    rgb = np.float32([1.0, srgb_to_linear(np.float32(128 / 255)), 0.0]) * a
     np.testing.assert_allclose(img[0, 0], [*rgb, a], rtol=1e-5, atol=1e-7)
 
 
@@ -58,7 +53,7 @@ def test_load_float_exr_is_left_linear(tmp_path, write_img):
     data[0, 0] = (1.0, 0.0, 0.0)
     img, info = io.load_image(write_img(tmp_path / "hdr.exr", data, fmt=oiio.HALF, unassociated=False))
     np.testing.assert_allclose(img[1, 1], 2.5, rtol=1e-5)
-    np.testing.assert_allclose(img[0, 0], to_prophoto([1, 0, 0]), rtol=1e-3)
+    np.testing.assert_allclose(img[0, 0], np.float32([1, 0, 0]), rtol=1e-3)
     assert not info.decoded_srgb
 
 
@@ -72,7 +67,7 @@ def test_display_conversion_unpremultiplies_and_encodes():
     mid = float(srgb_to_linear(np.float32(128 / 255)))
     srgb_linear = np.array([mid, 0.0, 1.0], np.float32)
     img = np.zeros((1, 2, 4), np.float32)
-    img[0, 0, :3] = to_prophoto(srgb_linear) * a
+    img[0, 0, :3] = np.float32(srgb_linear) * a
     img[0, 0, 3] = a
     out = io.to_display_u8(img)
     assert out.dtype == np.uint8 and out.shape == (1, 2, 4)
@@ -84,8 +79,9 @@ def test_display_conversion_clamps_and_handles_rgb_and_scalar():
     rgb = np.array([[[2.0, 2.0, 2.0], [0.0, 1.0, 0.0]]], np.float32)
     out = io.to_display_u8(rgb)
     np.testing.assert_array_equal(out[0, 0], [255, 255, 255, 255])
-    # ProPhoto pure green is outside sRGB: red and blue clip to 0.
-    assert out[0, 1, 0] == 0 and out[0, 1, 2] == 0 and out[0, 1, 1] == 255
+    np.testing.assert_array_equal(out[0, 1], [0, 255, 0, 255])
+    # Out of gamut (negative) channels clip to 0 on screen.
+    np.testing.assert_array_equal(io.to_display_u8(np.array([[[-0.5, 1.0, 0.0]]], np.float32))[0, 0], [0, 255, 0, 255])
     scalar = np.array([[1.0]], np.float32)
     np.testing.assert_array_equal(io.to_display_u8(scalar)[0, 0], [255, 255, 255, 255])
 

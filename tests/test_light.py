@@ -26,7 +26,7 @@ def run(alg, img, **values):
 
 
 def lightness(rgb):
-    return color.prophoto_to_oklab(rgb[..., :3])[..., 0]
+    return color.rgb_to_oklab(rgb[..., :3])[..., 0]
 
 
 def grey_ramp(n=400, top=1.0):
@@ -52,13 +52,13 @@ RAMP_ROWS = (140, 160, 180, 220, 238, 256, 300, 318, 336)
 @pytest.mark.parametrize("values", SETTINGS)
 def test_chart_ramps_stay_smooth_and_keep_hue(light, chart, tone_curve, values):
     out = run(light, chart, tone_curve=tone_curve, **values)
-    srgb = out @ color.PROPHOTO_TO_SRGB.T
+    srgb = out
     # Inside sRGB, up to the small tolerance Light allows below 0 for OKLab's bulge along
     # the blue edge (1.5 % of luminance; the display clips that sliver).
     assert srgb.min() > -0.016 and srgb.max() < 1.001, "every colour stays inside sRGB"
     for y in RAMP_ROWS:
-        lab_in = color.prophoto_to_oklab(chart[y, 10:1430])
-        lab = color.prophoto_to_oklab(out[y, 10:1430])
+        lab_in = color.rgb_to_oklab(chart[y, 10:1430])
+        lab = color.rgb_to_oklab(out[y, 10:1430])
         # Lightness along the ramp never goes backwards (beyond the JPEG's own wiggle).
         assert np.diff(uniform_filter1d(lab[:, 0], 25)).min() > -1e-3
         # Hue is untouched wherever colour remains.
@@ -73,7 +73,7 @@ def test_no_crease_where_a_ramp_meets_the_gamut_edge(light, chart):
     # soft compression keeps the change in chroma along the ramp smooth (no kink).
     out = run(light, chart, shadows=100, tone_curve="none")
     for y in (160, 238, 318):
-        lab = color.prophoto_to_oklab(out[y, 10:1430])
+        lab = color.rgb_to_oklab(out[y, 10:1430])
         c = uniform_filter1d(np.hypot(lab[:, 1], lab[:, 2]), 15)
         assert np.abs(np.diff(c, 2)).max() < 4e-3
 
@@ -84,7 +84,7 @@ def test_no_crease_where_a_ramp_meets_the_gamut_edge(light, chart):
 @pytest.mark.parametrize("values", SETTINGS)
 def test_grey_response_is_monotone_and_bounded(light, tone_curve, values):
     out = run(light, grey_ramp(top=1.2), tone_curve=tone_curve, **values)
-    assert out.min() >= 0 and out.max() <= 1
+    assert out.min() >= -1e-6 and out.max() <= 1  # -1e-6: rounding at black
     L = lightness(out[0])
     assert np.all(np.diff(L) >= -1e-5)
     assert np.abs(out[0, :, 0] - out[0, :, 2]).max() < 1e-4, "greys stay grey"
@@ -101,7 +101,7 @@ def test_slider_combinations_never_reverse_tones(light):
 def test_tone_curve_none_is_identity_at_defaults(light, chart):
     out = run(light, chart, tone_curve="none")
     # Only the soft gamut compression touches anything: the most saturated colours.
-    lab_in, lab = color.prophoto_to_oklab(chart), color.prophoto_to_oklab(out)
+    lab_in, lab = color.rgb_to_oklab(chart), color.rgb_to_oklab(out)
     np.testing.assert_allclose(lab[..., 0], lab_in[..., 0], atol=1e-4)
     c_in, c_out = np.hypot(lab_in[..., 1], lab_in[..., 2]), np.hypot(lab[..., 1], lab[..., 2])
     assert (c_out / np.maximum(c_in, 1e-6))[c_in > 0.02].min() > 0.96
@@ -161,7 +161,7 @@ def test_negative_settings_undo_positive_ones(light):
 def test_saturated_blue_is_not_treated_as_a_deep_shadow(light):
     # Pure blue has luminance 0.06 but OKLab lightness 0.45: a mid-tone, not a shadow.
     blue = np.zeros((4, 4, 3), np.float32)
-    blue[...] = color.SRGB_TO_PROPHOTO @ np.array([0, 0, 1], np.float32)
+    blue[...] = (0, 0, 1)
     dark = np.full((4, 4, 3), 0.06, np.float32)  # a grey with the same luminance
     lift_blue = lightness(run(light, blue, tone_curve="none", shadows=100))[2, 2] - lightness(blue)[2, 2]
     lift_dark = lightness(run(light, dark, tone_curve="none", shadows=100))[2, 2] - lightness(dark)[2, 2]
@@ -239,8 +239,8 @@ GREY_XS = PATCH_XS                             # the grey steps, row 540
 
 @pytest.mark.parametrize("ev", [0.5, 1.0, 2.0])
 def test_exposure_keeps_saturated_colours_coloured_and_alike(light, chart, ev):
-    lab_in = color.prophoto_to_oklab(chart[60, PATCH_XS])
-    lab = color.prophoto_to_oklab(run(light, chart, tone_curve="none", exposure=ev)[60, PATCH_XS])
+    lab_in = color.rgb_to_oklab(chart[60, PATCH_XS])
+    lab = color.rgb_to_oklab(run(light, chart, tone_curve="none", exposure=ev)[60, PATCH_XS])
     kept = np.hypot(lab[:, 1], lab[:, 2]) / np.hypot(lab_in[:, 1], lab_in[:, 2])
     assert kept.min() > 0.9, "no patch bleaches towards white"
     assert kept.max() - kept.min() < 0.05, "every hue responds alike"

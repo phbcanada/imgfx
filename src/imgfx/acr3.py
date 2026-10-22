@@ -4,7 +4,8 @@ The table maps linear ProPhoto RGB values in 0..1 (after the exposure ramp) to
 display-linear values in 0..1, sampled at 1025 evenly spaced inputs and
 interpolated linearly, as dng_tone_curve_acr3_default::Evaluate does. The DNG SDK
 applies it with RGBTone: the curve on each pixel's largest and smallest channel,
-the middle channel placed proportionally between them (keeps hue).
+the middle channel placed proportionally between them (keeps hue). RGBTone is
+defined in ProPhoto RGB, so `rgb_tone` converts the working space to ProPhoto and back.
 
 Source: Adobe DNG SDK 1.4, source/dng_render.cpp (as mirrored at
 https://android.googlesource.com/platform/external/dng_sdk). The original notice:
@@ -21,6 +22,8 @@ modify and distribute the software, provided copyright notices are kept.
 """
 
 import numpy as np
+
+from imgfx.color import PROPHOTO_TO_WORKING, WORKING_TO_PROPHOTO
 
 # Default black clip of the DNG reference renderer: Shadows (5) × 0.001.
 DEFAULT_BLACK = 0.005
@@ -197,16 +200,18 @@ def exposure_tone(x: np.ndarray, exposure: float) -> np.ndarray:
 
 
 def rgb_tone(rgb: np.ndarray, curve) -> np.ndarray:
-    """Apply a 1-D curve the DNG SDK way (RefBaselineRGBTone), in place on an ...×3 array.
+    """Apply a 1-D curve the DNG SDK way (RefBaselineRGBTone), in place on an ...×3
+    working-space array.
 
-    The curve maps each pixel's largest and smallest channel; the middle channel keeps
-    its relative position between them. Channels are clamped to 0..1 first.
+    In ProPhoto, the curve maps each pixel's largest and smallest channel; the middle
+    channel keeps its relative position between them. Channels are clamped to 0..1 first.
     """
+    rgb[...] = rgb @ WORKING_TO_PROPHOTO.T
     np.clip(rgb, 0, 1, out=rgb)
     mx = rgb.max(axis=-1, keepdims=True)
     mn = rgb.min(axis=-1, keepdims=True)
     tmx, tmn = curve(mx), curve(mn)
     span = mx - mn
     frac = np.divide(rgb - mn, span, out=np.zeros_like(rgb), where=span > 0)
-    rgb[...] = tmn + (tmx - tmn) * frac
+    rgb[...] = (tmn + (tmx - tmn) * frac) @ PROPHOTO_TO_WORKING.T
     return rgb

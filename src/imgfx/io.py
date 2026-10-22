@@ -1,8 +1,8 @@
 """Image load/save and conversion into and out of the working space.
 
-Everything past `load_image` is linear ProPhoto RGB float32 with
-premultiplied alpha (see `imgfx.color`). sRGB appears only on the way in
-(decoding ordinary files) and on the way out (`to_display_u8`).
+Everything past `load_image` is linear sRGB (Rec.709 primaries) float32 with
+premultiplied alpha (see `imgfx.color`). The sRGB curve appears only on the way
+in (decoding ordinary files) and on the way out (`to_display_u8`).
 """
 
 from __future__ import annotations
@@ -66,7 +66,7 @@ def unpremultiply_inplace(rgba: np.ndarray) -> None:
 # --- loading -----------------------------------------------------------------
 
 def load_image(path: str | Path) -> tuple[np.ndarray, ImageInfo]:
-    """Load an image as linear ProPhoto float32, H×W×3 or H×W×4 with premultiplied alpha."""
+    """Load an image as linear sRGB float32, H×W×3 or H×W×4 with premultiplied alpha."""
     path = Path(path)
     if path.suffix.lower() in RAW_EXTENSIONS:
         return _load_raw(path)
@@ -135,8 +135,7 @@ def _load_oiio(path: Path) -> tuple[np.ndarray, ImageInfo]:
     if has_alpha and unassociated:
         premultiply_inplace(img)
 
-    # Linear float files are assumed to use Rec.709/sRGB primaries.
-    color.apply_matrix(img[..., :3], color.SRGB_TO_PROPHOTO, out=img[..., :3])
+    # Linear float files are assumed to use Rec.709/sRGB primaries: already the working space.
 
     info = ImageInfo(
         path=path,
@@ -181,8 +180,11 @@ def _load_raw(path: Path) -> tuple[np.ndarray, ImageInfo]:
     view = crop_and_orient(rgb16, sizes)
     h, w = view.shape[:2]
     img = np.empty((h, w, 3), np.float32)
+    # LibRaw's integer sRGB output would clip saturated colours, so it outputs ProPhoto
+    # and we convert to the working space here.
+    to_working = np.ascontiguousarray(color.PROPHOTO_TO_WORKING.T)
     for y in range(0, h, STRIP_ROWS):
-        np.multiply(view[y:y + STRIP_ROWS], np.float32(1 / 65535), out=img[y:y + STRIP_ROWS])
+        np.matmul(view[y:y + STRIP_ROWS] * np.float32(1 / 65535), to_working, out=img[y:y + STRIP_ROWS])
     del rgb16, view
 
     info = ImageInfo(
@@ -196,20 +198,19 @@ def _load_raw(path: Path) -> tuple[np.ndarray, ImageInfo]:
 def to_display_u8(img: np.ndarray) -> np.ndarray:
     """Working-space premultiplied float (rgb, rgba or scalar) -> sRGB uint8 RGBA, straight alpha.
 
-    Colors outside the sRGB gamut are clipped here, for display only.
+    Values outside 0..1 (out of gamut or brighter than white) are clipped here, for display only.
     """
     if img.ndim == 2:
         img = img[..., np.newaxis]
     h, w, nch = img.shape
     out = np.empty((h, w, 4), np.uint8)
-    to_srgb = np.ascontiguousarray(color.PROPHOTO_TO_SRGB.T)
     for y in range(0, h, STRIP_ROWS):
         block = img[y:y + STRIP_ROWS].astype(np.float32, copy=False)
         dst = out[y:y + STRIP_ROWS]
         if nch >= 3:
-            rgb = block[..., :3] @ to_srgb
+            rgb = block[..., :3]
         else:
-            # Scalar data (masks): show the value as gray, no gamut conversion.
+            # Scalar data (masks): show the value as gray.
             rgb = np.repeat(block[..., :1], 3, axis=2)
         if nch == 4:
             a = block[..., 3:4]

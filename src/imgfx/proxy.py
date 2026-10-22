@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 
 DEFAULT_MAX_LONG_SIDE = 2000
 # Bump when the proxy contents change (filter, color handling, file layout).
-CACHE_VERSION = 3
+CACHE_VERSION = 4  # 4: linear sRGB working space (was ProPhoto)
 
 
 @dataclass(frozen=True)
