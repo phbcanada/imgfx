@@ -145,6 +145,12 @@ Implement one at a time. Each one should leave the app runnable.
 5. Full-resolution render in a subprocess, with sidecar JSON.
 6. Hot reload of algorithm files, then the full-resolution crop preview.
 
+### Possible later milestones
+
+Not committed to. Each needs a plan and approval like any other milestone.
+
+7. **Prompt-to-operator panel.** A panel where the user describes an operator in plain language and Claude writes it into `algorithms/`, where it is loaded at run time. Likely approach: the Claude Agent SDK (`claude-agent-sdk`) started in the project directory, so it reads this file and the existing algorithms, running on a worker thread like the preview. After the file is written, the app validates it with the loader and test-runs it on the current proxy, sends any error back for a retry (a few attempts at most), then reloads and selects the new operator. The agent's tools are limited to reading the project and writing in `algorithms/`. Open questions: authentication (an API key is the supported route) and whether generated operators should preview in a subprocess for isolation. Builds on milestone 6's reload.
+
 ## Working conventions for Claude Code
 
 - Propose a plan before writing code for each milestone, and wait for approval.
