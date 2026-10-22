@@ -5,6 +5,8 @@ version of a plane (e.g. lightness) that keeps strong edges, computed on a fixed
 grid so a proxy and the full render get the same result.
 
 `edge_strength` is the lightness-gradient edge measure shared by Edges and Edge Colors.
+`structure_tensor` and `orientation` measure the direction of edges (Edge Flow);
+`weighted_gaussian` averages without letting transparent pixels leak into neighbours.
 """
 
 from __future__ import annotations
@@ -119,3 +121,46 @@ def edge_strength(rgb: np.ndarray, alpha: np.ndarray | None, blur: float, streng
     if alpha is not None:
         out *= alpha
     return out.astype(np.float32)
+
+
+def weighted_gaussian(x: np.ndarray, weight: np.ndarray | None, sigma: float) -> np.ndarray:
+    """Gaussian blur of `x` (H×W or H×W×C) as a weighted average: pixels with weight 0
+    (e.g. alpha 0) don't pull their neighbours towards their value. Plain blur if
+    `weight` is None. Where every weight in reach is 0 the result is 0."""
+    if weight is None:
+        return gaussian_filter(x, (sigma, sigma) + (0,) * (x.ndim - 2))
+    w = gaussian_filter(weight.astype(np.float32), sigma)
+    w = w[..., None] if x.ndim == 3 else w
+    xw = x * (weight[..., None] if x.ndim == 3 else weight)
+    num = gaussian_filter(xw, (sigma, sigma) + (0,) * (x.ndim - 2))
+    return np.divide(num, w, out=np.zeros_like(num), where=w > 1e-6)
+
+
+def structure_tensor(
+    plane: np.ndarray, blur: float, smooth: float, weight: np.ndarray | None = None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The smoothed structure tensor (Jxx, Jxy, Jyy) of a plane such as lightness.
+
+    Gradients are taken after a Gaussian blur of `blur` (sigma, pixels at the current
+    scale), as per-pixel slopes; their products are averaged over a Gaussian of
+    `smooth`, weighted by `weight` if given. The largest eigenvector is the dominant
+    gradient direction, so edges run along the smallest one. See `orientation`."""
+    p = gaussian_filter(plane, max(blur, MIN_EDGE_SIGMA))
+    gx, gy = sobel(p, axis=1) / 8, sobel(p, axis=0) / 8
+    s = max(smooth, 0.5)
+    return (weighted_gaussian(gx * gx, weight, s), weighted_gaussian(gx * gy, weight, s),
+            weighted_gaussian(gy * gy, weight, s))
+
+
+def orientation(jxx: np.ndarray, jxy: np.ndarray, jyy: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """From a structure tensor: (angle, coherence, energy).
+
+    `angle` is the dominant gradient direction in radians, in (-pi/2, pi/2] (an axis,
+    so it has no sign; edges run at angle + pi/2), in screen coordinates (y down).
+    `coherence` is ((l1 - l2) / (l1 + l2))**2 in 0..1: 1 for a clean straight edge, 0
+    where every direction is alike. `energy` is sqrt(l1 + l2), the RMS slope."""
+    angle = 0.5 * np.arctan2(2 * jxy, jxx - jyy)
+    trace = jxx + jyy
+    diff = np.sqrt((jxx - jyy) ** 2 + 4 * jxy * jxy)
+    coherence = np.divide(diff, trace, out=np.zeros_like(trace), where=trace > 1e-12) ** 2
+    return angle.astype(np.float32), np.clip(coherence, 0, 1).astype(np.float32), np.sqrt(np.maximum(trace, 0))
