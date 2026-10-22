@@ -2,121 +2,161 @@
 
 ## Project summary
 
-An experimental image manipulation and compositing tool. The user loads or generates one or two source images, applies one experimental algorithm, and previews the result at medium resolution. When the result looks promising, they run a full-resolution render. Full-resolution images can be up to roughly 10k × 10k pixels.
+An experimental tool for **feature-driven image manipulation**: extract structure from an image (edges, distance fields, depth, segments, subject mattes, flow), turn it into masks and vector fields, and use those to distort, merge and recombine images. Standard layer-and-blend-mode work is what Photoshop already does well and is not the goal here.
+
+The user loads or generates sources, builds a short list of **stages** (each one an algorithm applied to earlier stages), and previews any stage at medium resolution. When the result looks promising, they run a full-resolution render. Full-resolution images can be up to roughly 10k × 10k pixels.
 
 The priority is a fast experiment loop: edit an algorithm file, save, see the result. Everything else comes second.
 
 ## Scope
 
-### In scope (MVP)
-- One or two **sources**, each either a **file** (image on disk) or a **generator** (code that creates an image or an alpha/mask).
-- One **operator** applied to the sources: unary (one input) or binary (two inputs).
-- Medium-resolution proxy preview that updates automatically when parameters change.
+### In scope
+- **Stages**: files, generators, and algorithms applied to earlier stages, so that a feature extracted from A can feed a later stage as its mask or field (e.g. *Edges(A) → Distance field → Displace A*).
+- Image and **field** data: rgb, rgba, scalar (masks, depth, distances), vector (displacements, orientation), labels (segments).
+- Classic extractors (NumPy, SciPy, scikit-image, OpenCV) and **ML extractors** (PyTorch: depth, subject mattes, segmentation, learned edges, flow).
+- Medium-resolution proxy preview that updates automatically when parameters change, for any stage.
 - Full-resolution render on demand, written to disk.
 - Algorithms are plain Python files in `algorithms/`, discovered at startup and hot-reloaded when saved.
 
 ### Explicitly out of scope for now
 Do not build these unless asked. Do avoid designs that would make them impossible later.
-- Node-graph editor and chaining multiple operators
+- A node-graph *editor*. Stages form a small graph internally, but the GUI shows them as a list.
 - Tiled or streaming evaluation
-- GPU backends
+- A GPU pipeline. Arrays between stages are NumPy; an algorithm may use PyTorch (MPS or CPU) internally.
 - Video or image sequences
+
+### Dependencies and licences
+Any package or model may be used if its licence allows it. Prefer permissive licences (MIT, BSD, Apache). Code or weights under GPL or non-commercial licences may be used, but say so in the algorithm file's docstring and in the model registry, since they limit how results or code can be shared. Credit the source in any algorithm adapted from other code. Ideas from GPL or non-commercial code (G'MIC, darktable, Shadertoy) are free to reimplement; copying their code is not.
 
 ## Core concepts
 
 ### Algorithm files
-Each algorithm is one Python file in `algorithms/`. Generators, unary operators and binary operators share one contract, distinguished by how many image inputs they declare:
+Each algorithm is one Python file in `algorithms/`. Generators, extractors, mask makers and operators share one contract, distinguished by the inputs they declare:
 
 ```python
-NAME = "Soft Screen"
-DESCRIPTION = "Screen blend with a blurred overlay."
-INPUTS = ["base", "overlay"]      # [] = generator, 1 name = unary, 2 = binary
-OUTPUT = "rgba"                    # "rgb" | "rgba" | "scalar" | "same"
+NAME = "Displace"
+DESCRIPTION = "Move pixels of the image along a vector field."
+INPUTS = {"image": "image", "field": "vector"}   # {} = generator
+OUTPUT = "same"                                    # see data types below
 PARAMS = {
-    "radius":   {"type": "float", "default": 20.0, "min": 0, "max": 500, "spatial": True},
-    "strength": {"type": "float", "default": 0.5,  "min": 0, "max": 1},
-    "mode":     {"type": "enum",  "default": "a", "options": ["a", "b"]},
+    "amount": {"type": "float", "default": 1.0, "min": 0, "max": 10},
+    "edges":  {"type": "enum",  "default": "clamp", "options": ["clamp", "wrap", "mirror"]},
 }
 
-def run(base, overlay, radius, strength, mode, ctx):
+def run(image, field, amount, edges, ctx):
     ...
     return result
 ```
 
+Data types (all NumPy, canvas-sized unless noted):
+
+| Type | Array | Meaning |
+|---|---|---|
+| `rgb` | H×W×3 float32 | colour, linear light |
+| `rgba` | H×W×4 float32 | colour with **premultiplied** alpha |
+| `scalar` | H×W float32 | masks, alpha, depth, distances; masks are nominally 0–1 |
+| `vector` | H×W×2 float32 | (dx, dy) offsets **in pixels at the current scale**, x right, y down |
+| `labels` | H×W int32 | segment ids; 0 = no segment |
+
 Contract rules:
-- Inputs and outputs are NumPy `float32` arrays: `H×W×3` (rgb), `H×W×4` (rgba, **premultiplied alpha**), or `H×W` (scalar, used for alpha and masks).
-- `OUTPUT = "same"` means the result has the same layout as the first input. Use it for adjustments that should work on rgb and rgba alike. **Alpha must be preserved**: such an operator carries the input's alpha through unchanged unless altering it is the point of the algorithm. Generators can't use `"same"`.
+- `INPUTS` maps each input name to the type it accepts: one of the types above, `"image"` (rgb or rgba) or `"any"`. Up to 3 inputs. A list of names (`["image"]`) is shorthand for all `"image"`. The GUI only offers compatible stages for each input.
+- `OUTPUT` is one of the data types, or `"same"`: the same layout as the first input. Use `"same"` for adjustments that should work on rgb and rgba alike. **Alpha must be preserved**: such an operator carries the input's alpha through unchanged unless altering it is the point of the algorithm. Generators can't use `"same"`.
 - Alpha-aware algorithms should measure colour on unpremultiplied values (premultiplied colour is dimmed by transparency) and keep fully transparent pixels from influencing their neighbours, e.g. by weighting neighbourhood averages by alpha. `algorithms/lighting.py` shows both.
 - Pixel values are **linear light**, nominally 0–1 but not clamped. Values above 1 are allowed.
-- Parameter types: `float`, `int`, `bool`, `enum`, `color`, `seed`. The GUI builds its parameter panel automatically from `PARAMS`. **`color` and `seed` are deferred**: the loader rejects them as "not supported yet" until an algorithm needs them (open questions: what a color default's numbers mean, and how `seed` params relate to `ctx.seed`).
+- **Vector fields scale with the image.** A vector is measured in pixels of the array it is in, so the framework multiplies vector values by the resize factor whenever it resizes a field (and, like `spatial` parameters, the same field means the same displacement at every scale). Labels are resized with nearest-neighbour, never interpolated. Absolute-coordinate maps (Nuke-style STMaps) may be added later as a separate type.
+- Parameter types: `float`, `int`, `bool`, `enum`, `color`, `seed`. The GUI builds its parameter panel automatically from `PARAMS`. **`color` and `seed` are deferred**: the loader rejects them as "not supported yet" until an algorithm needs them (open questions: what a color default's numbers mean, and how `seed` params relate to `ctx.seed`). A `points` type (clicks or a box on the viewer, for SAM-style segmentation) is a later addition.
 - Parameter keys: `type`, `default`, and optionally `min`, `max`, `step` (float/int; slider and spin-box increment), `options` (enum), `spatial` (float/int), `label` (display name; defaults to the key, capitalized), `default_for` (a different default depending on the first input: `{"display": ..., "scene": ...}`, e.g. Light's tone curve is `none` for JPEGs). Unknown keys are an error, which catches typos. Numbers outside `min`/`max` are clamped.
-- **Loading a new input image resets every operator's parameters** to their defaults for that kind of input (`default_for`), so a setting chosen for one image never carries over silently. The panel always shows the actual value, never an "auto".
+- **Loading a new input image resets the parameters of the stages that depend on it** to their defaults for that kind of input (`default_for`), so a setting chosen for one image never carries over silently. The panel always shows the actual value, never an "auto".
 - `"spatial": True` marks a parameter measured in full-resolution pixels. The framework multiplies it by the current scale before calling `run`, so previews match full renders.
-- `ctx` provides `ctx.scale` (1.0 for full res, less than 1 for proxies), `ctx.width` and `ctx.height` (the canvas size at the current scale), `ctx.working_space`, `ctx.luminance(rgb)`, and `ctx.sources`: one `SourceInfo` per input with `referred` = `"display"` (already rendered: decoded from sRGB, e.g. JPEG/PNG/8-16-bit TIFF), `"scene"` (raw or linear float, not yet tone mapped) or `"unknown"`; empty when the caller gives no information. `ctx.seed` is deferred with the `seed` type.
+- Optional `ANALYSIS_SIZE = <pixels>`: the algorithm works at a fixed resolution. The framework downsamples its inputs so the long side is at most this many pixels, runs it, and resizes the result back to the canvas (scaling vectors, nearest-neighbour for labels). Proxy and full render then see the same structure. ML extractors use this; so can classic extractors whose result should not change with resolution.
+- Optional `LIVE = False`: the algorithm is too slow to re-run on every parameter change (e.g. optimisation-based effects). The preview shows a Run button for it instead.
+- `ctx` provides `ctx.scale` (1.0 for full res, less than 1 for proxies), `ctx.width` and `ctx.height` (the canvas size at the current scale), `ctx.working_space`, `ctx.luminance(rgb)`, and `ctx.sources`: one `SourceInfo` per input with `referred` = `"display"` (already rendered: decoded from sRGB, e.g. JPEG/PNG/8-16-bit TIFF), `"scene"` (raw or linear float, not yet tone mapped) or `"unknown"`; empty when the caller gives no information. A stage's output inherits `referred` from its first input, except operators that tone map, which output `"display"`. `ctx.seed` is deferred with the `seed` type.
 - `run` is called with keyword arguments: one per input name, one per parameter, and `ctx`. Its signature must list exactly those names.
-- Input arrays are read-only (they may be cached proxies); allocate a new array for the result.
-- `run` must return an array of the declared `OUTPUT` type at canvas size. The framework validates this and reports clear errors. float64 results are converted to float32.
-- An algorithm must not do file I/O or touch GUI state.
+- Input arrays are read-only (they may be cached proxies or cached stage results); allocate a new array for the result.
+- `run` must return an array of the declared `OUTPUT` type at canvas size (or at the analysis size, with `ANALYSIS_SIZE`). The framework validates this and reports clear errors. float64 results are converted to float32.
+- An algorithm must not do file I/O or touch GUI state. The one exception is loading model weights through `imgfx.ml`.
 
-### Sources
-- **File source**: a built-in. Loads an image, converts it to linear float32 (premultiplying any alpha), and serves cached proxies.
-- **Generator source**: an algorithm with `INPUTS = []`. It must be resolution-independent: work in normalized coordinates or in `spatial` parameters, so a proxy and the full render look the same. Exactly matching per-pixel noise across scales is a known limitation. Where it matters, generate at full resolution and downsample for the preview.
+### Stages
+A pipeline is an ordered list of stages. Each stage is one of:
+- **File**: a built-in. Loads an image, converts it to linear float32 (premultiplying any alpha), and serves cached proxies.
+- **Generator**: an algorithm with no inputs. It must be resolution-independent: work in normalized coordinates or in `spatial` parameters, so a proxy and the full render look the same. Exactly matching per-pixel noise across scales is a known limitation. Where it matters, generate at full resolution and downsample for the preview, or use `ANALYSIS_SIZE`.
+- **Algorithm stage**: an algorithm whose inputs are earlier stages. A stage can feed several later ones (A can be both the source of an edge map and the image it displaces).
+
+Stages can only refer to earlier stages, so the graph has no cycles and evaluates in list order. Any stage can be viewed; the **output** is the stage marked as such (by default the last).
+
+**Stage cache.** Each stage's result is cached in memory, keyed by its algorithm (file hash), parameter values, scale and the keys of its inputs. Changing a parameter re-runs that stage and the stages after it that depend on it, never the ones before it, so a slow extractor runs once while its consumers are tuned.
 
 ### Canvas
-The pipeline has a defined output canvas (full-resolution width × height). By default it comes from the first file source. If every source is a generator, the user sets it by hand. Proxies render the same canvas at a reduced scale.
+The pipeline has a defined output canvas (full-resolution width × height). By default it comes from the first file stage. If there are no file stages, the user sets it by hand. Proxies render the same canvas at a reduced scale. Every algorithm stage returns a canvas-sized result.
 
-When two inputs differ in size, the algorithm receives both unchanged and decides how to align them. Both proxies always use the same scale factor so their relative sizes are preserved.
+When inputs differ in size (e.g. two files), the algorithm receives them unchanged and decides how to align them; `imgfx.align` provides the common modes (fill, fit, stretch, center). Every file stage's proxy uses the **same scale factor** (the canvas scale), so their relative sizes are preserved. A file much larger than the canvas file therefore gets a proxy larger than the usual ~2000 px; this is logged as a warning.
+
+### Viewing fields
+Non-image results are shown, in the viewer and in stage thumbnails, as: scalars in greyscale (optionally a false-colour map), vectors as HSV flow colours (hue = direction, brightness = length), labels as random colours. The histogram is shown for images only.
 
 ### Color pipeline
-Decode to linear float on load, process in linear, and convert to sRGB only for display and for 8-bit export. Keep this boundary even in early milestones.
+Decode to linear float on load, process in linear, and convert to sRGB only for display and for export. Keep this boundary.
 
-The **working space is linear ProPhoto RGB** (ROMM primaries, D50 white). Every source is converted into it on load. All color math lives in `color.py`.
+The **working space is linear sRGB / Rec.709 primaries (D65 white)**, chosen so that ML models, OKLab and borrowed algorithms (OpenCV, scikit-image, G'MIC, Shadertoy, papers) work without conversions. Every source is converted into it on load. All color math lives in `color.py`.
 
-- Integer files (8/16-bit PNG, JPEG, TIFF) are decoded with the sRGB curve unless tagged linear, then converted from sRGB primaries to ProPhoto (Bradford adaptation D65 → D50).
-- Float files (EXR, float TIFF) are treated as already linear and **assumed to use Rec.709/sRGB primaries**; they are converted to ProPhoto the same way.
-- Camera raw files (NEF and other LibRaw formats) are decoded with `rawpy`, since the PyPI OpenImageIO has no raw reader: as-shot white balance, ProPhoto output, linear 16-bit, no auto-brightening, highlight mode Clip (blown areas become neutral white at 1.0). LibRaw's default crop and the camera orientation are applied.
-- Embedded ICC profiles are not applied yet; they are logged. Full ICC handling is a later addition.
+- Integer files (8/16-bit PNG, JPEG, TIFF) are decoded with the sRGB curve unless tagged linear.
+- Float files (EXR, float TIFF) are treated as already linear and **assumed to use Rec.709/sRGB primaries**.
+- Camera raw files (NEF and other LibRaw formats) are a convenience path: their quirks never drive design decisions. They are decoded with `rawpy` (the PyPI OpenImageIO has no raw reader): as-shot white balance, linear 16-bit, no auto-brightening, highlight mode Clip (blown areas become neutral white at 1.0), LibRaw's default crop and the camera orientation. LibRaw outputs ProPhoto (its integer sRGB output would clip saturated colours); the loader converts that to linear sRGB with **soft gamut compression**, so very saturated camera colours become slightly less saturated instead of negative.
+- Embedded ICC profiles are not applied yet; they are logged. Until ICC conversion lands, 16-bit TIFFs should be exported in sRGB (Lightroom's 16-bit default is often ProPhoto, which would show washed out).
 - Unassociated alpha (PNG, most TIFF) is linearized first, then premultiplied.
-- Display converts ProPhoto → linear sRGB → sRGB curve. Out-of-gamut colors are clipped on screen only.
-- **Scene-referred vs display-referred.** Sources are scene-referred (values above 1 allowed). An operator that includes a tone map, like Lighting, outputs **display-referred linear** values in 0–1 (still linear ProPhoto, still premultiplied). Anything placed after such an operator, once chaining exists, must expect that.
-- Lighting follows LightCraft's structure (open source, MIT/Apache-2.0, tuned against Lightroom), not old Lightroom behaviour reports. Its slider ranges are our own: Highlights/Shadows masks are bumps on the display tone scale (zero at black and white, so Shadows keeps the black point), and Contrast is a monotone S-curve on that scale (slope 2^(±1.25) at grey, as RapidRAW). Credit the source in any algorithm adapted from other code.
-- Lighting's default tone map is **"adobe"**: Adobe's default raw rendering from the DNG SDK reference renderer (`src/imgfx/acr3.py`: exposure ramp with a 0.5 % black clip, the ACR3 tone curve, applied with Adobe's RGBTone method, which raises saturation where the curve is steep). Keep Adobe's copyright notice in that file (DNG SDK licence). Not included: Adobe's per-camera baseline exposure and profile look tables. Its `tone_map` defaults to `display` for JPEGs and other rendered sources.
-- **Light** (`algorithms/light.py`) is the successor being evaluated alongside Lighting. All tonal changes act on OKLab lightness only and hue is never changed. Colours too bright for the gamut are scaled down as a whole (keeping saturation, so overexposed primaries stay pure, as a clipped channel would); colours too saturated get soft chroma compression at constant lightness and hue. With tone curve `none` and positive Exposure, a highlight shoulder rolls lightness above 0.75 into white. Ramps stay smooth at every setting (checked against the `samples/6291c.jpg` test chart). Adjustments that reverse tones are not allowed: opposite settings are exact inverses, and combined Shadows/Highlights are scaled to keep a minimum slope. Its **Tone curve** setting is `adobe raw` (the default for raw and linear files: lightness from ACR3, chroma from Adobe's RGBTone result) or `none` (the default for already-rendered images). OKLab conversions are in `color.py`; the edge-aware base filter shared by algorithms is `imgfx.filters.edge_aware_base`.
-- Colour-handling rules learned the hard way: judge brightness by perceptual lightness, not luminance (saturated blue has luminance 0.06); never multiply RGB and clip per channel; compress chroma smoothly rather than clipping it at the gamut edge.
-- Export: 16-bit TIFF and EXR stay in ProPhoto (TIFF tagged with a ProPhoto ICC profile); 8-bit PNG/JPEG are converted to sRGB.
-- Algorithms must not hard-code Rec.709 luminance weights. `ctx` will expose `ctx.working_space` and `ctx.luminance(rgb)`.
+- Display applies the sRGB curve to linear sRGB. Out-of-range colors are clipped on screen only.
+- **Scene-referred vs display-referred.** Values above 1 are allowed. An operator that includes a tone map, like Lighting, outputs **display-referred linear** values in 0–1 (still linear sRGB, still premultiplied). Stages after such an operator must expect that.
+- Export: EXR is linear Rec.709; 16-bit TIFF and 8-bit PNG/JPEG are encoded with the sRGB curve and tagged sRGB.
+- Colour-handling rules learned the hard way: judge brightness by perceptual lightness, not luminance (saturated blue has luminance 0.07); never multiply RGB and clip per channel; compress chroma smoothly rather than clipping it at the gamut edge.
+- Algorithms must not hard-code Rec.709 luminance weights; use `ctx.luminance(rgb)`.
+
+### Finishing operators (Lighting and Light)
+Tone tools from the project's first direction, kept as finishing stages. They appear under a "Finishing" group in the operator menu.
+
+- Lighting follows LightCraft's structure (open source, MIT/Apache-2.0, tuned against Lightroom), not old Lightroom behaviour reports. Its slider ranges are our own: Highlights/Shadows masks are bumps on the display tone scale (zero at black and white, so Shadows keeps the black point), and Contrast is a monotone S-curve on that scale (slope 2^(±1.25) at grey, as RapidRAW).
+- Lighting's default tone map is **"adobe"**: Adobe's default raw rendering from the DNG SDK reference renderer (`src/imgfx/acr3.py`: exposure ramp with a 0.5 % black clip, the ACR3 tone curve, applied with Adobe's RGBTone method, which raises saturation where the curve is steep). RGBTone is defined in ProPhoto RGB, so `acr3.py` converts to ProPhoto for that step and back. Keep Adobe's copyright notice in that file (DNG SDK licence). Not included: Adobe's per-camera baseline exposure and profile look tables. Its `tone_map` defaults to `display` for JPEGs and other rendered sources.
+- **Light** (`algorithms/light.py`) is the successor to Lighting. All tonal changes act on OKLab lightness only and hue is never changed. Colours too bright for the gamut are scaled down as a whole (keeping saturation, so overexposed primaries stay pure, as a clipped channel would); colours too saturated get soft chroma compression at constant lightness and hue. With tone curve `none` and positive Exposure, a highlight shoulder rolls lightness above 0.75 into white. Ramps stay smooth at every setting (checked against the `samples/6291c.jpg` test chart). Adjustments that reverse tones are not allowed: opposite settings are exact inverses, and combined Shadows/Highlights are scaled to keep a minimum slope. Its **Tone curve** setting is `adobe raw` (the default for raw and linear files: lightness from ACR3, chroma from Adobe's RGBTone result) or `none` (the default for already-rendered images). OKLab conversions are in `color.py`; the edge-aware base filter shared by algorithms is `imgfx.filters.edge_aware_base`.
+
+### ML models (`imgfx.ml`)
+PyTorch is an optional extra (`pip install -e .[ml]`). Without it, ML algorithms show a clear "needs the ml extra" error in the GUI; nothing else is affected. `imgfx.ml` provides:
+- **Device**: MPS when available, otherwise CPU. Results may differ slightly between runs on MPS; tests use tolerances.
+- **Input conversion**: models expect display-referred sRGB in 0–1 (often with ImageNet normalisation), not our linear premultiplied data. `imgfx.ml` converts (unpremultiply, sRGB curve, normalise) and resizes to the model's input size, and resizes and converts outputs back.
+- **Model registry**: `ml.model(name)` returns a loaded model, kept in memory for the session. Each entry records its source, licence and weights hash. Weights are downloaded on first use to the Hugging Face cache (`~/.cache/huggingface`), never into the repo. Prefer `safetensors` weights over pickled `.pth` files.
+- Candidate first models: Depth Anything V2 Small (Apache 2.0), a BiRefNet / rembg subject matte (MIT), later SAM 2 (Apache 2.0), RAFT optical flow (torchvision, BSD), torchvision VGG/ResNet feature layers (BSD).
 
 ## GUI layout
 
 One main window with three columns in a splitter, reading left to right like the pipeline:
 
-- **Left: sources.** Two slots, labelled with the operator's `INPUTS` names once an operator is chosen. Each slot is empty, a file, or a generator, and shows a small thumbnail. The second slot is greyed out for unary operators.
-- **Center: settings.** An RGB histogram of the result as displayed (sRGB 8-bit; R, G, B drawn additively; corner triangles light up on clipping to black or white), then the operator picker and the auto-generated parameter panel. A bounded numeric parameter is a label and value line over a full-width slider; double-clicking the slider resets it to its default. The value isn't editable as text for now, and there is no Reset All button (may return). Unbounded numbers fall back to a spin box. Clicking a source thumbnail or the operator shows that item's parameters here (so generator parameters live here too). The full-render button goes at the bottom.
-- **Right: result.** The largest pane: the zoomable result viewer, with the canvas size shown above it (editable when every source is a generator).
+- **Left: stages.** The stage list, top to bottom in evaluation order. Each row shows a thumbnail, the stage's name and kind (file, generator, algorithm) and, for algorithm stages, which earlier stages feed its inputs (chosen from compatible stages in a drop-down per input). Buttons add a file, generator or algorithm stage, and remove or reorder stages (a stage can't move above one it uses). One stage is marked as the output.
+- **Center: settings.** An RGB histogram of the viewed result as displayed (sRGB 8-bit; R, G, B drawn additively; corner triangles light up on clipping to black or white), then the selected stage's algorithm, inputs and auto-generated parameter panel. A bounded numeric parameter is a label and value line over a full-width slider; double-clicking the slider resets it to its default. The value isn't editable as text for now, and there is no Reset All button (may return). Unbounded numbers fall back to a spin box. Stages with `LIVE = False` show a Run button. The full-render button goes at the bottom.
+- **Right: result.** The largest pane: the zoomable viewer, showing the selected stage (or, with a toggle, always the output), with the canvas size shown above it (editable when there are no file stages).
 - **Bottom: console.** Spans the full width below the columns, with no header of its own: its controls are in the View menu (Show Console Ctrl+J, Clear Console Ctrl+K, Console Level ▸ Debug/Info/Warning). It shows Python `logging` output, so debug and progress messages come from plain `log.info(...)` / `log.debug(...)` calls anywhere, including worker threads. `imgfx` debug messages appear here but not in the terminal.
 - **Persisted layout.** Window position and size, both splitters, and the console's visibility and level are saved with `QSettings` on quit and restored at startup (macOS: `~/Library/Preferences/com.imgfx.imgfx.plist`).
 
 ## Architecture
 
-1. **Algorithm loader**: scans `algorithms/` (files starting with `_` are skipped, for shared helpers), validates each file's declarations, and reloads a file when it changes on disk. A broken file shows an error in the GUI and must not crash the app. Until automatic reload lands (milestone 6), File → Reload Algorithms (Ctrl+R) re-scans the folder and keeps current parameter values.
-2. **Proxy cache**: downsamples with an area or Lanczos filter, in linear light, to about 2000 px on the long side (configurable). Caches proxies on disk, keyed by file path and modification time, as uncompressed `.npz` files in `.cache/proxies/` (override with `IMGFX_CACHE_DIR`). The cache directory is git-ignored.
-3. **Preview loop**: when a parameter changes, waits briefly (around 150 ms) and then re-renders the proxy on a worker thread. Results made from outdated parameters are dropped.
-4. **Viewer**: zoom, pan, and a quick comparison between input and output (toggle key or split slider).
-5. **Full render**: runs in a **separate process** so the GUI stays responsive and a crash or memory blowup in experimental code doesn't take down the session. Supports cancellation and shows progress where possible. Writes EXR or 16-bit TIFF, with optional 8-bit PNG/JPEG.
-6. **Sidecar JSON**: every full render writes `<output>.json` next to the image, recording input paths, algorithm name, a hash of the algorithm file, all parameter values, the seed, canvas size, and a timestamp.
-7. **Crop preview** (later milestone): renders a user-selected region at full resolution by cropping inputs with a margin, running the algorithm, and trimming the result.
+1. **Algorithm loader**: scans `algorithms/` (files starting with `_` are skipped, for shared helpers), validates each file's declarations, and reloads a file when it changes on disk. A broken file shows an error in the GUI and must not crash the app. Until automatic reload lands, File → Reload Algorithms (Ctrl+R) re-scans the folder and keeps current parameter values.
+2. **Proxy cache**: downsamples with an area or Lanczos filter, in linear light, to the canvas scale (about 2000 px on the long side of the canvas file, configurable). Caches proxies on disk, keyed by file path, modification time and scale, as uncompressed `.npz` files in `.cache/proxies/` (override with `IMGFX_CACHE_DIR`). The cache directory is git-ignored.
+3. **Stage graph** (`graph.py`): the stage list, evaluation in order, the in-memory stage cache, `ANALYSIS_SIZE` resizing, and resizing of fields (vectors scaled, labels nearest-neighbour).
+4. **Preview loop**: when a parameter changes, waits briefly (around 150 ms) and then re-evaluates the affected stages at proxy scale on a worker thread. Results made from outdated parameters are dropped.
+5. **Viewer**: zoom, pan, field visualisation, and a quick comparison between a stage and its first input (toggle key or split slider).
+6. **Full render**: evaluates the whole stage list at full resolution in a **separate process** so the GUI stays responsive and a crash or memory blowup in experimental code doesn't take down the session. Supports cancellation and shows progress where possible. Writes EXR or 16-bit TIFF, with optional 8-bit PNG/JPEG.
+7. **Sidecar JSON**: every full render writes `<output>.json` next to the image, recording the stage list (input paths, algorithm names and file hashes, parameter values, which stage feeds which), model names and weights hashes, the seed, canvas size, and a timestamp.
+8. **Crop preview** (later milestone): renders a user-selected region at full resolution by cropping inputs with a margin, running the stages, and trimming the result. Stages with `ANALYSIS_SIZE` are evaluated on the whole image at their analysis size, then cropped.
 
-Memory note: at 10k × 10k, one RGBA float32 image is about 1.6 GB. Avoid unnecessary full-resolution copies. Tiling is deferred until memory becomes a real problem.
+Memory note: at 10k × 10k, one RGBA float32 image is about 1.6 GB. Avoid unnecessary full-resolution copies; the full render frees each stage's result once no later stage needs it. Tiling is deferred until memory becomes a real problem.
 
 ## Tech stack
 
-- Python 3.11 or newer, in a virtual environment at `.venv/` (currently built with Homebrew `python3.13`; the system `python3` is 3.9 and too old)
-- NumPy and SciPy for core array work. scikit-image and OpenCV are allowed inside algorithms.
+- Python 3.11 or newer, in a virtual environment at `.venv/` (currently built with Homebrew `python3.13`; the system `python3` is 3.9 and too old). The development machine is an Apple Silicon Mac.
+- NumPy and SciPy for core array work. scikit-image and OpenCV (`opencv-contrib-python-headless`, for `ximgproc`, saliency and optical flow) for classic extractors.
+- PyTorch (with torchvision, and Kornia where useful) as the optional `ml` extra.
 - PySide6 (Qt) for the GUI
-- OpenImageIO for image I/O (EXR, TIFF, PNG, JPEG, ICC handling). imageio or tifffile only if OpenImageIO is unavailable.
+- OpenImageIO for image I/O (EXR, TIFF, PNG, JPEG). rawpy for camera raw.
 - pytest for tests
 
-## Suggested layout
+## Layout
 
 ```
 CLAUDE.md
@@ -124,11 +164,17 @@ pyproject.toml
 src/imgfx/
     app.py            # entry point
     algorithms.py     # loader, validation, hot reload
-    io.py             # load/save, color conversion
+    io.py             # load/save, color conversion on load
+    color.py          # all colour math
     proxy.py          # proxy generation and cache
-    pipeline.py       # sources + operator + canvas, evaluation
+    pipeline.py       # evaluate one algorithm: ctx, params, output checks
+    graph.py          # stage list, evaluation order, stage cache
+    fields.py         # resizing and visualising scalar/vector/label fields
+    align.py          # fitting inputs of different sizes to the canvas
+    filters.py        # shared filters (edge-aware base, ...)
+    ml.py             # PyTorch device, conversions, model registry
     render.py         # full-res render subprocess, sidecar JSON
-    gui/              # main window, viewer, param panel
+    gui/              # main window, viewer, stage list, param panel
 algorithms/           # user algorithm files (examples included)
 tests/
 samples/              # small low-res test images only
@@ -136,25 +182,37 @@ samples/              # small low-res test images only
 
 ## Milestones
 
-Implement one at a time. Each one should leave the app runnable.
+Implement one at a time. Each one should leave the app runnable. Done: (1) proxy of a single image file; (2) algorithm loader, auto-generated parameter panel, Lighting and Light.
 
-1. View a proxy of a single image file (load, linearize, downsample, cache, display).
-2. Algorithm loader, auto-generated parameter panel, and one unary operator (Lighting: Lightroom-style exposure, contrast, highlights, shadows, whites, blacks, with a filmic tone map).
-3. Binary operators with a second file input (e.g. screen, multiply, Porter-Duff "over").
-4. Generators and the canvas rule (e.g. linear gradient, radial alpha mask, seeded noise).
-5. Full-resolution render in a subprocess, with sidecar JSON.
-6. Hot reload of algorithm files, then the full-resolution crop preview.
+3. **Linear sRGB working space.** Switch `color.py` and `io.py` to linear Rec.709, raw via ProPhoto with soft gamut compression, `acr3.py` converting to ProPhoto internally, Light's gamut handling targeting sRGB. Update tests; check Light against `samples/6291c.jpg` again.
+4. **Stages and fields.** The stage graph and cache, typed `INPUTS` (up to 3), `vector` and `labels` outputs with correct resizing, `ANALYSIS_SIZE`, `LIVE`, the shared proxy scale, `imgfx.align`, the stage-list GUI, and field visualisation. Proven with one vertical slice: *Edges(A) → Distance field → Displace A*, plus a two-file stage (a second image) feeding an operator.
+5. **Extractor and mask toolkit.** About 8–10 classic extractors and mask makers (edges and orientation via the structure tensor, distance fields, skeleton, colour and luminance range masks with soft feathering, texture energy, superpixels and watershed, Voronoi, reaction-diffusion), simple generators (gradients, noise; the canvas rule for generator-only pipelines), and `imgfx.ml` with the first two models (depth, subject matte).
+6. **Consumers.** Distortion (displace, refract from a height field, smear along orientation, swirl/pinch around features), mask-driven merging of two images, pixel sorting within masks or along flow, per-segment operations.
+7. **Full render** of the stage list in a subprocess, with sidecar JSON.
+8. **Hot reload** of algorithm files, then the full-resolution crop preview.
 
 ### Possible later milestones
 
 Not committed to. Each needs a plan and approval like any other milestone.
 
-7. **Prompt-to-operator panel.** A panel where the user describes an operator in plain language and Claude writes it into `algorithms/`, where it is loaded at run time. Likely approach: the Claude Agent SDK (`claude-agent-sdk`) started in the project directory, so it reads this file and the existing algorithms, running on a worker thread like the preview. After the file is written, the app validates it with the loader and test-runs it on the current proxy, sends any error back for a retry (a few attempts at most), then reloads and selects the new operator. The agent's tools are limited to reading the project and writing in `algorithms/`. Open questions: authentication (an API key is the supported route) and whether generated operators should preview in a subprocess for isolation. Builds on milestone 6's reload.
+- **Click-to-segment**: a `points` parameter type entered on the viewer, and SAM 2.
+- **More ML**: RAFT optical flow between two images (warp one toward the other), feature layers of VGG/ResNet as fields, optimisation-based transfer (style/texture/image analogies, `LIVE = False`).
+- **ICC conversion on load** (e.g. LittleCMS), so TIFFs in ProPhoto or Adobe RGB load correctly.
+- **Prompt-to-operator panel.** A panel where the user describes an operator in plain language and Claude writes it into `algorithms/`, where it is loaded at run time. Likely approach: the Claude Agent SDK (`claude-agent-sdk`) started in the project directory, so it reads this file and the existing algorithms, running on a worker thread like the preview. After the file is written, the app validates it with the loader and test-runs it on the current proxy, sends any error back for a retry (a few attempts at most), then reloads and selects the new operator. The agent's tools are limited to reading the project and writing in `algorithms/`. Open questions: authentication (an API key is the supported route) and whether generated operators should preview in a subprocess for isolation. Builds on milestone 8's reload.
+
+### Sources of ideas
+- **G'MIC** (CeCILL): the largest catalogue of structure-tensor, flow and segmentation-driven filters. Ideas only.
+- **darktable** (GPL): parametric masks (luminance/hue/chroma ranges with soft feathering), guided-filter mask refinement, boolean mask combination. Ideas only.
+- **Material Maker** (MIT): node catalogue of SDF, warp, flood-fill and mask primitives; its GLSL may be ported with credit.
+- **Nuke / Natron** STMap and IDistort conventions; **Houdini Copernicus** for SDF and flow layers as first-class data.
+- **controlnet_aux** (Apache 2.0): a checklist of extractors (Canny, HED/PiDiNet, depth, normals, line art, segmentation).
+- **satyarth/pixelsort**: interval functions (threshold, edges, random, waves) for pixel sorting.
+- Papers: Kang et al. *Coherent Line Drawing* (flow-based DoG), Kyprianidis's anisotropic Kuwahara, line integral convolution, Hertzmann's *Image Analogies*, PatchMatch, Gray-Scott reaction-diffusion; Inigo Quilez's articles on SDFs and domain warping.
 
 ## Working conventions for Claude Code
 
 - Propose a plan before writing code for each milestone, and wait for approval.
 - Keep changes small and focused. Commit after each working step with a clear message.
-- Never commit large images, renders, or the proxy cache. Keep `.gitignore` current.
-- Add tests for non-GUI logic (algorithm validation, color conversion, spatial-parameter scaling, sidecar contents).
+- Never commit large images, renders, model weights, or the proxy cache. Keep `.gitignore` current.
+- Add tests for non-GUI logic (algorithm validation, color conversion, spatial-parameter and vector-field scaling, stage evaluation and caching, sidecar contents).
 - When something in this file is ambiguous or seems wrong, ask rather than guess. Update this file when a design decision changes.
