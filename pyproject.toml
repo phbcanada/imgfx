@@ -18,7 +18,14 @@ dependencies = [
 [project.optional-dependencies]
 algos = [
     "scikit-image>=0.22",
-    "opencv-python-headless>=4.8",
+    "opencv-contrib-python-headless>=4.8",
+]
+ml = [
+    "torch>=2.2",
+    "torchvision>=0.17",
+    "transformers>=4.45",
+    "onnxruntime>=1.17",
+    "huggingface_hub>=0.23",
 ]
 dev = [
     "pytest>=8",
