@@ -45,7 +45,8 @@ PARAMS = {
     "shadows":    {"type": "int",   "default": 0,   "min": -100, "max": 100},
     "whites":     {"type": "int",   "default": 0,   "min": -100, "max": 100},
     "blacks":     {"type": "int",   "default": 0,   "min": -100, "max": 100},
-    "tone_map":   {"type": "enum",  "default": "adobe", "options": ["adobe", "scene", "display"]},
+    "tone_map":   {"type": "enum",  "default": "adobe", "options": ["adobe", "scene", "display"],
+                   "default_for": {"display": "display"}},
 }
 
 GREY = 0.18

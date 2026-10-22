@@ -347,3 +347,8 @@ def test_subsampled_base_ignores_transparent_neighbours(lighting, small_grid):
 def test_scalar_input_is_rejected(lighting):
     with pytest.raises(AlgorithmError, match="rgb or rgba"):
         run(lighting, np.ones((10, 10), np.float32), shadows=10)
+
+
+def test_tone_map_default_depends_on_the_kind_of_input(lighting):
+    assert lighting.defaults("display")["tone_map"] == "display"
+    assert lighting.defaults("scene")["tone_map"] == "adobe"

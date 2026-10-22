@@ -48,10 +48,10 @@ SETTINGS = [
 RAMP_ROWS = (140, 160, 180, 220, 238, 256, 300, 318, 336)
 
 
-@pytest.mark.parametrize("base", ["none", "adobe"])
+@pytest.mark.parametrize("tone_curve", ["none", "adobe raw"])
 @pytest.mark.parametrize("values", SETTINGS)
-def test_chart_ramps_stay_smooth_and_keep_hue(light, chart, base, values):
-    out = run(light, chart, base=base, **values)
+def test_chart_ramps_stay_smooth_and_keep_hue(light, chart, tone_curve, values):
+    out = run(light, chart, tone_curve=tone_curve, **values)
     srgb = out @ color.PROPHOTO_TO_SRGB.T
     # Inside sRGB, up to the small tolerance Light allows below 0 for OKLab's bulge along
     # the blue edge (1.5 % of luminance; the display clips that sliver).
@@ -71,7 +71,7 @@ def test_chart_ramps_stay_smooth_and_keep_hue(light, chart, base, values):
 def test_no_crease_where_a_ramp_meets_the_gamut_edge(light, chart):
     # Shadows +100 lifts the dark saturated half of each ramp into the gamut edge; the
     # soft compression keeps the change in chroma along the ramp smooth (no kink).
-    out = run(light, chart, shadows=100, base="none")
+    out = run(light, chart, shadows=100, tone_curve="none")
     for y in (160, 238, 318):
         lab = color.prophoto_to_oklab(out[y, 10:1430])
         c = uniform_filter1d(np.hypot(lab[:, 1], lab[:, 2]), 15)
@@ -80,10 +80,10 @@ def test_no_crease_where_a_ramp_meets_the_gamut_edge(light, chart):
 
 # --- tone response on greys --------------------------------------------------------
 
-@pytest.mark.parametrize("base", ["none", "adobe"])
+@pytest.mark.parametrize("tone_curve", ["none", "adobe raw"])
 @pytest.mark.parametrize("values", SETTINGS)
-def test_grey_response_is_monotone_and_bounded(light, base, values):
-    out = run(light, grey_ramp(top=1.2), base=base, **values)
+def test_grey_response_is_monotone_and_bounded(light, tone_curve, values):
+    out = run(light, grey_ramp(top=1.2), tone_curve=tone_curve, **values)
     assert out.min() >= 0 and out.max() <= 1
     L = lightness(out[0])
     assert np.all(np.diff(L) >= -1e-5)
@@ -98,8 +98,8 @@ def test_slider_combinations_never_reverse_tones(light):
         assert (np.diff(y) / np.diff(x)).min() >= g["MIN_SLOPE"] - 1e-3, (s, h)
 
 
-def test_base_none_is_identity_at_defaults(light, chart):
-    out = run(light, chart, base="none")
+def test_tone_curve_none_is_identity_at_defaults(light, chart):
+    out = run(light, chart, tone_curve="none")
     # Only the soft gamut compression touches anything: the most saturated colours.
     lab_in, lab = color.prophoto_to_oklab(chart), color.prophoto_to_oklab(out)
     np.testing.assert_allclose(lab[..., 0], lab_in[..., 0], atol=1e-4)
@@ -107,7 +107,7 @@ def test_base_none_is_identity_at_defaults(light, chart):
     assert (c_out / np.maximum(c_in, 1e-6))[c_in > 0.02].min() > 0.96
 
 
-def test_adobe_base_follows_acr3_for_greys(light):
+def test_adobe_raw_tone_curve_follows_acr3_for_greys(light):
     from imgfx.acr3 import acr3, exposure_ramp
 
     img = grey_ramp()
@@ -125,7 +125,7 @@ def test_exposure_multiplies_before_everything(light):
 def shift_on(light, L, **values):
     """Change in OKLab lightness of a uniform grey patch of lightness L."""
     img = np.full((4, 4, 3), np.float32(L) ** 3, np.float32)
-    return float(lightness(run(light, img, base="none", **values))[2, 2] - L)
+    return float(lightness(run(light, img, tone_curve="none", **values))[2, 2] - L)
 
 
 def test_shadows_and_highlights_mirror_each_other(light):
@@ -163,8 +163,8 @@ def test_saturated_blue_is_not_treated_as_a_deep_shadow(light):
     blue = np.zeros((4, 4, 3), np.float32)
     blue[...] = color.SRGB_TO_PROPHOTO @ np.array([0, 0, 1], np.float32)
     dark = np.full((4, 4, 3), 0.06, np.float32)  # a grey with the same luminance
-    lift_blue = lightness(run(light, blue, base="none", shadows=100))[2, 2] - lightness(blue)[2, 2]
-    lift_dark = lightness(run(light, dark, base="none", shadows=100))[2, 2] - lightness(dark)[2, 2]
+    lift_blue = lightness(run(light, blue, tone_curve="none", shadows=100))[2, 2] - lightness(blue)[2, 2]
+    lift_dark = lightness(run(light, dark, tone_curve="none", shadows=100))[2, 2] - lightness(dark)[2, 2]
     assert lift_blue < lift_dark
 
 
@@ -182,7 +182,7 @@ def two_tone(dark=0.02, bright=0.7, size=200):
 def test_local_texture_keeps_its_lightness_contrast(light):
     img = two_tone()
     L_in = lightness(img)[50:150, 20:80]
-    L_out = lightness(run(light, img, base="none", shadows=100))[50:150, 20:80]
+    L_out = lightness(run(light, img, tone_curve="none", shadows=100))[50:150, 20:80]
     assert L_out.mean() > L_in.mean() + 0.1
     assert L_out.std() == pytest.approx(L_in.std(), rel=0.15)  # the shift is smooth, detail stays
 
@@ -224,18 +224,14 @@ def test_scalar_input_is_rejected(light):
         run(light, np.ones((10, 10), np.float32))
 
 
-def test_auto_base_look_follows_the_source(light, chart):
-    from imgfx.pipeline import SourceInfo
-
-    display = evaluate(light, [chart], {}, 1.0, [SourceInfo(referred="display")])
-    scene = evaluate(light, [chart], {}, 1.0, [SourceInfo(referred="scene")])
-    unknown = evaluate(light, [chart], {}, 1.0)
-    np.testing.assert_array_equal(display, run(light, chart, base="none"))
-    np.testing.assert_array_equal(scene, run(light, chart, base="adobe"))
-    np.testing.assert_array_equal(unknown, scene)  # no information: treat as raw data
+def test_tone_curve_default_depends_on_the_kind_of_input(light):
+    assert light.defaults("display")["tone_curve"] == "none"     # e.g. a JPEG: already rendered
+    assert light.defaults("scene")["tone_curve"] == "adobe raw"  # raw camera data
+    assert light.defaults()["tone_curve"] == "adobe raw"
+    assert light.params["tone_curve"].options == ("adobe raw", "none")  # no hidden "auto"
 
 
-# --- Exposure on saturated colours and greys (base "none") ---------------------------
+# --- Exposure on saturated colours and greys (tone curve "none") ---------------------------
 
 PATCH_XS = [60 + 120 * i for i in range(12)]  # the chart's 12 saturated patches, row 60
 GREY_XS = PATCH_XS                             # the grey steps, row 540
@@ -244,7 +240,7 @@ GREY_XS = PATCH_XS                             # the grey steps, row 540
 @pytest.mark.parametrize("ev", [0.5, 1.0, 2.0])
 def test_exposure_keeps_saturated_colours_coloured_and_alike(light, chart, ev):
     lab_in = color.prophoto_to_oklab(chart[60, PATCH_XS])
-    lab = color.prophoto_to_oklab(run(light, chart, base="none", exposure=ev)[60, PATCH_XS])
+    lab = color.prophoto_to_oklab(run(light, chart, tone_curve="none", exposure=ev)[60, PATCH_XS])
     kept = np.hypot(lab[:, 1], lab[:, 2]) / np.hypot(lab_in[:, 1], lab_in[:, 2])
     assert kept.min() > 0.9, "no patch bleaches towards white"
     assert kept.max() - kept.min() < 0.05, "every hue responds alike"
@@ -257,7 +253,7 @@ def test_exposure_rolls_greys_smoothly_into_white(light, chart):
     keep = greys > 0  # the last sample point falls on the black "100%" label
     order = np.argsort(greys[keep])
     g_in = greys[keep][order]
-    out = run(light, chart, base="none", exposure=1.0)[540, GREY_XS, 1][keep][order]
+    out = run(light, chart, tone_curve="none", exposure=1.0)[540, GREY_XS, 1][keep][order]
     assert np.all(np.diff(out) > 0), "no flat stretch before white"
     assert out.max() <= 1.0 and out[-1] > 0.95
     dark = g_in < 0.15

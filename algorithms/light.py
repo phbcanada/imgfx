@@ -8,11 +8,12 @@ smooth and hues never shift at any slider setting.
 
 Steps:
 1. Exposure multiplies scene-linear light by 2**stops.
-2. Base look ("auto" picks "none" for already-rendered sources such as JPEGs, "adobe"
-   otherwise): "adobe" (raw files) applies Adobe's default raw rendering (DNG SDK
-   exposure ramp + ACR3 curve, imgfx.acr3) to each pixel's lightness, and takes the
-   chroma Adobe's per-channel rendering would give (its saturation boost) while
-   keeping the hue; "none" (JPEGs and other rendered files) leaves the pixel as it is.
+2. Tone curve. "adobe raw" (the default for raw and linear files) applies Adobe's
+   default raw rendering (DNG SDK exposure ramp + ACR3 curve, imgfx.acr3) to each
+   pixel's lightness, and takes the chroma Adobe's per-channel rendering would give
+   (its saturation boost) while keeping the hue. "none" (the default for JPEGs and
+   other already-rendered images) leaves the pixel as it is. The default is picked
+   when an image is loaded; the setting always shows which one is in use.
 3. Highlights and Shadows shift L by up to ±SHIFT at ±100. How much a pixel moves
    is set by an edge-aware smooth version of L (imgfx.filters), so regions move
    together and fine detail keeps its contrast. The masks are mirror-image bumps on
@@ -46,8 +47,8 @@ PARAMS = {
     "shadows":    {"type": "int",   "default": 0,   "min": -100, "max": 100},
     "whites":     {"type": "int",   "default": 0,   "min": -100, "max": 100},
     "blacks":     {"type": "int",   "default": 0,   "min": -100, "max": 100},
-    "base":       {"type": "enum",  "default": "auto", "options": ["auto", "adobe", "none"],
-                   "label": "Base look"},
+    "tone_curve": {"type": "enum",  "default": "adobe raw", "options": ["adobe raw", "none"],
+                   "default_for": {"display": "none"}},
 }
 
 # Highlights / Shadows: masks are bumps L**a * (1 - L)**b scaled to peak at 1 (peak at
@@ -57,7 +58,7 @@ HIGHLIGHT_SHIFT = 0.22      # largest change in L at highlights = ±100
 SHADOW_BUMP = (1.5, 3.5)    # peak at L = 0.3
 HIGHLIGHT_BUMP = (3.5, 1.5)  # peak at L = 0.7
 MIN_SLOPE = 0.3             # Shadows + Highlights together never flatten tones more than this
-SHOULDER_START = 0.75       # base "none" with Exposure > 0: lightness above this rolls into white
+SHOULDER_START = 0.75       # tone curve "none" with Exposure > 0: lightness above this rolls into white
 BASE_EPS = 0.01             # edge-aware base: lightness edges above ~0.1 are kept
 BASE_RADIUS = 0.015         # neighbourhood radius, fraction of the long side
 
@@ -71,22 +72,19 @@ BLACKS_SHIFT = 0.08         # largest change in L at blacks = ±100 (at black)
 CHROMA_FOLLOW = 0.5         # chroma scales with (new L / old L) ** CHROMA_FOLLOW; 0 keeps chroma as is.
                             # 1 keeps saturation fully but also amplifies chroma noise in lifted shadows.
 CHROMA_MAX_GAIN = 2.0       # cap on that scale, so lifted near-blacks don't turn garish
-BASE_CHROMA_MAX_GAIN = 4.0  # cap on the base look's chroma change
+CURVE_CHROMA_MAX_GAIN = 4.0  # cap on the tone curve's chroma change
 GAMUT = "srgb"              # colours are brought inside this gamut: "srgb" (display) or "prophoto"
 GAMUT_KNEE = 0.9            # chroma above this fraction of the maximum (at that lightness and hue) is compressed
 GAMUT_TOLERANCE = 0.015     # relative to luminance: OKLab's constant-hue lines bulge out of sRGB
                             # along its blue edge, by up to 1.08 % of luminance (measured)
 _CMAX_L, _CMAX_H = 129, 361  # resolution of the max-chroma table (lightness × hue)
 
-_BASE_LUT_N = 4096
+_CURVE_LUT_N = 4096
 
 
-def run(image, exposure, contrast, highlights, shadows, whites, blacks, base, ctx):
+def run(image, exposure, contrast, highlights, shadows, whites, blacks, tone_curve, ctx):
     if image.ndim != 3:
         raise ValueError("Light needs an rgb or rgba image, not a scalar mask")
-    if base == "auto":
-        # An already-rendered image (e.g. a JPEG) has its look; raw data needs one.
-        base = "none" if ctx.sources and ctx.sources[0].referred == "display" else "adobe"
     out = image.astype(np.float32, copy=True)
     rgb = out[..., :3]
     alpha = out[..., 3] if out.shape[2] == 4 else None
@@ -96,8 +94,8 @@ def run(image, exposure, contrast, highlights, shadows, whites, blacks, base, ct
 
     lab = prophoto_to_oklab(rgb)
     l0 = lab[..., 0].copy()
-    lightness = _base_look(l0, base, exposure)
-    l_base = lightness.copy()
+    lightness = _tone_curve(l0, tone_curve, exposure)
+    l_curve = lightness.copy()
 
     if highlights or shadows:
         smooth = edge_aware_base(lightness, BASE_EPS, BASE_RADIUS, weight=alpha)
@@ -107,11 +105,11 @@ def run(image, exposure, contrast, highlights, shadows, whites, blacks, base, ct
     lightness = _curves(lightness, contrast, whites, blacks)
     np.maximum(lightness, 0, out=lightness)  # past white is left to the gamut step
 
-    # Chroma: the base look sets it (see _base_chroma_gain); the sliders' change in L
+    # Chroma: the tone curve sets it (see _tone_curve_chroma_gain); the sliders' change in L
     # then carries it along partly (lifting noisy shadows with full chroma amplifies
     # colour noise).
-    rest_gain = np.divide(lightness, l_base, out=np.ones_like(l0), where=l_base > 1e-4)
-    chroma = _base_chroma_gain(rgb, lab, l0, l_base, base) * np.clip(rest_gain, 0, CHROMA_MAX_GAIN) ** np.float32(CHROMA_FOLLOW)
+    rest_gain = np.divide(lightness, l_curve, out=np.ones_like(l0), where=l_curve > 1e-4)
+    chroma = _tone_curve_chroma_gain(rgb, lab, l0, l_curve, tone_curve) * np.clip(rest_gain, 0, CHROMA_MAX_GAIN) ** np.float32(CHROMA_FOLLOW)
     lab[..., 0] = lightness
     lab[..., 1:] *= chroma[..., None]
     rgb[...] = _to_rgb_in_gamut(lab)
@@ -123,15 +121,15 @@ def run(image, exposure, contrast, highlights, shadows, whites, blacks, base, ct
 
 # --- lightness ------------------------------------------------------------------
 
-def _base_look(l0, base, exposure):
+def _tone_curve(l0, tone_curve, exposure):
     """Scene lightness -> displayed lightness. Past white it keeps rising (slope 1),
     so Highlights can still pull those values back; the gamut step brings the rest in."""
-    if base == "none":
+    if tone_curve == "none":
         return _shoulder(l0, 2.0 ** (max(exposure, 0.0) / 3))
-    grid = np.linspace(0, 1, _BASE_LUT_N, dtype=np.float32)
+    grid = np.linspace(0, 1, _CURVE_LUT_N, dtype=np.float32)
     # Treat each pixel's lightness as that of a grey and run it through Adobe's curve.
     lut = np.cbrt(acr3(exposure_ramp(grid ** 3)))
-    inside = np.interp(np.clip(l0, 0, 1) * (_BASE_LUT_N - 1), np.arange(_BASE_LUT_N), lut).astype(np.float32)
+    inside = np.interp(np.clip(l0, 0, 1) * (_CURVE_LUT_N - 1), np.arange(_CURVE_LUT_N), lut).astype(np.float32)
     return inside + np.maximum(l0 - 1, 0)
 
 
@@ -150,24 +148,24 @@ def _shoulder(x, white):
     return np.where(x > start, start + (1 - start) * (1 - (1 - u) ** n), x)
 
 
-def _base_chroma_gain(rgb, lab, l0, l_base, base):
-    """How the base look changes each pixel's chroma.
+def _tone_curve_chroma_gain(rgb, lab, l0, l_curve, tone_curve):
+    """How the tone curve changes each pixel's chroma.
 
-    "adobe": the chroma Adobe's own per-channel rendering (RGBTone) gives the pixel.
+    "adobe raw": the chroma Adobe's own per-channel rendering (RGBTone) gives the pixel.
     Curving the strongest and weakest channel separately raises saturation where the
     curve is steep, e.g. in dark dusk blues; following lightness alone can't do that.
     Only its chroma is used: lightness and hue stay Light's own. "none": unchanged.
     """
-    if base == "none":
+    if tone_curve == "none":
         # The shoulder compresses lightness near white; chroma follows (partly) as for the sliders.
-        gain = np.divide(l_base, l0, out=np.ones_like(l0), where=l0 > 1e-4)
+        gain = np.divide(l_curve, l0, out=np.ones_like(l0), where=l0 > 1e-4)
         return np.clip(gain, 0, CHROMA_MAX_GAIN) ** np.float32(CHROMA_FOLLOW)
-    grid = np.linspace(0, 1, _BASE_LUT_N, dtype=np.float32)
+    grid = np.linspace(0, 1, _CURVE_LUT_N, dtype=np.float32)
     table = acr3(exposure_ramp(grid))
-    adobe = rgb_tone(np.array(rgb, dtype=np.float32), lambda v: np.interp(v * (_BASE_LUT_N - 1), np.arange(_BASE_LUT_N), table).astype(np.float32))
+    adobe = rgb_tone(np.array(rgb, dtype=np.float32), lambda v: np.interp(v * (_CURVE_LUT_N - 1), np.arange(_CURVE_LUT_N), table).astype(np.float32))
     c_adobe = np.hypot(*np.moveaxis(prophoto_to_oklab(adobe)[..., 1:], -1, 0))
     c0 = np.hypot(lab[..., 1], lab[..., 2])
-    return np.clip(np.divide(c_adobe, c0, out=np.ones_like(c0), where=c0 > 1e-5), 0, BASE_CHROMA_MAX_GAIN)
+    return np.clip(np.divide(c_adobe, c0, out=np.ones_like(c0), where=c0 > 1e-5), 0, CURVE_CHROMA_MAX_GAIN)
 
 
 def _bump(x, a, b):
