@@ -24,6 +24,15 @@ log = logging.getLogger(__name__)
 DEBOUNCE_MS = 150
 
 
+def emit_if_alive(signal, *args) -> None:
+    """Emit from a worker thread; if the window was closed while the work ran, the
+    signal's QObject is gone and there is nobody to tell, so drop it quietly."""
+    try:
+        signal.emit(*args)
+    except RuntimeError:  # "Signal source has been deleted"
+        pass
+
+
 @dataclass(frozen=True)
 class _Request:
     generation: int
@@ -52,11 +61,11 @@ class _RenderTask(QRunnable):
             result = r.inputs[0] if r.alg is None else evaluate(r.alg, r.inputs, r.values, r.scale, r.sources)
             image, hist = to_qimage_and_histogram(result)
         except AlgorithmError as e:
-            self.signals.failed.emit(r.generation, str(e), e.details)
+            emit_if_alive(self.signals.failed, r.generation, str(e), e.details)
         except Exception as e:
-            self.signals.failed.emit(r.generation, f"{type(e).__name__}: {e}", traceback.format_exc())
+            emit_if_alive(self.signals.failed, r.generation, f"{type(e).__name__}: {e}", traceback.format_exc())
         else:
-            self.signals.done.emit(r.generation, result, image, hist, time.perf_counter() - t0)
+            emit_if_alive(self.signals.done, r.generation, result, image, hist, time.perf_counter() - t0)
 
 
 class PreviewController(QObject):

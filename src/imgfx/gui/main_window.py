@@ -20,7 +20,7 @@ from imgfx.gui.console import LEVELS as CONSOLE_LEVELS, Console
 from imgfx.gui.display import to_qimage
 from imgfx.gui.histogram import HistogramWidget
 from imgfx.gui.operator_panel import OperatorPanel
-from imgfx.gui.preview import PreviewController
+from imgfx.gui.preview import PreviewController, emit_if_alive
 from imgfx.gui.source_slot import SourceSlot
 from imgfx.gui.viewer import Viewer
 from imgfx.io import RAW_EXTENSIONS, ImageLoadError
@@ -56,12 +56,12 @@ class _LoadTask(QRunnable):
             image = to_qimage(proxy.image)
         except ImageLoadError as e:
             log.error("%s", e)
-            self.signals.failed.emit(self.request_id, str(self.path), str(e))
+            emit_if_alive(self.signals.failed, self.request_id, str(self.path), str(e))
         except Exception as e:
             log.exception("Unexpected error loading %s", self.path)
-            self.signals.failed.emit(self.request_id, str(self.path), f"{type(e).__name__}: {e}")
+            emit_if_alive(self.signals.failed, self.request_id, str(self.path), f"{type(e).__name__}: {e}")
         else:
-            self.signals.finished.emit(self.request_id, proxy, image)
+            emit_if_alive(self.signals.finished, self.request_id, proxy, image)
 
 
 def _heading(text: str) -> QLabel:

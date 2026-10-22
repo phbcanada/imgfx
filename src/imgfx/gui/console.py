@@ -41,7 +41,10 @@ class QtLogHandler(logging.Handler):
         except Exception:
             self.handleError(record)
             return
-        self.emitter.record.emit(msg, record.levelno)
+        try:
+            self.emitter.record.emit(msg, record.levelno)
+        except RuntimeError:  # the console was destroyed (window closed) while a worker was logging
+            pass
 
 
 class Console(QWidget):
