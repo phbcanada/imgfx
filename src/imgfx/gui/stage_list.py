@@ -27,8 +27,8 @@ TYPE_TIPS = {
 
 
 class TypeBadge(QWidget):
-    """A small glyph for a stage's output type: colour bars for rgb (fading over a
-    checkerboard for rgba), a grey ramp for scalar, an arrow for vector, a patchwork
+    """A small glyph for a stage's output type: colour bars for rgb (plus a grey alpha
+    bar for rgba), a grey ramp for scalar, an arrow for vector, a patchwork
     for labels."""
 
     def __init__(self, parent=None):
@@ -53,27 +53,13 @@ class TypeBadge(QWidget):
         inner = r.adjusted(3, 3, -3, -3)
         k = self.kind
         if k in ("rgb", "rgba", "image"):
-            if k == "rgba":
-                cell = inner.width() / 4
-                for i in range(4):
-                    for j in range(4):
-                        shade = "#9a9a9a" if (i + j) % 2 else "#5a5a5a"
-                        p.fillRect(QRectF(inner.left() + i * cell, inner.top() + j * cell, cell, cell), QColor(shade))
-            w = inner.width() / 3
-            for i, c in enumerate(("#e5484d", "#46a758", "#3e7bfa")):
-                bar = QRectF(inner.left() + i * w, inner.top(), w, inner.height())
-                if k == "rgba":
-                    g = QLinearGradient(bar.topLeft(), bar.bottomLeft())
-                    g.setColorAt(0, QColor(c))
-                    clear = QColor(c)
-                    clear.setAlpha(0)
-                    g.setColorAt(1, clear)
-                    p.fillRect(bar, g)
-                else:
-                    color = QColor(c)
-                    if k == "image":
-                        color.setAlpha(150)
-                    p.fillRect(bar, color)
+            colors = ["#e5484d", "#46a758", "#3e7bfa"] + (["#b0b0b0"] if k == "rgba" else [])
+            w = inner.width() / len(colors)
+            for i, c in enumerate(colors):
+                color = QColor(c)
+                if k == "image":
+                    color.setAlpha(150)
+                p.fillRect(QRectF(inner.left() + i * w, inner.top(), w, inner.height()), color)
         elif k == "scalar":
             g = QLinearGradient(inner.topLeft(), inner.topRight())
             g.setColorAt(0, QColor("black"))
