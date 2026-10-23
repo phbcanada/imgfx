@@ -8,8 +8,8 @@ colour. An image of a different size from the canvas is fitted to it (fill) firs
 """
 
 import numpy as np
-from scipy.ndimage import map_coordinates
 
+from imgfx import warp
 from imgfx.align import place
 
 NAME = "Displace"
@@ -19,19 +19,13 @@ INPUTS = {"image": "image", "field": "vector"}
 OUTPUT = "same"
 PARAMS = {
     "amount": {"type": "float", "default": 1.0, "min": -5.0, "max": 5.0, "step": 0.01},
-    "edges":  {"type": "enum", "default": "clamp", "options": ["clamp", "mirror", "wrap"]},
+    "edges":  {"type": "enum", "default": "clamp", "options": list(warp.EDGES)},
 }
-
-_MODES = {"clamp": "nearest", "mirror": "mirror", "wrap": "grid-wrap"}
 
 
 def run(image, field, amount, edges, ctx):
     if image.shape[:2] != (ctx.height, ctx.width):
         image = place(image, ctx.width, ctx.height, "fill")
-    h, w = image.shape[:2]
-    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
-    coords = np.stack([ys - np.float32(amount) * field[..., 1], xs - np.float32(amount) * field[..., 0]])
-    out = np.empty(image.shape, np.float32)
-    for c in range(image.shape[2]):
-        out[..., c] = map_coordinates(image[..., c], coords, order=1, mode=_MODES[edges])
-    return out
+    xs, ys = warp.grid(*image.shape[:2])
+    a = np.float32(amount)
+    return warp.sample(image, xs - a * field[..., 0], ys - a * field[..., 1], edges)
