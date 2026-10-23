@@ -90,12 +90,6 @@ def test_multiple_errors_reported_together(tmp_path):
     assert "NAME" in result.message and "OUTPUT" in result.message
 
 
-def test_deferred_param_types_are_rejected_clearly(tmp_path):
-    src = GOOD.replace('"type": "bool",  "default": True', '"type": "color", "default": (1, 0, 0)')
-    result = load(tmp_path, src)
-    assert isinstance(result, LoadError) and "not supported yet" in result.message
-
-
 def test_output_same_needs_an_input(tmp_path):
     src = 'NAME = "G"\nINPUTS = []\nOUTPUT = "same"\ndef run(ctx):\n    pass\n'
     assert "needs at least one input" in load(tmp_path, src).message
@@ -230,5 +224,33 @@ def test_seed_params(tmp_path):
     '"type": "seed", "default": 1, "spatial": True',
 ])
 def test_bad_seed_params(tmp_path, spec):
+    result = load(tmp_path, GOOD.replace('"type": "bool",  "default": True', spec))
+    assert isinstance(result, LoadError)
+
+
+def test_color_params(tmp_path):
+    src = GOOD.replace('"type": "bool",  "default": True',
+                       '"type": "color", "default": [1, 0.5, 0], "default_for": {"display": [0, 0, 1]}')
+    a = load(tmp_path, src)
+    assert isinstance(a, Algorithm), a
+    spec = a.params["enabled"]
+    assert spec.type == "color" and spec.default == (1.0, 0.5, 0.0)
+    assert spec.default_given("display") == (0.0, 0.0, 1.0)
+    # JSON brings values back as lists; coerce makes them tuples and clamps to 0..1.
+    assert spec.coerce([2, -1, 0.25]) == (1.0, 0.0, 0.25)
+    with pytest.raises(ValueError):
+        spec.coerce([1, 1])
+    hash(spec)
+
+
+@pytest.mark.parametrize("spec", [
+    '"type": "color", "default": [1, 1]',
+    '"type": "color", "default": [1, 1, 2]',
+    '"type": "color", "default": "#ff8000"',
+    '"type": "color", "default": [1, 1, 1], "min": 0',
+    '"type": "color", "default": [1, 1, 1], "spatial": True',
+    '"type": "color", "default": [1, 1, 1], "default_for": {"scene": 5}',
+])
+def test_bad_color_params(tmp_path, spec):
     result = load(tmp_path, GOOD.replace('"type": "bool",  "default": True', spec))
     assert isinstance(result, LoadError)

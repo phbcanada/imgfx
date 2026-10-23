@@ -59,6 +59,9 @@ def resolve_params(alg: Algorithm, values: dict[str, Any], scale: float) -> dict
         v = spec.coerce(values.get(name, spec.default))
         if spec.spatial:
             v = v * scale if spec.type == "float" else int(round(v * scale))
+        if spec.type == "color":
+            # Stored sRGB-encoded (as picked); algorithms get linear working-space values.
+            v = tuple(float(c) for c in color.srgb_to_linear(np.array(v, np.float32)))
         resolved[name] = v
     return resolved
 

@@ -198,3 +198,11 @@ def test_analysis_size_does_not_enlarge_small_canvases():
     alg = make_alg(run, output="same", analysis_size=1000)
     evaluate(alg, [IMG], {}, 1.0)
     assert seen["shape"] == IMG.shape
+
+
+def test_color_params_reach_run_as_linear():
+    alg = make_alg(lambda **k: None, params={"tint": {"type": "color", "default": [1.0, 0.5, 0.0]}})
+    r = resolve_params(alg, {}, scale=0.5)["tint"]
+    assert isinstance(r, tuple) and r[0] == pytest.approx(1.0) and r[2] == 0.0
+    assert r[1] == pytest.approx(0.214, abs=1e-3)  # sRGB 0.5 decoded
+    assert resolve_params(alg, {"tint": [0, 0, 2]}, scale=1.0)["tint"] == pytest.approx((0, 0, 1))

@@ -3,7 +3,8 @@
 Numeric parameters with a min and max get a label/value line above a
 full-width slider; double-clicking the slider resets it to its default.
 Numeric parameters without bounds fall back to a spin box. A seed is a spin box
-with a 🎲 button that picks a new random seed.
+with a 🎲 button that picks a new random seed. A color is a swatch that opens a
+color dialog, its hex code, and a ↺ button that resets it to the default.
 """
 
 import math
@@ -11,8 +12,10 @@ import random
 from typing import Any
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
+    QColorDialog,
     QComboBox,
     QDoubleSpinBox,
     QHBoxLayout,
@@ -28,6 +31,10 @@ from imgfx.algorithms import SEED_MAX, Algorithm, ParamSpec
 
 # Slider resolution for floats without a step.
 _FLOAT_SLIDER_STEPS = 1000
+
+
+def _hex(rgb) -> str:
+    return "#" + "".join(f"{round(c * 255):02x}" for c in rgb)
 
 
 class _ResetSlider(QSlider):
@@ -52,6 +59,8 @@ class _ParamEditor(QWidget):
         self._spin: QSpinBox | QDoubleSpinBox | None = None
         self._check: QCheckBox | None = None
         self._combo: QComboBox | None = None
+        self._swatch: QToolButton | None = None
+        self._color: tuple[float, float, float] | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -80,6 +89,21 @@ class _ParamEditor(QWidget):
             row = QHBoxLayout()
             row.addWidget(self._spin, 1)
             row.addWidget(dice)
+            layout.addLayout(row)
+        elif spec.type == "color":
+            self._value_label = QLabel()
+            top.addWidget(self._value_label)
+            self._swatch = QToolButton()
+            self._swatch.setToolTip("Pick a color")
+            self._swatch.setMinimumHeight(22)
+            self._swatch.clicked.connect(self._open_dialog)
+            reset = QToolButton()
+            reset.setText("↺")
+            reset.setToolTip(f"Reset to {_hex(self.default)}")
+            reset.clicked.connect(self.reset)
+            row = QHBoxLayout()
+            row.addWidget(self._swatch, 1)
+            row.addWidget(reset)
             layout.addLayout(row)
         elif spec.type == "enum":
             self._combo = QComboBox()
@@ -142,7 +166,11 @@ class _ParamEditor(QWidget):
     def set_value(self, value: Any) -> None:
         """Show a value without emitting `changed`."""
         value = self.spec.coerce(value)
-        if self._slider is not None:
+        if self._swatch is not None:
+            self._color = value
+            self._value_label.setText(_hex(value))
+            self._swatch.setStyleSheet(f"QToolButton {{ background-color: {_hex(value)}; }}")
+        elif self._slider is not None:
             with QSignalBlocker(self._slider):
                 self._slider.setValue(round((value - self.spec.min) / self._unit()))
             self._value_label.setText(self._format(value))
@@ -159,6 +187,17 @@ class _ParamEditor(QWidget):
     def reset(self) -> None:
         self.set_value(self.default)
         self.changed.emit(self.default)
+
+    def _open_dialog(self) -> None:
+        picked = QColorDialog.getColor(QColor(_hex(self._color)), self, self.spec.display_label)
+        if picked.isValid():
+            self.pick(picked)
+
+    def pick(self, qcolor: QColor) -> None:
+        """Take a color chosen in the dialog (sRGB-encoded, as stored)."""
+        value = self.spec.coerce((qcolor.redF(), qcolor.greenF(), qcolor.blueF()))
+        self.set_value(value)
+        self.changed.emit(value)
 
     def _from_slider(self, pos: int) -> None:
         value = self.spec.coerce(self.spec.min + pos * self._unit())

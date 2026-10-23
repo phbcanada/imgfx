@@ -28,9 +28,9 @@ INPUT_TYPES = (*DATA_TYPES, "image", "any")
 OUTPUT_TYPES = (*DATA_TYPES, "same")
 MAX_INPUTS = 3
 DEFAULT_CATEGORY = "Other"
-PARAM_TYPES = ("float", "int", "bool", "enum", "seed")
+PARAM_TYPES = ("float", "int", "bool", "enum", "seed", "color")
 # In the contract but not implemented until an algorithm needs them.
-DEFERRED_PARAM_TYPES = ("color",)
+DEFERRED_PARAM_TYPES: tuple[str, ...] = ()
 # A seed is a whole number in this range (fits NumPy's and OpenCV's seeds).
 SEED_MAX = 2**31 - 1
 _PARAM_KEYS = {"type", "default", "default_for", "min", "max", "step", "options", "spatial", "label"}
@@ -71,6 +71,12 @@ class ParamSpec:
             return value
         if self.type == "seed":
             return min(max(int(round(value)), 0), SEED_MAX)
+        if self.type == "color":
+            # sRGB-encoded r, g, b in 0..1, as a colour picker shows them (a tuple, so JSON
+            # lists and GUI values compare and hash alike).
+            if len(value) != 3:
+                raise ValueError(f"{self.name}: a color needs 3 numbers, got {value!r}")
+            return tuple(min(max(float(c), 0.0), 1.0) for c in value)
         v = float(value) if self.type == "float" else int(round(value))
         if self.min is not None:
             v = max(v, type(v)(self.min))
@@ -173,6 +179,11 @@ def _parse_param(name: str, spec: Any, errors: list[str]) -> ParamSpec | None:
 
     if ptype == "seed" and not (isinstance(default, int) and not isinstance(default, bool) and 0 <= default <= SEED_MAX):
         errors.append(f"{where}: default must be a whole number from 0 to {SEED_MAX}")
+    if ptype == "color" and not (isinstance(default, (list, tuple)) and len(default) == 3
+                                 and all(_is_number(c) and 0 <= c <= 1 for c in default)):
+        errors.append(f"{where}: default must be 3 numbers from 0 to 1 (sRGB-encoded r, g, b)")
+    elif ptype == "color":
+        default = tuple(float(c) for c in default)
     if ptype == "bool" and not isinstance(default, bool):
         errors.append(f"{where}: default must be True or False")
     if ptype == "enum":
@@ -206,7 +217,7 @@ def _parse_param(name: str, spec: Any, errors: list[str]) -> ParamSpec | None:
             sub_errors: list[str] = []
             _parse_param(name, sub, sub_errors)
             errors.extend(e.replace(where, f"{where}.default_for[{kind!r}]", 1) for e in sub_errors)
-        default_for = tuple(sorted(raw_for.items())) if isinstance(raw_for, dict) else ()
+        default_for = tuple(sorted((k, tuple(v) if ptype == "color" and isinstance(v, (list, tuple)) else v) for k, v in raw_for.items()))
 
     if len(errors) != n_before:
         return None
