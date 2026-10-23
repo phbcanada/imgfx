@@ -71,3 +71,24 @@ def test_fitted_images_leave_the_rest_transparent(algs):
     # Inside: only where both are; the background beside the fitted foreground is dropped.
     inside = evaluate(algs["composite"], [fg, bg], {"align": "fit", "mode": "inside"}, 1.0, canvas=canvas)
     assert np.allclose(inside[5, 10], [0.9, 0.9, 0.9, 1]) and np.allclose(inside[5, 0], 0)
+
+
+@pytest.mark.parametrize("mode, expected", [
+    ("over", 0.2 + 0.6 - 0.2 * 0.6), ("inside", 0.2 * 0.6), ("outside", 0.2 * 0.4), ("atop", 0.6),
+])
+def test_two_mattes_give_a_matte(algs, mode, expected):
+    a = np.full((4, 4), 0.2, np.float32)
+    b = np.full((4, 4), 0.6, np.float32)
+    out = composite(algs, a, b, mode=mode)
+    assert out.shape == (4, 4) and out.dtype == np.float32 and np.allclose(out, expected)
+
+
+def test_a_matte_with_an_image(algs):
+    photo = np.full((4, 4, 3), 0.5, np.float32)
+    matte = np.zeros((4, 4), np.float32)
+    matte[:, 2:] = 1.5  # clipped to full coverage
+    cut = composite(algs, photo, matte, mode="inside")  # the photo, cut out by the matte
+    assert cut.shape == (4, 4, 4)
+    assert np.allclose(cut[:, 2:], [0.5, 0.5, 0.5, 1]) and np.allclose(cut[:, :2], 0)
+    shadow = composite(algs, np.clip(matte, 0, 1) * 0.5, photo)  # a half-strength matte over an image darkens it
+    assert np.allclose(shadow[:, 2:], [0.25, 0.25, 0.25, 1]) and np.allclose(shadow[:, :2], [0.5, 0.5, 0.5, 1])
