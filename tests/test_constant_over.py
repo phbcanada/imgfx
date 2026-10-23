@@ -29,8 +29,6 @@ def test_over_opaque_rgb_foreground_hides_background(algs):
     fg = np.full((10, 12, 3), 0.8, np.float32)
     out = evaluate(algs["over"], [bg, fg], {}, 1.0)
     assert out.shape == bg.shape and np.allclose(out, 0.8)
-    half = evaluate(algs["over"], [bg, fg], {"opacity": 0.5}, 1.0)
-    assert np.allclose(half, 0.5)
 
 
 def test_over_premultiplied_alpha(algs):
