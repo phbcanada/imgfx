@@ -6,11 +6,15 @@ gradient of h / (sqrt(2 pi) s) per pixel; multiplying by sqrt(2 pi) s turns that
 into h, so the result means the same at every resolution (sigma is a spatial
 parameter) and a full black-to-white edge reaches 1 at Strength 1.
 
+Threshold removes edges weaker than it (imgfx.filters.threshold_edges): accepted
+edges keep their strength, and the cut-off fades over a narrow band so edges don't
+end in jagged steps. Raise it to keep only the strongest edges.
+
 Transparent pixels have no edges: the result is multiplied by alpha.
 The computation is `imgfx.filters.edge_strength`, shared with Edge Colors.
 """
 
-from imgfx.filters import edge_strength, unpremultiply
+from imgfx.filters import edge_strength, threshold_edges, unpremultiply
 
 NAME = "Edges"
 CATEGORY = "Extract"
@@ -21,9 +25,10 @@ PARAMS = {
     "blur":     {"type": "float", "default": 2.0, "min": 0.5, "max": 50, "step": 0.5, "spatial": True,
                  "label": "Blur (px)"},
     "strength": {"type": "float", "default": 2.0, "min": 0.1, "max": 20, "step": 0.1},
+    "threshold": {"type": "float", "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.01},
 }
 
 
-def run(image, blur, strength, ctx):
+def run(image, blur, strength, threshold, ctx):
     rgb, alpha = unpremultiply(image)
-    return edge_strength(rgb, alpha, blur, strength)
+    return threshold_edges(edge_strength(rgb, alpha, blur, strength), threshold)

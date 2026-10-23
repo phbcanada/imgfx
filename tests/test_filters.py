@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from imgfx.filters import orientation, structure_tensor, weighted_gaussian
+from imgfx.filters import orientation, structure_tensor, threshold_edges, weighted_gaussian
 
 
 def test_weighted_gaussian_ignores_zero_weight_pixels():
@@ -26,3 +26,12 @@ def test_orientation_of_a_vertical_edge():
     diag = np.fromfunction(lambda y, x: (x + y > 60).astype(np.float32), (60, 60))
     a, c, _ = orientation(*structure_tensor(diag, 1.0, 3.0))
     assert abs(a[30, 30] - np.pi / 4) < 0.05 and c[30, 30] > 0.95
+
+
+def test_threshold_edges_keeps_strong_edges_at_their_strength():
+    e = np.linspace(0, 1, 101, dtype=np.float32)
+    out = threshold_edges(e, 0.5)
+    assert np.all(out[e <= 0.4] == 0)            # below 0.8 x threshold: removed
+    assert np.allclose(out[e >= 0.5], e[e >= 0.5])  # accepted edges unchanged
+    assert np.all(np.diff(out) >= 0)            # no reversal in the fade
+    assert threshold_edges(e, 0.0) is e

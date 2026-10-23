@@ -141,3 +141,17 @@ def test_mask_merge_fits_a_base_of_another_size(algs):
     mask = np.zeros((10, 20), np.float32)
     out = evaluate(algs["mask_merge"], [base, other, mask], {}, 1.0, canvas=(20, 10))
     assert out.shape == (10, 20, 3) and out.min() == pytest.approx(1)
+
+
+def test_edge_threshold_removes_weak_edges(algs):
+    data = pytest.importorskip("skimage.data")
+    from imgfx.color import srgb_to_linear
+    img = srgb_to_linear(data.coffee().astype(np.float32) / 255)
+    counts = [int((run(algs["edges"], [img], threshold=t) > 0.05).sum()) for t in (0.0, 0.3, 0.6)]
+    assert counts[0] > counts[1] > counts[2] > 0
+    plain = run(algs["edges"], [img])
+    kept = run(algs["edges"], [img], threshold=0.3)
+    strong = plain >= 0.3
+    assert np.allclose(kept[strong], plain[strong])
+    colors = run(algs["edge_colors"], [img], threshold=0.3)
+    np.testing.assert_allclose(colors[..., 3], kept, atol=1e-6)

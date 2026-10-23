@@ -4,7 +4,8 @@
 version of a plane (e.g. lightness) that keeps strong edges, computed on a fixed-size
 grid so a proxy and the full render get the same result.
 
-`edge_strength` is the lightness-gradient edge measure shared by Edges and Edge Colors.
+`edge_strength` is the lightness-gradient edge measure shared by Edges and Edge Colors,
+and `threshold_edges` their Threshold.
 `structure_tensor` and `orientation` measure the direction of edges (Edge Flow);
 `weighted_gaussian` averages without letting transparent pixels leak into neighbours.
 """
@@ -122,6 +123,19 @@ def edge_strength(rgb: np.ndarray, alpha: np.ndarray | None, blur: float, streng
         out *= alpha
     return out.astype(np.float32)
 
+
+
+THRESHOLD_FADE = 0.8  # edges fade out between this fraction of the threshold and the threshold
+
+
+def threshold_edges(edges: np.ndarray, threshold: float) -> np.ndarray:
+    """Keep edges at least `threshold` strong, at their own strength; weaker ones are
+    removed. Rather than a hard cut (a jagged step from 0 to the threshold), strengths
+    fade out between THRESHOLD_FADE × threshold and the threshold."""
+    if threshold <= 0:
+        return edges
+    t = np.clip((edges - np.float32(THRESHOLD_FADE * threshold)) / np.float32((1 - THRESHOLD_FADE) * threshold), 0, 1)
+    return (edges * (t * t * (3 - 2 * t))).astype(np.float32)
 
 def weighted_gaussian(x: np.ndarray, weight: np.ndarray | None, sigma: float) -> np.ndarray:
     """Gaussian blur of `x` (H×W or H×W×C) as a weighted average: pixels with weight 0
