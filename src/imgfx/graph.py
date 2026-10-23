@@ -33,6 +33,10 @@ from imgfx.proxy import DEFAULT_MAX_LONG_SIDE, get_proxy
 log = logging.getLogger(__name__)
 
 PIPELINE_VERSION = 1
+# Algorithms renamed since pipelines were saved: old id -> (new id, old input index per new input).
+_RENAMED = {
+    "over": ("composite", (1, 0)),  # Over(background, foreground) became Composite(foreground, background)
+}
 # The canvas of a pipeline without file stages, until the user sets one.
 DEFAULT_CANVAS_SIZE = (2000, 2000)
 
@@ -304,8 +308,12 @@ class Pipeline:
             if d["kind"] == "file":
                 p.stages.append(FileStage(int(d["id"]), Path(d["path"])))
             elif d["kind"] == "algorithm":
+                algorithm = str(d["algorithm"])
                 inputs = tuple(None if i is None else int(i) for i in d.get("inputs", []))
-                p.stages.append(AlgoStage(int(d["id"]), str(d["algorithm"]), dict(d.get("values", {})), inputs))
+                if algorithm in _RENAMED:
+                    algorithm, order = _RENAMED[algorithm]
+                    inputs = tuple(inputs[i] if i < len(inputs) else None for i in order)
+                p.stages.append(AlgoStage(int(d["id"]), algorithm, dict(d.get("values", {})), inputs))
             else:
                 raise PipelineError(f"unknown stage kind {d['kind']!r}")
         if not _valid_order(p.stages):

@@ -353,3 +353,13 @@ def test_canvas_size_round_trip_and_default():
     assert Pipeline.from_json(old).canvas_size == (2000, 2000)
     with pytest.raises(PipelineError):
         p.set_canvas_size(0, 10)
+
+
+def test_saved_over_stages_become_composite():
+    data = {"version": 1, "output": 4, "stages": [
+        {"id": 1, "kind": "file", "path": "bg.png"},
+        {"id": 2, "kind": "file", "path": "fg.png"},
+        {"id": 4, "kind": "algorithm", "algorithm": "over", "values": {"align": "fit"}, "inputs": [1, 2]},
+    ]}
+    stage = Pipeline.from_json(data).stage(4)
+    assert stage.algorithm == "composite" and stage.inputs == (2, 1) and stage.values == {"align": "fit"}
