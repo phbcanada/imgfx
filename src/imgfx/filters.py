@@ -8,6 +8,7 @@ grid so a proxy and the full render get the same result.
 and `threshold_edges` their Threshold.
 `structure_tensor` and `orientation` measure the direction of edges (Edge Flow);
 `weighted_gaussian` averages without letting transparent pixels leak into neighbours.
+`label_means` and `label_geometry` measure each segment of a labels array.
 """
 
 from __future__ import annotations
@@ -178,3 +179,41 @@ def orientation(jxx: np.ndarray, jxy: np.ndarray, jyy: np.ndarray) -> tuple[np.n
     diff = np.sqrt((jxx - jyy) ** 2 + 4 * jxy * jxy)
     coherence = np.divide(diff, trace, out=np.zeros_like(trace), where=trace > 1e-12) ** 2
     return angle.astype(np.float32), np.clip(coherence, 0, 1).astype(np.float32), np.sqrt(np.maximum(trace, 0))
+
+
+def label_means(values: np.ndarray, labels: np.ndarray, weight: np.ndarray | None = None) -> np.ndarray:
+    """The (weighted) mean of `values` (H×W or H×W×C) over each label: an array indexed
+    by label id, of shape (max id + 1,) or (max id + 1, C). Ids with no pixels, or no
+    weight, get 0."""
+    ids = labels.ravel()
+    n = int(ids.max()) + 1 if ids.size else 1
+    w = None if weight is None else weight.ravel().astype(np.float64)
+    total = np.bincount(ids, w, minlength=n)
+    flat = values.reshape(ids.size, -1).astype(np.float64)
+    if w is not None:
+        flat = flat * w[:, None]
+    sums = np.stack([np.bincount(ids, flat[:, c], minlength=n) for c in range(flat.shape[1])], axis=1)
+    means = np.divide(sums, total[:, None], out=np.zeros_like(sums), where=total[:, None] > 0)
+    return (means[:, 0] if values.ndim == 2 else means).astype(np.float32)
+
+
+_ROWS = 512
+
+
+def label_geometry(labels: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(area, cx, cy) per label id: pixel count and centroid (pixel coordinates, x
+    right, y down), as arrays indexed by id. Ids with no pixels get area 0."""
+    h, w = labels.shape
+    n = int(labels.max()) + 1 if labels.size else 1
+    area, sx, sy = np.zeros(n), np.zeros(n), np.zeros(n)
+    xs = np.arange(w, dtype=np.float64)
+    for r0 in range(0, h, _ROWS):  # in strips, to keep coordinate arrays small at full resolution
+        strip = labels[r0:r0 + _ROWS]
+        ids = strip.ravel()
+        rows = strip.shape[0]
+        area += np.bincount(ids, minlength=n)
+        sx += np.bincount(ids, np.tile(xs, rows), minlength=n)
+        sy += np.bincount(ids, np.repeat(np.arange(r0, r0 + rows, dtype=np.float64), w), minlength=n)
+    cx = np.divide(sx, area, out=np.zeros(n), where=area > 0)
+    cy = np.divide(sy, area, out=np.zeros(n), where=area > 0)
+    return area, cx, cy

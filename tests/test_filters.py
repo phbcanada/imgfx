@@ -1,8 +1,9 @@
-"""Shared filters: weighted_gaussian, structure_tensor and orientation."""
+"""Shared filters: weighted_gaussian, structure_tensor, orientation and the label measures."""
 
 import numpy as np
 
-from imgfx.filters import orientation, structure_tensor, threshold_edges, weighted_gaussian
+from imgfx.filters import (label_geometry, label_means, orientation, structure_tensor, threshold_edges,
+                           weighted_gaussian)
 
 
 def test_weighted_gaussian_ignores_zero_weight_pixels():
@@ -35,3 +36,20 @@ def test_threshold_edges_keeps_strong_edges_at_their_strength():
     assert np.allclose(out[e >= 0.5], e[e >= 0.5])  # accepted edges unchanged
     assert np.all(np.diff(out) >= 0)            # no reversal in the fade
     assert threshold_edges(e, 0.0) is e
+
+
+def test_label_geometry_gives_area_and_centroid_per_id():
+    ids = np.zeros((1100, 8), np.int32)  # taller than one strip of rows
+    ids[600:, 4:] = 2
+    ids[:4, :2] = 1
+    area, cx, cy = label_geometry(ids)
+    np.testing.assert_allclose(area, [ids.size - 2008, 8, 2000])
+    np.testing.assert_allclose([cx[1], cy[1], cx[2], cy[2]], [0.5, 1.5, 5.5, 849.5])
+
+
+def test_label_means_are_weighted_and_empty_ids_are_zero():
+    ids = np.array([[1, 1, 3, 3]], np.int32)
+    values = np.array([[[1, 0], [3, 0], [5, 2], [7, 4]]], np.float32)
+    np.testing.assert_allclose(label_means(values, ids), [[0, 0], [2, 0], [0, 0], [6, 3]])
+    weight = np.array([[1, 3, 0, 0]], np.float32)
+    np.testing.assert_allclose(label_means(values[..., 0], ids, weight), [0, 2.5, 0, 0])

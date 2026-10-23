@@ -10,7 +10,7 @@ from imgfx.pipeline import evaluate
 @pytest.fixture(scope="module")
 def algs():
     found = {}
-    for name in ("refract", "displace", "smear"):
+    for name in ("refract", "displace", "smear", "swirl_field"):
         a = algorithms.load_file(algorithms.default_algorithms_dir() / f"{name}.py")
         assert isinstance(a, algorithms.Algorithm), getattr(a, "message", a)
         found[name] = a
@@ -154,3 +154,55 @@ def test_smear_looks_the_same_at_proxy_and_full_resolution(algs):
     proxy = run(algs["smear"], [fields.resize(img, 100, 100), fields.resize(swirl, 100, 100)], 0.25, **values)
     diff = np.abs(fields.resize(full, 100, 100) - proxy)
     assert diff.mean() < 0.01 and np.percentile(diff, 99) < 0.04
+
+
+def square_mask(size, half, cx=None, cy=None):
+    m = np.zeros((size, size), np.float32)
+    cx, cy = (size // 2 if cx is None else cx), (size // 2 if cy is None else cy)
+    m[cy - half:cy + half + 1, cx - half:cx + half + 1] = 1
+    return m
+
+
+def test_swirl_field_is_zero_without_twirl_or_pinch_or_features(algs):
+    m = square_mask(51, 5)
+    assert not run(algs["swirl_field"], [m], twirl=0.0, pinch=0.0).any()
+    assert not run(algs["swirl_field"], [np.zeros((20, 20), np.float32)]).any()
+    assert not run(algs["swirl_field"], [m], min_size=30.0).any()  # the square is 11 px: too small
+
+
+def test_swirl_field_turns_content_counter_clockwise_exactly(algs):
+    m = square_mask(101, 5)
+    img = np.zeros((101, 101, 3), np.float32)
+    img[50, 70] = 1  # 20 px right of the centre
+    field = run(algs["swirl_field"], [m], twirl=90.0, reach=10.0, falloff="none")
+    out = run(algs["displace"], [img, field])
+    assert np.unravel_index(out[..., 0].argmax(), out.shape[:2]) == (30, 50)  # now 20 px above it
+    assert out[30, 50, 0] == pytest.approx(1, abs=1e-4)
+
+
+def test_swirl_field_pinch_pulls_in_and_bulge_pushes_out(algs):
+    m = square_mask(101, 5)
+    pinch = run(algs["swirl_field"], [m], twirl=0.0, pinch=0.5, reach=5.0)
+    bulge = run(algs["swirl_field"], [m], twirl=0.0, pinch=-0.5, reach=5.0)
+    # Right of the centre: pinch shows content from further out (offset points inwards).
+    assert pinch[50, 60, 0] < 0 and bulge[50, 60, 0] > 0
+    assert pinch[50, 50:].any() and not pinch[50, 90:].any()  # nothing beyond the reach
+
+
+def test_swirl_field_takes_labels_and_swirls_each_segment(algs):
+    ids = np.zeros((60, 120), np.int32)
+    ids[:, 60:] = 2
+    ids[:, :60] = 1
+    field = run(algs["swirl_field"], [ids], reach=0.5, falloff="linear")
+    # Two centres, at x = 29.5 and 89.5: the field there is zero, and mirrored around each.
+    assert np.abs(field[30, 29:31]).max() < 1 and np.abs(field[30, 89:91]).max() < 1
+    np.testing.assert_allclose(field[:, :60], field[:, 60:], atol=1e-4)
+
+
+def test_swirl_field_looks_the_same_at_proxy_and_full_resolution(algs):
+    m = np.maximum(square_mask(400, 30, 120, 150), square_mask(400, 20, 280, 260))
+    values = {"twirl": 120.0, "pinch": 0.3, "reach": 3.0}
+    full = run(algs["swirl_field"], [m], **values)
+    proxy = run(algs["swirl_field"], [fields.resize(m, 100, 100)], 0.25, **values)
+    diff = np.abs(fields.resize(full, 100, 100) - proxy)  # in proxy pixels
+    assert diff.mean() < 0.1 and np.percentile(diff, 99) < 1.0
