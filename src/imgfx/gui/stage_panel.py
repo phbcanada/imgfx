@@ -123,6 +123,11 @@ class StagePanel(QWidget):
             label.setToolTip(f"Accepts {declared}")
             self._inputs.addRow(label, combo)
 
+    def set_running(self, running: bool) -> None:
+        """While a requested run is in progress the Run button is disabled and says so."""
+        self._run.setEnabled(not running)
+        self._run.setText("Running…" if running else "Run")
+
     def show_error(self, message: str) -> None:
         self._error.setText(message)
         self._error.show()

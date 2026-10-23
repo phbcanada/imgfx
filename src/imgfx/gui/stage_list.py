@@ -167,7 +167,7 @@ class StageList(QWidget):
 
         self._up = tool("▲", "Move the stage up", lambda: self.move_requested.emit(-1))
         self._down = tool("▼", "Move the stage down", lambda: self.move_requested.emit(1))
-        self._output = tool("★", "Make this the output stage", self.output_requested)
+        self._output = tool("★", "Make this the output stage (O)", self.output_requested)
         self._remove = tool("✕", "Remove the stage (Delete)", self.remove_requested)
         bottom = QHBoxLayout()
         for b in (self._up, self._down, self._output):

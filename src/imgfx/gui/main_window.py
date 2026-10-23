@@ -15,6 +15,7 @@ from imgfx.graph import Evaluator, FileStage, NeedsRun, Pipeline, PipelineError,
 from imgfx.gui.console import LEVELS as CONSOLE_LEVELS, Console
 from imgfx.gui.histogram import HistogramWidget
 from imgfx.gui.preview import PreviewController, Rendered
+from imgfx.gui.spinner import Spinner
 from imgfx.gui.stage_list import StageList
 from imgfx.gui.stage_panel import StagePanel
 from imgfx.gui.viewer import Viewer
@@ -53,6 +54,8 @@ class MainWindow(QMainWindow):
         self.preview = PreviewController(self.evaluator, self)
         self.preview.rendered.connect(self._on_rendered)
         self.preview.failed.connect(self._on_failed)
+        self.spinner = Spinner()
+        self.preview.busy.connect(self.spinner.set_busy)
 
         # Left: stages
         self.stage_list = StageList()
@@ -103,6 +106,7 @@ class MainWindow(QMainWindow):
         header = QHBoxLayout()
         header.addWidget(_heading("Result"))
         header.addWidget(self.viewing_label)
+        header.addWidget(self.spinner)
         header.addStretch(1)
         header.addWidget(self.canvas_label)
         header.addWidget(self.canvas_edit)
@@ -158,10 +162,6 @@ class MainWindow(QMainWindow):
         view_menu.addAction(QAction("&Fit to Window", self, shortcut=QKeySequence("F"), triggered=self.viewer.fit))
         view_menu.addAction(QAction("&Actual Pixels", self, shortcut=QKeySequence("1"),
                                     triggered=self.viewer.actual_pixels))
-        self._view_output_act = QAction("Always Show &Output Stage", self, shortcut=QKeySequence("O"), checkable=True)
-        self._view_output_act.setToolTip("Keep showing the output stage (★) while editing another stage")
-        self._view_output_act.toggled.connect(lambda _: self._request())
-        view_menu.addAction(self._view_output_act)
         view_menu.addSeparator()
         self._console_act = QAction(
             "Show &Console", self, shortcut=QKeySequence("Ctrl+J"), checkable=True, checked=True
@@ -180,6 +180,10 @@ class MainWindow(QMainWindow):
             self._level_group.addAction(act)
             level_menu.addAction(act)
 
+        stage_menu = self.menuBar().addMenu("&Stage")
+        stage_menu.addAction(QAction("Make &Output Stage", self, shortcut=QKeySequence("O"),
+                                     toolTip="Mark the selected stage as the output (★)", triggered=self.set_output))
+
     # --- settings ---
 
     def _restore_settings(self) -> None:
@@ -192,7 +196,6 @@ class MainWindow(QMainWindow):
             if state is not None:
                 splitter.restoreState(state)
         self._console_act.setChecked(s.value("console/visible", True, type=bool))
-        self._view_output_act.setChecked(s.value("view/output", False, type=bool))
         level = s.value("console/level", self.console.min_level(), type=int)
         for act in self._level_group.actions():
             if act.data() == level:
@@ -205,7 +208,7 @@ class MainWindow(QMainWindow):
         s.setValue("window/outer", self._outer.saveState())
         s.setValue("console/visible", self._console_act.isChecked())
         s.setValue("console/level", self.console.min_level())
-        s.setValue("view/output", self._view_output_act.isChecked())
+        s.remove("view/output")  # the old "Always Show Output Stage" toggle
 
     @staticmethod
     def _restore_pipeline() -> Pipeline:
@@ -363,6 +366,8 @@ class MainWindow(QMainWindow):
         sid = self._selected()
         if sid is not None:
             self._run_ids.add(sid)
+            self.stage_panel.set_running(True)
+            self.stage_panel.clear_error()  # "click Run" no longer applies
             self._request()
 
     def _on_selected(self, sid) -> None:
@@ -398,9 +403,7 @@ class MainWindow(QMainWindow):
 
     def _viewed(self) -> int | None:
         sid = self._selected()
-        if sid is None or self._view_output_act.isChecked():
-            return self.pipeline.output_id()
-        return sid
+        return self.pipeline.output_id() if sid is None else sid
 
     def _request(self) -> None:
         self._show_canvas_size()
@@ -417,6 +420,7 @@ class MainWindow(QMainWindow):
 
     def _on_rendered(self, rendered: Rendered, thumbs: dict) -> None:
         self._run_ids.clear()
+        self.stage_panel.set_running(False)
         self._notes = {k: v for k, v in self._notes.items() if k not in thumbs}
         self._update_thumbs(thumbs)
         self.stage_panel.clear_error()
@@ -434,6 +438,7 @@ class MainWindow(QMainWindow):
 
     def _on_failed(self, error, thumbs: dict) -> None:
         self._run_ids.clear()
+        self.stage_panel.set_running(False)
         self.viewer.clear()  # don't leave another stage's result under this stage's name
         self.histogram.set_histogram(None)
         sid = error.stage_id

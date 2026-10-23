@@ -108,6 +108,7 @@ class _RenderTask(QRunnable):
 class PreviewController(QObject):
     rendered = Signal(object, object)    # Rendered, thumbnails {stage id: QImage}
     failed = Signal(object, object)      # StageError | NeedsRun, thumbnails
+    busy = Signal(bool)                  # True while an evaluation runs on the worker
 
     def __init__(self, evaluator: Evaluator, parent=None):
         super().__init__(parent)
@@ -132,12 +133,15 @@ class PreviewController(QObject):
             return
         request, self._pending = self._pending, None
         self._running = True
+        self.busy.emit(True)
         QThreadPool.globalInstance().start(_RenderTask(request, self.evaluator, self._thumbs, self._signals))
 
     def _finish(self) -> None:
         self._running = False
         if self._pending is not None and not self._timer.isActive():
             self._start()
+        if not self._running:
+            self.busy.emit(False)
 
     def _on_done(self, generation: int, rendered: Rendered, thumbs: dict, seconds: float) -> None:
         self._finish()
