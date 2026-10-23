@@ -71,12 +71,13 @@ Contract rules:
 - `"spatial": True` marks a parameter measured in full-resolution pixels. The framework multiplies it by the current scale before calling `run`, so previews match full renders.
 - Optional `ANALYSIS_SIZE = <pixels>`: the algorithm works at a fixed resolution. The framework downsamples its inputs so the long side is at most this many pixels, runs it, and resizes the result back to the canvas (scaling vectors, nearest-neighbour for labels). Proxy and full render then see the same structure. ML extractors use this; so can classic extractors whose result should not change with resolution.
 - Optional `LIVE = False`: the algorithm is too slow to re-run on every parameter change (e.g. optimisation-based effects). The preview shows a Run button for it instead.
-- Optional `CATEGORY`: its group in the + Algorithm menu (Generate, Extract, Mask, Field, Distort, Merge, Finishing, ...); "Other" if missing.
+- Optional `CATEGORY`: its group in the + Algorithm menu (Generate, Extract, Mask, Field, Distort, Merge, Segments, Finishing, ...); "Other" if missing.
 - **Scalar fields are normalised.** A scalar an algorithm outputs should mean the same at every resolution: e.g. Distance divides by a `spatial` Range and clips to 0–1, and Edges scales gradients by the blur radius. Raw pixel distances or per-pixel slopes would change with the proxy scale.
 - `ctx` provides `ctx.scale` (1.0 for full res, less than 1 for proxies), `ctx.width` and `ctx.height` (the canvas size at the current scale), `ctx.working_space`, `ctx.luminance(rgb)`, and `ctx.sources`: one `SourceInfo` per input with `referred` = `"display"` (already rendered: decoded from sRGB, e.g. JPEG/PNG/8-16-bit TIFF), `"scene"` (raw or linear float, not yet tone mapped) or `"unknown"`; empty when the caller gives no information. A stage's output inherits `referred` from its first input (`"unknown"` for generators); a declaration for operators that tone map may be added if it ever matters.
 - `run` is called with keyword arguments: one per input name, one per parameter, and `ctx`. Its signature must list exactly those names.
 - Input arrays are read-only (they may be cached proxies or cached stage results); allocate a new array for the result.
 - `run` must return an array of the declared `OUTPUT` type at canvas size (or at the analysis size, with `ANALYSIS_SIZE`). The framework validates this and reports clear errors. float64 results are converted to float32.
+- Shared helpers for algorithms: `imgfx.warp.sample` (bilinear lookup of any stage array at float pixel positions, with clamp/mirror/wrap edges; OpenCV `remap`, used by every distortion), `imgfx.align.place`, and in `imgfx.filters`: `unpremultiply`, `weighted_gaussian`, `edge_strength`, `structure_tensor`/`orientation`, `edge_aware_base`, and `label_means`/`label_geometry` (per-segment means, areas and centroids). A distortion that produces offsets should prefer a `vector` output and leave the warp to Displace (as Swirl Field does), so fields can be combined and reused.
 - An algorithm must not do file I/O or touch GUI state. The one exception is loading model weights through `imgfx.ml`.
 
 ### Stages
@@ -181,7 +182,8 @@ src/imgfx/
     graph.py          # stage list, evaluation order, stage cache
     fields.py         # resizing and visualising scalar/vector/label fields
     align.py          # fitting inputs of different sizes to the canvas
-    filters.py        # shared filters (edge-aware base, ...)
+    warp.py           # sampling arrays at arbitrary positions (distortions)
+    filters.py        # shared filters (edge-aware base, structure tensor, label stats, ...)
     ml.py             # PyTorch device, conversions, model registry
     render.py         # full-res render subprocess, sidecar JSON
     gui/              # main window, viewer, stage list, param panel
@@ -192,8 +194,7 @@ samples/              # small low-res test images only
 
 ## Milestones
 
-Implement one at a time. Each one should leave the app runnable. Done: (1) proxy of a single image file; (2) algorithm loader, auto-generated parameter panel, Lighting and Light; (3) linear sRGB working space, with raw gamut compression; (4) stages and fields: the stage graph and cache, typed inputs, vector and label fields, `ANALYSIS_SIZE`, `LIVE`, `CATEGORY`, the shared proxy scale, `imgfx.align`, the stage-list GUI, and Edges, Distance, Gradient Field, Displace and Mask Merge; (5) extractor and mask toolkit: `seed` parameters, the canvas for generator-only pipelines, Gradient and Noise generators, Mask Shape, Contours, Mask Combine, Range Mask, Edge Flow, Texture, Skeleton, Segments, Voronoi, Reaction-Diffusion, and `imgfx.ml` with Depth and Subject Matte.
-6. **Consumers.** So far: `color` parameters, the Constant generator, Composite (Porter-Duff over, inside, outside, atop; foreground first; either input may be a scalar matte, counted as black coverage; two mattes give a matte, otherwise rgba; it replaced Over, and saved Over stages load as Composite with their inputs swapped), Threshold on Edges and Edge Colors, and Invert on Subject Matte. Still to do: distortion (refract from a height field, smear along orientation, swirl/pinch around features), more ways to merge images through masks, pixel sorting within masks or along flow, per-segment operations.
+Implement one at a time. Each one should leave the app runnable. Done: (1) proxy of a single image file; (2) algorithm loader, auto-generated parameter panel, Lighting and Light; (3) linear sRGB working space, with raw gamut compression; (4) stages and fields: the stage graph and cache, typed inputs, vector and label fields, `ANALYSIS_SIZE`, `LIVE`, `CATEGORY`, the shared proxy scale, `imgfx.align`, the stage-list GUI, and Edges, Distance, Gradient Field, Displace and Mask Merge; (5) extractor and mask toolkit: `seed` parameters, the canvas for generator-only pipelines, Gradient and Noise generators, Mask Shape, Contours, Mask Combine, Range Mask, Edge Flow, Texture, Skeleton, Segments, Voronoi, Reaction-Diffusion, and `imgfx.ml` with Depth and Subject Matte; (6) consumers: `color` parameters, the Constant generator, Composite (Porter-Duff over, inside, outside, atop; foreground first; either input may be a scalar matte, counted as black coverage; two mattes give a matte, otherwise rgba; it replaced Over, and saved Over stages load as Composite with their inputs swapped), Threshold on Edges and Edge Colors, Invert on Subject Matte, `imgfx.warp`, Refract (Snell refraction through a height field, with dispersion), Smear (line integral convolution along a vector field, following directions as axes so Edge Flow's sign flips don't matter), Swirl Field (exact twirl/pinch offsets around mask regions or segments, for Displace), Seamless Merge (multiband blend through a mask), Pixel Sort (runs of a mask along lines at an angle; pixels moved whole), and the first label consumers, Segment Mean and Segment Mask.
 7. **Full render** of the stage list in a subprocess, with sidecar JSON.
 8. **Hot reload** of algorithm files, then the full-resolution crop preview.
 
@@ -201,6 +202,7 @@ Implement one at a time. Each one should leave the app runnable. Done: (1) proxy
 
 Not committed to. Each needs a plan and approval like any other milestone.
 
+- **More consumers** (left out of milestone 6 to keep it small): Flow Sort (Pixel Sort along streamlines of a vector field: seed streamlines, assign each pixel to its nearest one, then sort as Pixel Sort does), a Poisson (membrane) method for Seamless Merge (a harmonic colour correction solved on a fixed ~512 px grid), Segment Field (a random shift, rotation or scale per segment, as offsets for Displace: shattered glass), Detail Transfer (OKLab lightness detail of one image on the light and colour of another).
 - **Click-to-segment**: a `points` parameter type entered on the viewer, and SAM 2.
 - **More ML**: RAFT optical flow between two images (warp one toward the other), feature layers of VGG/ResNet as fields, optimisation-based transfer (style/texture/image analogies, `LIVE = False`).
 - **ICC conversion on load** (e.g. LittleCMS), so TIFFs in ProPhoto or Adobe RGB load correctly.
