@@ -30,7 +30,10 @@ def data_type(arr: np.ndarray) -> str:
 
 
 def accepts(declared: str, actual: str) -> bool:
-    """Whether an input declared as `declared` (a data type, "image" or "any") takes `actual`."""
+    """Whether an input declared as `declared` (a data type, "image" or "any", or several
+    joined by "|") takes `actual`."""
+    if "|" in declared:
+        return any(accepts(d, actual) for d in declared.split("|"))
     if declared == "any":
         return actual in ("rgb", "rgba", "scalar", "vector", "labels")
     if declared == "image":

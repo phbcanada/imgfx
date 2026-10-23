@@ -38,8 +38,14 @@ class TypeBadge(QWidget):
         self.set_type("unknown")
 
     def set_type(self, kind: str) -> None:
-        self.kind = kind if kind in TYPE_TIPS else "unknown"
-        self.setToolTip(TYPE_TIPS[self.kind])
+        parts = kind.split("|")
+        if len(parts) > 1 and all(t in TYPE_TIPS for t in parts):
+            # One of several types (an OUTPUT list), decided when the stage runs.
+            self.kind = kind
+            self.setToolTip(f"Output: {' or '.join(parts)} (known once it has run)")
+        else:
+            self.kind = kind if kind in TYPE_TIPS else "unknown"
+            self.setToolTip(TYPE_TIPS[self.kind])
         self.update()
 
     def paintEvent(self, event):
@@ -51,7 +57,21 @@ class TypeBadge(QWidget):
         p.setClipPath(clip)
         p.fillRect(r, QColor("#262626"))
         inner = r.adjusted(3, 3, -3, -3)
-        k = self.kind
+        parts = self.kind.split("|")
+        if len(parts) > 1:
+            # Undecided: each possible type in its own section, top to bottom, dimmed.
+            h = inner.height() / len(parts)
+            for i, part in enumerate(parts):
+                self._draw(p, part, QRectF(inner.left(), inner.top() + i * h, inner.width(), h - 2), r, dim=True)
+        else:
+            self._draw(p, self.kind, inner, r)
+        p.end()
+
+    @staticmethod
+    def _draw(p: QPainter, k: str, inner: QRectF, r: QRectF, dim: bool = False) -> None:
+        p.save()
+        if dim:
+            p.setOpacity(0.6)
         if k in ("rgb", "rgba", "image"):
             colors = ["#e5484d", "#46a758", "#3e7bfa"] + (["#b0b0b0"] if k == "rgba" else [])
             h = inner.height() / len(colors)
@@ -85,7 +105,7 @@ class TypeBadge(QWidget):
         else:
             p.setPen(QColor("#999"))
             p.drawText(r, Qt.AlignmentFlag.AlignCenter, "?")
-        p.end()
+        p.restore()
 
 
 class _Row(QWidget):

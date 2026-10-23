@@ -72,6 +72,12 @@ def validate_output(result: Any, alg: Algorithm, first_input: np.ndarray | None,
     if not isinstance(result, np.ndarray):
         raise AlgorithmError(f"{where}: run returned {type(result).__name__}, expected a NumPy array")
     expected_type = fields.data_type(first_input) if alg.output == "same" else alg.output
+    if "|" in expected_type:  # OUTPUT is a list: the result may be any of them
+        options = expected_type.split("|")
+        actual = fields.data_type(result)
+        if actual not in options:
+            raise AlgorithmError(f"{where}: OUTPUT is one of {options}, got {actual}")
+        expected_type = actual
     if expected_type == "labels":
         if not np.issubdtype(result.dtype, np.integer):
             raise AlgorithmError(f"{where}: OUTPUT is labels, so expected an integer array, got {result.dtype}")

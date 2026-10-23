@@ -119,8 +119,9 @@ class StagePanel(QWidget):
             index = combo.findData(src)
             combo.setCurrentIndex(index if index >= 0 else 0)
             combo.currentIndexChanged.connect(lambda _=0, c=combo, k=i: self.input_changed.emit(k, c.currentData()))
-            label = QLabel(f"{name} ({declared})")
-            label.setToolTip(f"Accepts {declared}")
+            accepted = declared.replace("|", " or ")
+            label = QLabel(f"{name} ({accepted})")
+            label.setToolTip(f"Accepts {accepted}")
             self._inputs.addRow(label, combo)
 
     def set_running(self, running: bool) -> None:

@@ -363,3 +363,16 @@ def test_saved_over_stages_become_composite():
     ]}
     stage = Pipeline.from_json(data).stage(4)
     assert stage.algorithm == "composite" and stage.inputs == (2, 1) and stage.values == {"align": "fit"}
+
+
+def test_a_choice_of_output_types_feeds_any_input_that_takes_one_of_them(photo):
+    found, _ = algos()
+    found["mix"] = make_alg("mix", lambda image, ctx: image, ["image"], ["image"], output="rgba|scalar")
+    found["vec"] = make_alg("vec", lambda field, ctx: field, ["field"], ["vector"], output="vector")
+    p = Pipeline()
+    f = p.add_file(photo)
+    m = p.add_algorithm(found["mix"], found)
+    assert p.produces(m, found) == "rgba|scalar"
+    assert p.compatible("scalar", m, found) and p.compatible("image", m, found)
+    assert p.compatible("image|scalar", m, found) and p.compatible("image|scalar", f, found)
+    assert not p.compatible("vector", m, found)

@@ -206,3 +206,14 @@ def test_color_params_reach_run_as_linear():
     assert isinstance(r, tuple) and r[0] == pytest.approx(1.0) and r[2] == 0.0
     assert r[1] == pytest.approx(0.214, abs=1e-3)  # sRGB 0.5 decoded
     assert resolve_params(alg, {"tint": [0, 0, 2]}, scale=1.0)["tint"] == pytest.approx((0, 0, 1))
+
+
+def test_output_may_be_one_of_a_list():
+    def run(image, ctx):
+        return image[..., 0].copy() if image.shape[2] == 3 else image.copy()
+    alg = make_alg(run, output="rgba|scalar")
+    assert evaluate(alg, [IMG], {}, 1.0).shape == IMG.shape[:2]
+    assert evaluate(alg, [np.zeros((*IMG.shape[:2], 4), np.float32)], {}, 1.0).shape[2] == 4
+    bad = make_alg(lambda image, ctx: np.zeros((*IMG.shape[:2], 2), np.float32), output="rgba|scalar")
+    with pytest.raises(AlgorithmError, match=r"OUTPUT is one of \['rgba', 'scalar'\], got vector"):
+        evaluate(bad, [IMG], {}, 1.0)

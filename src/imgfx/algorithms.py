@@ -27,6 +27,9 @@ INPUT_TYPES = (*DATA_TYPES, "image", "any")
 # "same": the result has the same layout as the first input.
 OUTPUT_TYPES = (*DATA_TYPES, "same")
 MAX_INPUTS = 3
+# Separates the choices when an input accepts several types, or OUTPUT may be one of
+# several (written as lists in algorithm files): "image|scalar".
+TYPE_SEP = "|"
 DEFAULT_CATEGORY = "Other"
 PARAM_TYPES = ("float", "int", "bool", "enum", "seed", "color")
 # In the contract but not implemented until an algorithm needs them.
@@ -224,6 +227,24 @@ def _parse_param(name: str, spec: Any, errors: list[str]) -> ParamSpec | None:
     return ParamSpec(name, ptype, default, lo, hi, step, options, spatial, label, default_for)
 
 
+def _parse_types(where: str, raw: Any, allowed: tuple[str, ...], errors: list[str]) -> str:
+    """One type, or a list of two or more (stored joined by TYPE_SEP)."""
+    if isinstance(raw, str):
+        if raw not in allowed:
+            errors.append(f"{where} must be one of {list(allowed)}, got {raw!r}")
+        return raw
+    if isinstance(raw, (list, tuple)):
+        if len(raw) < 2 or not all(isinstance(t, str) for t in raw) or len(set(raw)) != len(raw):
+            errors.append(f"{where}: a list of types needs two or more different type names, got {raw!r}")
+            return ""
+        bad = [t for t in raw if t not in allowed or t == "any"]
+        if bad:
+            errors.append(f"{where}: {bad} can't be in a list of types (allowed: {[t for t in allowed if t != 'any']})")
+        return TYPE_SEP.join(raw)
+    errors.append(f"{where} must be a type name or a list of them, got {raw!r}")
+    return ""
+
+
 def _validate(module: types.ModuleType, errors: list[str]) -> dict[str, Any]:
     ns = vars(module)
     name = ns.get("NAME")
@@ -237,10 +258,9 @@ def _validate(module: types.ModuleType, errors: list[str]) -> dict[str, Any]:
     inputs: list[str] = []
     input_types: list[str] = []
     if isinstance(raw_inputs, dict):
-        inputs, input_types = list(raw_inputs), list(raw_inputs.values())
+        inputs = list(raw_inputs)
         for n, t in raw_inputs.items():
-            if t not in INPUT_TYPES:
-                errors.append(f"INPUTS[{n!r}] must be one of {list(INPUT_TYPES)}, got {t!r}")
+            input_types.append(_parse_types(f"INPUTS[{n!r}]", t, INPUT_TYPES, errors))
     elif isinstance(raw_inputs, (list, tuple)):
         inputs, input_types = list(raw_inputs), ["image"] * len(raw_inputs)
     else:
@@ -253,12 +273,15 @@ def _validate(module: types.ModuleType, errors: list[str]) -> dict[str, Any]:
     elif len(set(inputs)) != len(inputs):
         errors.append("INPUTS names must be distinct")
 
-    output = ns.get("OUTPUT")
-    if output not in OUTPUT_TYPES:
-        errors.append(f"OUTPUT must be one of {list(OUTPUT_TYPES)}, got {output!r}")
+    raw_output = ns.get("OUTPUT")
+    output = raw_output
+    if isinstance(raw_output, (list, tuple)):
+        output = _parse_types("OUTPUT", raw_output, DATA_TYPES, errors)
+    elif raw_output not in OUTPUT_TYPES:
+        errors.append(f"OUTPUT must be one of {list(OUTPUT_TYPES)}, or a list of data types, got {raw_output!r}")
     elif output == "same" and not inputs:
         errors.append(f'OUTPUT "same" needs at least one input; generators must declare one of {list(DATA_TYPES)}')
-    elif output == "same" and input_types and input_types[0] == "any":
+    elif output == "same" and input_types and "any" in input_types[0].split(TYPE_SEP):
         errors.append('OUTPUT "same" needs a typed first input, not "any"')
 
     category = ns.get("CATEGORY", DEFAULT_CATEGORY)

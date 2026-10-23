@@ -254,3 +254,26 @@ def test_color_params(tmp_path):
 def test_bad_color_params(tmp_path, spec):
     result = load(tmp_path, GOOD.replace('"type": "bool",  "default": True', spec))
     assert isinstance(result, LoadError)
+
+
+TYPED = 'NAME = "T"\nINPUTS = {{"a": {inputs}}}\nOUTPUT = {output}\ndef run(a, ctx):\n    pass\n'
+
+
+def test_lists_of_types(tmp_path):
+    a = load(tmp_path, TYPED.format(inputs='["image", "scalar"]', output='["rgba", "scalar"]'))
+    assert isinstance(a, Algorithm), a
+    assert a.types == ("image|scalar",) and a.output == "rgba|scalar"
+
+
+@pytest.mark.parametrize("inputs, output, fragment", [
+    ('["image"]', '"rgb"', "two or more"),
+    ('["image", "image"]', '"rgb"', "two or more"),
+    ('["image", "any"]', '"rgb"', "can't be in a list"),
+    ('["image", "nope"]', '"rgb"', "can't be in a list"),
+    ('"image"', '["rgb", "same"]', "can't be in a list"),
+    ('"image"', '["rgb", "image"]', "can't be in a list"),
+    ('"image"', '42', "OUTPUT must be"),
+])
+def test_bad_lists_of_types(tmp_path, inputs, output, fragment):
+    result = load(tmp_path, TYPED.format(inputs=inputs, output=output))
+    assert isinstance(result, LoadError) and fragment in result.message, getattr(result, "message", result)

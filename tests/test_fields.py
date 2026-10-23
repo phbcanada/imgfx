@@ -129,3 +129,8 @@ def test_stretch_scales_vectors_per_axis():
 def test_unknown_mode_is_an_error():
     with pytest.raises(ValueError, match="align mode"):
         align.place(np.zeros((2, 2, 3), np.float32), 4, 4, "tile")
+
+
+def test_accepts_a_choice_of_types():
+    assert fields.accepts("image|scalar", "rgba") and fields.accepts("image|scalar", "scalar")
+    assert not fields.accepts("image|scalar", "vector")

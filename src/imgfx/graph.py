@@ -131,7 +131,8 @@ class Pipeline:
 
     def produces(self, stage_id: int, algorithms: dict[str, Algorithm]) -> str:
         """What a stage outputs, as far as is known without running it: a data type,
-        "image" (rgb or rgba, not known until loaded) or "unknown"."""
+        "image" (rgb or rgba, not known until loaded), several types joined by "|" (an
+        OUTPUT list: one of them, not known until run) or "unknown"."""
         s = self.stage(stage_id)
         if isinstance(s, FileStage):
             return "image"
@@ -149,9 +150,9 @@ class Pipeline:
         produced = self.produces(stage_id, algorithms)
         if produced == "unknown":
             return True
-        if produced == "image":
-            return declared in ("image", "rgb", "rgba", "any")
-        return fields.accepts(declared, produced)
+        # It fits if any type the stage may produce fits ("image" may be rgb or rgba).
+        options = [t for p in produced.split("|") for t in (("rgb", "rgba") if p == "image" else (p,))]
+        return any(fields.accepts(declared, t) for t in options)
 
     # --- editing ---
 
