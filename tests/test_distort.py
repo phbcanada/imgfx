@@ -10,7 +10,7 @@ from imgfx.pipeline import evaluate
 @pytest.fixture(scope="module")
 def algs():
     found = {}
-    for name in ("refract", "displace"):
+    for name in ("refract", "displace", "smear"):
         a = algorithms.load_file(algorithms.default_algorithms_dir() / f"{name}.py")
         assert isinstance(a, algorithms.Algorithm), getattr(a, "message", a)
         found[name] = a
@@ -101,3 +101,56 @@ def test_refract_looks_the_same_at_proxy_and_full_resolution(algs):
     proxy = run(algs["refract"], [fields.resize(img, 100, 100), fields.resize(surface, 100, 100)], 0.25, **values)
     diff = np.abs(fields.resize(full, 100, 100) - proxy)
     assert diff.mean() < 0.015 and np.percentile(diff, 99) < 0.05
+
+
+def horizontal_field(h, w, length):
+    f = np.zeros((h, w, 2), np.float32)
+    f[..., 0] = length
+    return f
+
+
+def test_smear_without_a_field_changes_nothing(algs):
+    img = np.random.default_rng(0).random((20, 30, 4)).astype(np.float32)
+    np.testing.assert_allclose(run(algs["smear"], [img, np.zeros((20, 30, 2), np.float32)]), img)
+    np.testing.assert_allclose(run(algs["smear"], [img, horizontal_field(20, 30, 5)], amount=0.0), img)
+
+
+def test_smear_along_stripes_keeps_them_and_across_averages_them(algs):
+    img = np.zeros((40, 60, 3), np.float32)
+    img[::4] = 1  # horizontal lines
+    along = run(algs["smear"], [img, horizontal_field(40, 60, 20)])
+    np.testing.assert_allclose(along, img, atol=1e-6)
+    across = np.zeros((40, 60, 2), np.float32)
+    across[..., 1] = 20
+    out = run(algs["smear"], [img, across])
+    assert np.abs(out[8:-8] - 0.25).max() < 0.1  # lines were 0 or 1
+
+
+def test_smear_follows_a_field_whose_sign_flips(algs):
+    rng = np.random.default_rng(1)
+    img = rng.random((30, 200, 3)).astype(np.float32)
+    steady = horizontal_field(30, 200, 30)
+    flipping = steady.copy()
+    flipping[:, (np.arange(200) // 7) % 2 == 1] *= -1
+    a = run(algs["smear"], [img, steady])
+    b = run(algs["smear"], [img, flipping])
+    assert np.abs(a - b)[:, 20:-20].mean() < 0.01
+
+
+def test_smear_trail_streaks_in_the_direction_of_the_field(algs):
+    img = np.zeros((11, 60, 4), np.float32)
+    img[5, 20] = 1
+    out = run(algs["smear"], [img, horizontal_field(11, 60, 20)], shape="trail")
+    assert out[5, 30, 3] > 0 and out[5, 10, 3] == 0
+    assert (out[..., :3] <= out[..., 3:4] + 1e-6).all()
+
+
+def test_smear_looks_the_same_at_proxy_and_full_resolution(algs):
+    img = waves(400, 40)
+    y, x = np.mgrid[0:400, 0:400].astype(np.float32) - 200
+    swirl = np.stack([-y, x], axis=-1) * np.float32(0.15)  # around the centre, 0.15 px per px from it
+    values = {"amount": 1.0, "samples": 16, "falloff": "linear"}
+    full = run(algs["smear"], [img, swirl], **values)
+    proxy = run(algs["smear"], [fields.resize(img, 100, 100), fields.resize(swirl, 100, 100)], 0.25, **values)
+    diff = np.abs(fields.resize(full, 100, 100) - proxy)
+    assert diff.mean() < 0.01 and np.percentile(diff, 99) < 0.04
