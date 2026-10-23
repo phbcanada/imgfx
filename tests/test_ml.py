@@ -3,6 +3,7 @@ algorithms. Model tests run only when the ml extra is installed and the weights 
 already in the Hugging Face cache, so the suite never downloads anything."""
 
 import re
+import time
 
 import numpy as np
 import pytest
@@ -71,6 +72,25 @@ def test_missing_extra_is_a_clear_stage_error(monkeypatch):
         evaluate(load("depth"), [np.zeros((20, 20, 3), np.float32)], {}, 1.0)
 
 
+def test_memo_reuses_a_model_output_for_the_same_input():
+    calls = []
+
+    def compute():
+        calls.append(1)
+        return np.full((2, 2), float(len(calls)), np.float32)
+
+    x = np.arange(12, dtype=np.float32).reshape(3, 4)
+    first = ml.memo("test-model", x, compute)
+    assert np.array_equal(ml.memo("test-model", x.copy(), compute), first) and len(calls) == 1
+    assert not first.flags.writeable
+    ml.memo("test-model", x + 1, compute)
+    assert len(calls) == 2
+    for i in range(ml.MEMO_SIZE):  # older entries are forgotten
+        ml.memo("test-model", x + 10 + i, compute)
+    ml.memo("test-model", x, compute)
+    assert len(calls) == 3 + ml.MEMO_SIZE
+
+
 # --- with models -----------------------------------------------------------------------
 
 @pytest.mark.skipif(not weights_cached("depth-anything-v2-small"), reason="ml extra or depth weights not available")
@@ -90,3 +110,7 @@ def test_subject_matte_on_a_photo():
     assert out.shape == img.shape[:2] and out.min() >= 0 and out.max() <= 1
     assert out[150:250, 200:400].mean() > 0.8  # the cup
     assert out[:40, :80].mean() < 0.2           # the table in the corner
+    t0 = time.perf_counter()
+    inverted = evaluate(load("subject_matte"), [img], {"invert": True}, 1.0)
+    assert time.perf_counter() - t0 < 2  # the model's output is remembered, not recomputed
+    assert np.allclose(inverted, 1 - out, atol=1e-6)

@@ -21,6 +21,7 @@ import hashlib
 import importlib
 import logging
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -104,6 +105,8 @@ REGISTRY: dict[str, ModelInfo] = {
 _loaded: dict[str, Any] = {}
 _hashes: dict[str, str] = {}
 _lock = threading.Lock()
+_memo: OrderedDict[tuple, np.ndarray] = OrderedDict()
+MEMO_SIZE = 4  # model outputs kept by `memo`
 
 
 def require(*modules: str) -> None:
@@ -166,6 +169,25 @@ def model(name: str) -> Any:
             except Exception as e:
                 raise ModelError(f"could not load {name}: {type(e).__name__}: {e}") from e
         return _loaded[name]
+
+
+def memo(name: str, x: np.ndarray, compute: Callable[[], np.ndarray]) -> np.ndarray:
+    """`compute()` (a model's output for input `x`), remembered for the last MEMO_SIZE
+    inputs. A slow model's stage can then offer cheap parameters (e.g. invert) without
+    re-running the model when only they change. Keyed by the model and a hash of `x`'s
+    bytes; returns a read-only array."""
+    key = (name, x.shape, x.dtype.str, hashlib.sha1(np.ascontiguousarray(x).data).hexdigest())
+    with _lock:
+        if key in _memo:
+            _memo.move_to_end(key)
+            return _memo[key]
+    out = np.asarray(compute())
+    out.flags.writeable = False
+    with _lock:
+        _memo[key] = out
+        while len(_memo) > MEMO_SIZE:
+            _memo.popitem(last=False)
+    return out
 
 
 def describe(name: str) -> dict[str, str]:
