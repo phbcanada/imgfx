@@ -94,11 +94,13 @@ def test_o_marks_the_selected_stage_as_output(isolated_settings, tmp_path, write
         first, last = w.pipeline.stages[0].id, w.pipeline.stages[-1].id
         assert w.pipeline.output_id() == last
         w.stage_list.refresh(w.pipeline, w.algorithms, {}, {}, first)
-        assert w._viewed() == first  # the viewer shows the selected stage, not the output
+        assert w._viewed() == last  # the viewer shows the output, whichever stage is selected
         act = next(a for a in w.findChildren(QAction) if a.text() == "Make &Output Stage")
         assert act.shortcut().toString() == "O"
+        assert w._feeds_output(first) and w._feeds_output(last)
         act.trigger()
         assert w.pipeline.output_id() == first and w._viewed() == first
+        assert not w._feeds_output(last)  # Run on it now evaluates it on the side
         assert not any("Always Show" in a.text() for a in w.findChildren(QAction))
     finally:
         w.close()

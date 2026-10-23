@@ -368,7 +368,7 @@ class MainWindow(QMainWindow):
             self._run_ids.add(sid)
             self.stage_panel.set_running(True)
             self.stage_panel.clear_error()  # "click Run" no longer applies
-            self._request()
+            self._request(side_run=None if self._feeds_output(sid) else sid)
 
     def _on_selected(self, sid) -> None:
         self._show_panel()
@@ -402,11 +402,28 @@ class MainWindow(QMainWindow):
     # --- rendering ---
 
     def _viewed(self) -> int | None:
-        sid = self._selected()
-        return self.pipeline.output_id() if sid is None else sid
+        """The viewer always shows the output stage (★); selecting a stage only edits it."""
+        return self.pipeline.output_id()
 
-    def _request(self) -> None:
+    def _feeds_output(self, stage_id: int) -> bool:
+        """Whether evaluating the output evaluates `stage_id` (it is the output or upstream of it)."""
+        todo, seen = [self.pipeline.output_id()], set()
+        while todo:
+            sid = todo.pop()
+            if sid is None or sid in seen:
+                continue
+            seen.add(sid)
+            stage = self.pipeline.stage(sid)
+            todo.extend(getattr(stage, "inputs", ()))
+        return stage_id in seen
+
+    def _request(self, side_run: int | None = None) -> None:
+        """Evaluate the output stage, or `side_run`: a stage the user asked to Run that the
+        output doesn't use (its thumbnail updates; the viewer keeps showing the output)."""
         self._show_canvas_size()
+        if side_run is not None:
+            self.preview.request(self.pipeline.snapshot(), side_run, frozenset(self._run_ids))
+            return
         viewed = self._viewed()
         if viewed is None:
             self.viewer.clear()
@@ -424,6 +441,8 @@ class MainWindow(QMainWindow):
         self._notes = {k: v for k, v in self._notes.items() if k not in thumbs}
         self._update_thumbs(thumbs)
         self.stage_panel.clear_error()
+        if rendered.stage_id != self.pipeline.output_id():
+            return  # a side run (see _request): the viewer keeps showing the output
         self.histogram.setVisible(rendered.histogram is not None)
         self.histogram.set_histogram(rendered.histogram)
         c = rendered.canvas
