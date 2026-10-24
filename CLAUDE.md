@@ -90,7 +90,7 @@ Stages can only refer to earlier stages, so the graph has no cycles and evaluate
 
 **Auto-wiring.** A new algorithm stage is inserted after the selected stage, and each input is connected to the nearest earlier stage of a compatible type that no other input already uses. The first input passes over secondary files (any file but the canvas file) when something else fits, so "add a second file, then Mask Merge" merges the second file into the main chain. Inputs can be changed afterwards.
 
-**Saving.** The pipeline (stage list, file paths, values, wiring) is saved as JSON in `QSettings` on every edit and restored at startup. File → New Pipeline starts again. Save/Open of pipeline files will come with the sidecar JSON (milestone 7).
+**Saving.** The pipeline (stage list, file paths, values, wiring) is saved as JSON in `QSettings` on every edit and restored at startup. File → New Pipeline starts again. Saving and opening pipeline files, and templates, are milestone 7.
 
 **Stage cache.** Each stage's result is cached in memory, keyed by its algorithm (file hash), parameter values, scale and the keys of its inputs. Changing a parameter re-runs that stage and the stages after it that depend on it, never the ones before it, so a slow extractor runs once while its consumers are tuned.
 
@@ -195,8 +195,9 @@ samples/              # small low-res test images only
 ## Milestones
 
 Implement one at a time. Each one should leave the app runnable. Done: (1) proxy of a single image file; (2) algorithm loader, auto-generated parameter panel, Lighting and Light; (3) linear sRGB working space, with raw gamut compression; (4) stages and fields: the stage graph and cache, typed inputs, vector and label fields, `ANALYSIS_SIZE`, `LIVE`, `CATEGORY`, the shared proxy scale, `imgfx.align`, the stage-list GUI, and Edges, Distance, Gradient Field, Displace and Mask Merge; (5) extractor and mask toolkit: `seed` parameters, the canvas for generator-only pipelines, Gradient and Noise generators, Mask Shape, Contours, Mask Combine, Range Mask, Edge Flow, Texture, Skeleton, Segments, Voronoi, Reaction-Diffusion, and `imgfx.ml` with Depth and Subject Matte; (6) consumers: `color` parameters, the Constant generator, Composite (Porter-Duff over, inside, outside, atop; foreground first; either input may be a scalar matte, counted as black coverage; two mattes give a matte, otherwise rgba; it replaced Over, and saved Over stages load as Composite with their inputs swapped), Threshold on Edges and Edge Colors, Invert on Subject Matte, `imgfx.warp`, Refract (Snell refraction through a height field, with dispersion), Smear (line integral convolution along a vector field, following directions as axes so Edge Flow's sign flips don't matter), Swirl Field (exact twirl/pinch offsets around mask regions or segments, for Displace), Seamless Merge (multiband blend through a mask), Pixel Sort (runs of a mask along lines at an angle; pixels moved whole), and the first label consumers, Segment Mean and Segment Mask.
-7. **Full render** of the stage list in a subprocess, with sidecar JSON.
-8. **Hot reload** of algorithm files, then the full-resolution crop preview.
+7. **Pipeline files and templates.** Save the current pipeline to a file and open it again; save a pipeline as a reusable template (its stages, wiring and values, with its files left as slots to fill); and a starter set of templates for interesting common workflows. Plan to be proposed and approved before any code.
+8. **Full render** of the stage list in a subprocess, with sidecar JSON.
+9. **Hot reload** of algorithm files, then the full-resolution crop preview.
 
 ### Possible later milestones
 
@@ -206,7 +207,7 @@ Not committed to. Each needs a plan and approval like any other milestone.
 - **Click-to-segment**: a `points` parameter type entered on the viewer, and SAM 2.
 - **More ML**: RAFT optical flow between two images (warp one toward the other), feature layers of VGG/ResNet as fields, optimisation-based transfer (style/texture/image analogies, `LIVE = False`).
 - **ICC conversion on load** (e.g. LittleCMS), so TIFFs in ProPhoto or Adobe RGB load correctly.
-- **Prompt-to-operator panel.** A panel where the user describes an operator in plain language and Claude writes it into `algorithms/`, where it is loaded at run time. Likely approach: the Claude Agent SDK (`claude-agent-sdk`) started in the project directory, so it reads this file and the existing algorithms, running on a worker thread like the preview. After the file is written, the app validates it with the loader and test-runs it on the current proxy, sends any error back for a retry (a few attempts at most), then reloads and selects the new operator. The agent's tools are limited to reading the project and writing in `algorithms/`. Open questions: authentication (an API key is the supported route) and whether generated operators should preview in a subprocess for isolation. Builds on milestone 8's reload.
+- **Prompt-to-operator panel.** A panel where the user describes an operator in plain language and Claude writes it into `algorithms/`, where it is loaded at run time. Likely approach: the Claude Agent SDK (`claude-agent-sdk`) started in the project directory, so it reads this file and the existing algorithms, running on a worker thread like the preview. After the file is written, the app validates it with the loader and test-runs it on the current proxy, sends any error back for a retry (a few attempts at most), then reloads and selects the new operator. The agent's tools are limited to reading the project and writing in `algorithms/`. Open questions: authentication (an API key is the supported route) and whether generated operators should preview in a subprocess for isolation. Builds on milestone 9's reload.
 
 ### Sources of ideas
 - **G'MIC** (CeCILL): the largest catalogue of structure-tensor, flow and segmentation-driven filters. Ideas only.
