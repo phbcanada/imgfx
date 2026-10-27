@@ -18,7 +18,7 @@ def _setup_logging() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="imgfx", description="Experimental image manipulation tool.")
-    parser.add_argument("image", nargs="?", help="image file to use as the canvas file (replaces the first file stage)")
+    parser.add_argument("image", nargs="?", help="a pipeline (.imgfx) to open, or an image to use as the canvas file (replaces the first file stage)")
     parser.add_argument(
         "--proxy-size",
         type=int,

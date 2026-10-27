@@ -1,0 +1,134 @@
+"""File menu: open, save, unsaved changes, recent files and templates in the main window."""
+
+import os
+
+import numpy as np
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+from PySide6.QtCore import QCoreApplication, QSettings  # noqa: E402
+
+from imgfx import document  # noqa: E402
+
+Button = QtWidgets.QMessageBox.StandardButton
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+@pytest.fixture
+def window(app, monkeypatch, tmp_path):
+    """A main window with its own settings, templates folder, and recorded prompts."""
+    from imgfx.gui import main_window
+    org, name = QCoreApplication.organizationName(), QCoreApplication.applicationName()
+    QCoreApplication.setOrganizationName("imgfx-pytest")
+    QCoreApplication.setApplicationName("imgfx-pytest")
+    QSettings().clear()
+    monkeypatch.setenv("IMGFX_TEMPLATES_DIR", str(tmp_path / "templates"))
+    prompts = {"answer": Button.Discard, "asked": [], "warnings": []}
+
+    def ask(self, name):
+        prompts["asked"].append(name)
+        return prompts["answer"]
+    monkeypatch.setattr(main_window.MainWindow, "_ask_save", ask)
+    monkeypatch.setattr(main_window.QMessageBox, "warning", lambda *a: prompts["warnings"].append(a[2]))
+    windows = []
+
+    def make():
+        w = main_window.MainWindow(max_long_side=64)
+        w.prompts = prompts
+        windows.append(w)
+        return w
+    yield make
+    prompts["answer"] = Button.Discard
+    for w in windows:
+        w.close()
+    QSettings().clear()
+    QCoreApplication.setOrganizationName(org)
+    QCoreApplication.setApplicationName(name)
+
+
+@pytest.fixture
+def photo(tmp_path, write_img):
+    return str(write_img(tmp_path / "photo.png", np.full((20, 30, 3), 100, np.uint8)))
+
+
+def save_to(monkeypatch, path):
+    from imgfx.gui import main_window
+    monkeypatch.setattr(main_window.QFileDialog, "getSaveFileName", lambda *a: (str(path), ""))
+
+
+def test_save_as_sets_the_title_and_recent_files(window, photo, tmp_path, monkeypatch):
+    w = window()
+    assert w.windowTitle() == "Untitled[*] — imgfx" and not w.isWindowModified()
+    w.add_file(photo)
+    w.add_algorithm("edges")
+    assert w.isWindowModified()
+    save_to(monkeypatch, tmp_path / "mine")  # the extension is added
+    assert w.save()
+    assert (tmp_path / "mine.imgfx").exists() and not w.isWindowModified()
+    assert w.windowTitle() == "mine.imgfx[*] — imgfx" and w._recent() == [str(tmp_path / "mine.imgfx")]
+    doc = document.load(tmp_path / "mine.imgfx")
+    assert doc.pipeline.stages == w.pipeline.stages
+
+
+def test_unsaved_changes_are_asked_about(window, photo, tmp_path, monkeypatch):
+    w = window()
+    w.new_pipeline()  # nothing to lose
+    assert w.prompts["asked"] == []
+    w.add_file(photo)
+    w.prompts["answer"] = Button.Cancel
+    w.new_pipeline()
+    assert w.prompts["asked"] == ["this pipeline"] and len(w.pipeline.stages) == 1
+    w.prompts["answer"] = Button.Save
+    save_to(monkeypatch, tmp_path / "kept.imgfx")
+    w.new_pipeline()
+    assert (tmp_path / "kept.imgfx").exists() and w.pipeline.stages == [] and w.windowTitle() == "Untitled[*] — imgfx"
+    w.open_document(tmp_path / "kept.imgfx")
+    assert len(w.pipeline.stages) == 1 and not w.isWindowModified()
+    w.add_algorithm("edges")
+    w.prompts["answer"] = Button.Discard
+    w.open_document(tmp_path / "kept.imgfx")  # the edit is discarded
+    assert len(w.pipeline.stages) == 1 and w.prompts["asked"][-1] == "kept.imgfx"
+
+
+def test_open_reports_missing_files(window, photo, tmp_path):
+    w = window()
+    w.add_file(photo)
+    document.save(tmp_path / "a.imgfx", document.Document(w.pipeline))
+    os.remove(photo)
+    w.open_document(tmp_path / "a.imgfx")
+    assert len(w.pipeline.stages) == 1 and "1 file(s) not found" in w.prompts["warnings"][-1]
+    w.open_document(tmp_path / "nowhere.imgfx")
+    assert "Could not open nowhere.imgfx" in w.prompts["warnings"][-1]
+
+
+def test_the_session_comes_back_with_its_file_and_modified_state(window, photo, tmp_path, monkeypatch):
+    w = window()
+    w.add_file(photo)
+    save_to(monkeypatch, tmp_path / "a.imgfx")
+    w.save()
+    w.add_algorithm("edges")
+    w._save_pipeline()  # what every edit does
+    again = window()
+    assert again._doc_path == tmp_path / "a.imgfx" and again.isWindowModified()
+    assert len(again.pipeline.stages) == 2 and again.windowTitle() == "a.imgfx[*] — imgfx"
+
+
+def test_a_template_opens_with_empty_slots_that_dropped_images_fill(window, photo, tmp_path):
+    w = window()
+    w.add_file(photo)
+    w.add_algorithm("edges")
+    t = document.make_template(w.pipeline, "Edges", "edges of a photo", {w.pipeline.stages[0].id: ("Photo", "")})
+    path = document.save_template(t)
+    assert path.parent == tmp_path / "templates"
+    assert [x.name for x in document.list_templates() if not x.builtin] == ["Edges"]
+    w.open_document(path)
+    slot = w.pipeline.stages[0].id
+    assert w.pipeline.empty_slots() == [slot] and w._doc_path is None and w.stage_list.current_id() == slot
+    assert w.windowTitle() == "Untitled[*] — imgfx" and not w.isWindowModified()
+    w.add_file(photo)  # fills the slot instead of adding a stage
+    assert w.pipeline.empty_slots() == [] and len(w.pipeline.stages) == 2 and w.isWindowModified()

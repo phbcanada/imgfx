@@ -3,14 +3,15 @@
 import logging
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QSignalBlocker, Qt
-from PySide6.QtGui import QAction, QActionGroup, QKeySequence
+from PySide6.QtCore import QSettings, QSignalBlocker, Qt, QUrl
+from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QSpinBox, QSplitter, QVBoxLayout, QWidget,
 )
 
-from imgfx import fields
+from imgfx import document, fields
 from imgfx.algorithms import Algorithm, discover
+from imgfx.document import Document
 from imgfx.graph import Evaluator, FileStage, NeedsRun, Pipeline, PipelineError, StageCache, StageError
 from imgfx.gui.console import LEVELS as CONSOLE_LEVELS, Console
 from imgfx.gui.histogram import HistogramWidget
@@ -18,6 +19,7 @@ from imgfx.gui.preview import PreviewController, Rendered
 from imgfx.gui.spinner import Spinner
 from imgfx.gui.stage_list import StageList
 from imgfx.gui.stage_panel import StagePanel
+from imgfx.gui.template_dialog import TemplateDialog
 from imgfx.gui.viewer import Viewer
 from imgfx.io import RAW_EXTENSIONS
 from imgfx.proxy import DEFAULT_MAX_LONG_SIDE
@@ -30,6 +32,8 @@ IMAGE_FILTER = (
     f"Camera raw ({_RAW_PATTERNS});;"
     "All files (*)"
 )
+PIPELINE_FILTER = f"imgfx pipelines (*{document.EXTENSION});;All files (*)"
+MAX_RECENT = 10
 
 
 def _heading(text: str) -> QLabel:
@@ -41,10 +45,13 @@ def _heading(text: str) -> QLabel:
 class MainWindow(QMainWindow):
     def __init__(self, max_long_side: int = DEFAULT_MAX_LONG_SIDE):
         super().__init__()
-        self.setWindowTitle("imgfx")
         self._last_dir = ""
         self.algorithms: dict[str, Algorithm] = {}
         self.pipeline = self._restore_pipeline()
+        # The open .imgfx file (None: untitled) and whether the pipeline changed since it was saved.
+        s = QSettings()
+        self._doc_path: Path | None = Path(s.value("pipeline/path")) if s.value("pipeline/path") else None
+        self._modified = s.value("pipeline/modified", False, type=bool)
         self._run_ids: set[int] = set()        # LIVE = False stages the user asked to run
         self._notes: dict[int, str] = {}       # per stage: "error", "needs Run"
         self._thumbs: dict = {}
@@ -66,6 +73,7 @@ class MainWindow(QMainWindow):
         self.stage_list.move_requested.connect(self.move_stage)
         self.stage_list.output_requested.connect(self.set_output)
         self.stage_list.file_dropped.connect(self.add_file)
+        self.setAcceptDrops(True)  # images and .imgfx files dropped anywhere in the window
         left = QWidget()
         left_layout = QVBoxLayout(left)
         left_layout.addWidget(_heading("Stages"))
@@ -145,14 +153,27 @@ class MainWindow(QMainWindow):
 
         self._build_menus()
         self._restore_settings()
+        self._update_title()
         self.reload_algorithms()
 
     def _build_menus(self) -> None:
         file_menu = self.menuBar().addMenu("&File")
-        file_menu.addAction(QAction("&Add File…", self, shortcut=QKeySequence.StandardKey.Open,
-                                    triggered=self.add_file_dialog))
         file_menu.addAction(QAction("&New Pipeline", self, shortcut=QKeySequence.StandardKey.New,
                                     triggered=self.new_pipeline))
+        self._template_menu = file_menu.addMenu("New from &Template")
+        self._template_menu.setToolTipsVisible(True)
+        self._template_menu.aboutToShow.connect(self._fill_template_menu)
+        file_menu.addAction(QAction("&Open…", self, shortcut=QKeySequence.StandardKey.Open,
+                                    triggered=self.open_dialog))
+        self._recent_menu = file_menu.addMenu("Open &Recent")
+        self._recent_menu.aboutToShow.connect(self._fill_recent_menu)
+        file_menu.addSeparator()
+        file_menu.addAction(QAction("&Save", self, shortcut=QKeySequence.StandardKey.Save, triggered=self.save))
+        file_menu.addAction(QAction("Save &As…", self, shortcut=QKeySequence("Ctrl+Shift+S"),
+                                    triggered=self.save_as))
+        file_menu.addAction(QAction("Save as &Template…", self, triggered=self.save_as_template))
+        file_menu.addSeparator()
+        file_menu.addAction(QAction("&Add File…", self, triggered=self.add_file_dialog))
         file_menu.addAction(QAction("&Reload Algorithms", self, shortcut=QKeySequence("Ctrl+R"),
                                     triggered=self.reload_algorithms))
         file_menu.addSeparator()
@@ -224,9 +245,16 @@ class MainWindow(QMainWindow):
         return p
 
     def _save_pipeline(self) -> None:
-        QSettings().setValue("pipeline/json", self.pipeline.dumps())
+        """The autosave: the session as it is, saved or not, restored at the next start."""
+        s = QSettings()
+        s.setValue("pipeline/json", self.pipeline.dumps())
+        s.setValue("pipeline/path", str(self._doc_path) if self._doc_path else "")
+        s.setValue("pipeline/modified", self._modified)
 
     def closeEvent(self, event):
+        if not self._maybe_save():
+            event.ignore()
+            return
         self._save_settings()
         self._save_pipeline()
         self.console.detach()
@@ -243,7 +271,192 @@ class MainWindow(QMainWindow):
         for note in self.pipeline.update_algorithms(self.algorithms):
             log.debug(note)
         self.stage_list.set_algorithms(results)
-        self._changed(structure=True)
+        self._changed(structure=True, edit=False)
+
+    # --- pipeline files ---
+
+    def _update_title(self) -> None:
+        name = self._doc_path.name if self._doc_path else "Untitled"
+        self.setWindowTitle(f"{name}[*] — imgfx")
+        self.setWindowFilePath(str(self._doc_path) if self._doc_path else "")
+        self.setWindowModified(self._modified)
+
+    def _unsaved(self) -> bool:
+        """Changes that would be lost: an edited file, or an untitled pipeline with stages."""
+        return self._modified and (self._doc_path is not None or bool(self.pipeline.stages))
+
+    def _maybe_save(self) -> bool:
+        """Before the pipeline is replaced or the app quits: Save, Don't Save or Cancel (False)."""
+        if not self._unsaved():
+            return True
+        answer = self._ask_save(self._doc_path.name if self._doc_path else "this pipeline")
+        if answer == QMessageBox.StandardButton.Save:
+            return self.save()
+        return answer == QMessageBox.StandardButton.Discard
+
+    def _ask_save(self, name: str) -> QMessageBox.StandardButton:
+        box = QMessageBox(QMessageBox.Icon.Warning, "imgfx", f"Save the changes to {name}?",
+                          QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
+                          | QMessageBox.StandardButton.Cancel, self)
+        box.setInformativeText("Your changes will be lost if you don't save them.")
+        box.setDefaultButton(QMessageBox.StandardButton.Save)
+        return QMessageBox.StandardButton(box.exec())
+
+    def _set_pipeline(self, pipeline: Pipeline, path: Path | None, notes_level: int = logging.INFO) -> None:
+        """Replace the pipeline (new, opened or from a template) and show it."""
+        self.pipeline = pipeline
+        for note in pipeline.update_algorithms(self.algorithms):
+            log.log(notes_level, note)
+        self._doc_path = path
+        self._modified = False
+        self._run_ids.clear()
+        self._notes.clear()
+        self._thumbs = {}
+        empty = pipeline.empty_slots()
+        self._update_title()
+        self._changed(structure=True, select=empty[0] if empty else pipeline.output_id(), edit=False)
+
+    def open_dialog(self) -> None:
+        start = str(self._doc_path.parent) if self._doc_path else self._last_dir
+        path, _ = QFileDialog.getOpenFileName(self, "Open pipeline", start, PIPELINE_FILTER)
+        if path:
+            self.open_document(path)
+
+    def open_document(self, path: str | Path) -> None:
+        """Open a .imgfx file: a pipeline (or sidecar) becomes the document, a template is applied."""
+        if not self._maybe_save():
+            return
+        path = Path(path).absolute()
+        try:
+            doc = document.load(path)
+        except (OSError, PipelineError) as e:
+            QMessageBox.warning(self, "Open", f"Could not open {path.name}:\n{e}")
+            self._forget_recent(path)
+            return
+        if doc.kind == "template":
+            self._apply_template(doc)
+            return
+        self._add_recent(path)
+        log.info("Opened %s (%d stage(s))", path, len(doc.pipeline.stages))
+        self._set_pipeline(doc.pipeline, path if doc.kind == "pipeline" else None, logging.WARNING)
+        if doc.missing_files:
+            shown = "\n".join(str(p) for p in doc.missing_files[:10])
+            more = f"\n… and {len(doc.missing_files) - 10} more" if len(doc.missing_files) > 10 else ""
+            QMessageBox.warning(self, "Open", f"{len(doc.missing_files)} file(s) not found:\n{shown}{more}\n\n"
+                                "Select each one and use Replace File….")
+
+    def save(self) -> bool:
+        if self._doc_path is None:
+            return self.save_as()
+        return self._write(self._doc_path)
+
+    def save_as(self) -> bool:
+        start = str(self._doc_path) if self._doc_path else str(Path(self._last_dir) / f"Untitled{document.EXTENSION}")
+        path, _ = QFileDialog.getSaveFileName(self, "Save pipeline", start, PIPELINE_FILTER)
+        if not path:
+            return False
+        path = Path(path)
+        if path.suffix.lower() != document.EXTENSION:
+            path = path.with_name(path.name + document.EXTENSION)
+        return self._write(path)
+
+    def _write(self, path: Path) -> bool:
+        try:
+            document.save(path, Document(self.pipeline), self.algorithms)
+        except (OSError, PipelineError) as e:
+            QMessageBox.warning(self, "Save", f"Could not save {path.name}:\n{e}")
+            return False
+        log.info("Saved %s", path)
+        self._doc_path = path.absolute()
+        self._modified = False
+        self._add_recent(self._doc_path)
+        self._update_title()
+        self._save_pipeline()
+        return True
+
+    def _recent(self) -> list[str]:
+        return [p for p in (QSettings().value("recent/files") or []) if p]
+
+    def _add_recent(self, path: Path) -> None:
+        paths = [str(path)] + [p for p in self._recent() if p != str(path)]
+        QSettings().setValue("recent/files", paths[:MAX_RECENT])
+
+    def _forget_recent(self, path: Path) -> None:
+        QSettings().setValue("recent/files", [p for p in self._recent() if p != str(path)])
+
+    def _fill_recent_menu(self) -> None:
+        self._recent_menu.clear()
+        for p in self._recent():
+            act = self._recent_menu.addAction(Path(p).name, lambda p=p: self.open_document(p))
+            act.setToolTip(p)
+        if self._recent_menu.isEmpty():
+            self._recent_menu.addAction("No Recent Files").setEnabled(False)
+        else:
+            self._recent_menu.addSeparator()
+            self._recent_menu.addAction("Clear Menu", lambda: QSettings().setValue("recent/files", []))
+
+    # --- templates ---
+
+    def _fill_template_menu(self) -> None:
+        self._template_menu.clear()
+        templates = document.list_templates()
+        builtin = True
+        for t in templates:
+            if builtin and not t.builtin and not self._template_menu.isEmpty():
+                self._template_menu.addSeparator()
+            builtin = t.builtin
+            act = self._template_menu.addAction(t.name, lambda path=t.path: self.open_document(path))
+            act.setToolTip(t.description)
+        if not templates:
+            self._template_menu.addAction("No Templates").setEnabled(False)
+        self._template_menu.addSeparator()
+        self._template_menu.addAction("Show My Templates Folder", self._show_templates_folder)
+
+    def _show_templates_folder(self) -> None:
+        folder = document.user_templates_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+    def _apply_template(self, doc: Document) -> None:
+        """A new untitled pipeline from the template, with its file slots empty."""
+        pipeline = document.apply_template(doc)
+        log.info("New pipeline from template %r", doc.name)
+        self._set_pipeline(pipeline, None, logging.WARNING)
+        if pipeline.empty_slots():
+            names = ", ".join(pipeline.stage(sid).slot or "File" for sid in pipeline.empty_slots())
+            self.statusBar().showMessage(f"Choose files for: {names} (Replace File… or drop images)", 10000)
+
+    def save_as_template(self) -> None:
+        if not self.pipeline.stages:
+            return
+        dialog = TemplateDialog(self.pipeline, self._doc_path.name.removesuffix(document.EXTENSION)
+                                if self._doc_path else "", self)
+        if not dialog.exec():
+            return
+        doc = document.make_template(self.pipeline, dialog.name(), dialog.description(), dialog.slots())
+        target = next((t.path for t in document.list_templates([(document.user_templates_dir(), False)])
+                       if t.name == doc.name), None)
+        if target is not None and QMessageBox.question(
+            self, "Save as Template", f"Replace your template {doc.name!r}?"
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            path = document.save_template(doc, algorithms=self.algorithms)
+        except (OSError, PipelineError) as e:
+            QMessageBox.warning(self, "Save as Template", f"Could not save the template:\n{e}")
+            return
+        log.info("Saved template %r to %s", doc.name, path)
+        self.statusBar().showMessage(f"Saved template {doc.name!r}", 5000)
+
+    # --- drag and drop of images and pipeline files ---
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls() and all(u.isLocalFile() for u in event.mimeData().urls()):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        for url in event.mimeData().urls():
+            self.add_file(url.toLocalFile())
 
     # --- editing the pipeline ---
 
@@ -256,7 +469,18 @@ class MainWindow(QMainWindow):
             self.add_file(path)
 
     def add_file(self, path: str) -> None:
+        """Add an image as a file stage (filling the first empty template slot, if any);
+        a .imgfx file is opened instead."""
+        if Path(path).suffix.lower() == document.EXTENSION:
+            self.open_document(path)
+            return
         self._last_dir = str(Path(path).parent)
+        empty = self.pipeline.empty_slots()
+        if empty:
+            log.info("%s: %s", self.pipeline.stage(empty[0]).slot or "File", path)
+            self.pipeline.set_path(empty[0], path)
+            self._changed(structure=True, select=empty[0])
+            return
         after = self._selected()
         if not any(isinstance(s, FileStage) for s in self.pipeline.stages):
             after = None
@@ -267,7 +491,10 @@ class MainWindow(QMainWindow):
         self._changed(structure=True, select=sid)
 
     def open_image(self, path: str) -> None:
-        """Command line: replace the canvas file, or add one if there is none."""
+        """Command line: open a .imgfx file, or replace the canvas file (or add one if there is none)."""
+        if Path(path).suffix.lower() == document.EXTENSION:
+            self.open_document(path)
+            return
         first = self.pipeline.snapshot().canvas_file()
         if first is None:
             self.add_file(path)
@@ -279,7 +506,9 @@ class MainWindow(QMainWindow):
         sid = self._selected()
         if sid is None or not isinstance(self.pipeline.stage(sid), FileStage):
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Replace image file", self._last_dir, IMAGE_FILTER)
+        stage = self.pipeline.stage(sid)
+        title = f"Choose a file for {stage.slot}" if stage.path is None and stage.slot else "Replace image file"
+        path, _ = QFileDialog.getOpenFileName(self, title, self._last_dir, IMAGE_FILTER)
         if path:
             self._last_dir = str(Path(path).parent)
             self.pipeline.set_path(sid, path)
@@ -328,12 +557,8 @@ class MainWindow(QMainWindow):
             self._changed(structure=True, select=sid)
 
     def new_pipeline(self) -> None:
-        if self.pipeline.stages and QMessageBox.question(
-            self, "New Pipeline", "Remove every stage and start again?"
-        ) != QMessageBox.StandardButton.Yes:
-            return
-        self.pipeline = Pipeline()
-        self._changed(structure=True)
+        if self._maybe_save():
+            self._set_pipeline(Pipeline(), None)
 
     def _on_value_changed(self, name: str, value) -> None:
         sid = self._selected()
@@ -375,8 +600,12 @@ class MainWindow(QMainWindow):
         self._show_panel()
         self._request()
 
-    def _changed(self, structure: bool = False, select: int | None = None) -> None:
-        """After any edit: save, redraw the list (if stages or wiring changed), re-render."""
+    def _changed(self, structure: bool = False, select: int | None = None, edit: bool = True) -> None:
+        """After any edit: autosave, redraw the list (if stages or wiring changed), re-render.
+        `edit` False: the pipeline was replaced or reloaded, not changed by the user."""
+        if edit and not self._modified:
+            self._modified = True
+            self._update_title()
         self._save_pipeline()
         if structure:
             if select is None and self._selected() not in {s.id for s in self.pipeline.stages}:

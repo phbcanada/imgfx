@@ -8,7 +8,7 @@ from imgfx import document
 from imgfx.document import Document
 from imgfx.graph import FileStage, Pipeline, PipelineError
 
-from test_graph import algos
+from tests.test_graph import algos
 
 
 @pytest.fixture

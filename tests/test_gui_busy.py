@@ -72,7 +72,9 @@ def test_preview_reports_busy_while_evaluating(app, tmp_path, write_img):
 
 
 @pytest.fixture
-def isolated_settings(app):
+def isolated_settings(app, monkeypatch):
+    from imgfx.gui.main_window import MainWindow
+    monkeypatch.setattr(MainWindow, "_ask_save", lambda self, name: QtWidgets.QMessageBox.StandardButton.Discard)
     org, name = QCoreApplication.organizationName(), QCoreApplication.applicationName()
     QCoreApplication.setOrganizationName("imgfx-pytest")
     QCoreApplication.setApplicationName("imgfx-pytest")
