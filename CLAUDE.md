@@ -170,6 +170,7 @@ Memory note: at 10k × 10k, one RGBA float32 image is about 1.6 GB. Avoid unnece
 ## Tech stack
 
 - Python 3.11 or newer, in a virtual environment at `.venv/` (currently built with Homebrew `python3.13`; the system `python3` is 3.9 and too old). The development machine is an Apple Silicon Mac.
+- `./run.sh [args]` runs the app, passing its arguments on. It creates `.venv` if needed and reinstalls (`pip install -e .[algos,ml,dev]`; `IMGFX_EXTRAS` overrides the extras) when `pyproject.toml` changes, tracked by a hash in `.venv/.pyproject.sha256`. `IMGFX_SETUP_ONLY=1` sets up and exits.
 - NumPy and SciPy for core array work. scikit-image and OpenCV (`opencv-contrib-python-headless`, for `ximgproc`, saliency and optical flow) for classic extractors.
 - PyTorch (with torchvision, and Kornia where useful), transformers, onnxruntime and huggingface_hub as the optional `ml` extra.
 - PySide6 (Qt) for the GUI
