@@ -1,0 +1,92 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Glitch Sort",
+ "description": "Vertical pixel sorting in the mid-tones, broken up by ridged noise (Range Mask \u00d7 Noise \u2192 Pixel Sort).",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": ""
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "range_mask",
+   "name": "Range Mask",
+   "values": {
+    "lightness_min": 0.25,
+    "lightness_max": 0.85,
+    "lightness_soft": 0.1,
+    "chroma_min": 0.0,
+    "chroma_max": 0.4,
+    "chroma_soft": 0.02,
+    "hue": 30.0,
+    "hue_width": 360.0,
+    "hue_soft": 20.0,
+    "smooth": 0.0,
+    "invert": false
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "noise",
+   "name": "Noise",
+   "values": {
+    "scale": 250.0,
+    "octaves": 5,
+    "roughness": 0.5,
+    "style": "ridged",
+    "contrast": 1.0,
+    "seed": 1
+   },
+   "inputs": []
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "mask_combine",
+   "name": "Mask Combine",
+   "values": {
+    "operation": "multiply",
+    "invert_b": false,
+    "clip": true
+   },
+   "inputs": [
+    2,
+    3
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "pixel_sort",
+   "name": "Pixel Sort",
+   "values": {
+    "angle": 90.0,
+    "key": "lightness",
+    "order": "ascending",
+    "threshold": 0.3,
+    "max_length": 400.0,
+    "min_length": 0.0,
+    "seed": 1
+   },
+   "inputs": [
+    1,
+    4
+   ]
+  }
+ ]
+}

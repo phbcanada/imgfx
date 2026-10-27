@@ -1,0 +1,82 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Stained Glass",
+ "description": "Flat-coloured superpixels with dark lead lines between them (Segments \u2192 Segment Mean, borders composited as black).",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "colourful, with distinct areas"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "segments",
+   "name": "Segments",
+   "values": {
+    "method": "slic",
+    "size": 150.0,
+    "compactness": 20.0,
+    "smooth": 1.0
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "segment_mean",
+   "name": "Segment Mean",
+   "values": {
+    "mix": 1.0,
+    "jitter": 0.04,
+    "seed": 1
+   },
+   "inputs": [
+    1,
+    2
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "segment_mask",
+   "name": "Segment Mask",
+   "values": {
+    "mode": "borders",
+    "fraction": 0.5,
+    "width": 8.0,
+    "feather": 0.0,
+    "invert": false,
+    "seed": 1
+   },
+   "inputs": [
+    2
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    4,
+    3
+   ]
+  }
+ ]
+}

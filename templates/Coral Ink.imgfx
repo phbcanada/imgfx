@@ -1,0 +1,76 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Coral Ink",
+ "description": "Gray-Scott coral grown from a disc in the centre, inked on paper. No files needed; Reaction-Diffusion runs on request (Run).",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     0.95,
+     0.92,
+     0.84
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "gradient",
+   "name": "Gradient",
+   "values": {
+    "shape": "radial",
+    "angle": 0.0,
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "size": 0.6,
+    "repeat": "clamp",
+    "falloff": "linear",
+    "invert": true
+   },
+   "inputs": []
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "reaction_diffusion",
+   "name": "Reaction-Diffusion",
+   "values": {
+    "pattern": "coral",
+    "size": 30.0,
+    "iterations": 6000,
+    "confine": false,
+    "seed": 1
+   },
+   "inputs": [
+    2
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    3,
+    1
+   ]
+  }
+ ]
+}

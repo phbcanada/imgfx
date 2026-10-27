@@ -1,0 +1,72 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Subject into Scene",
+ "description": "Cut the subject out of one photo and blend it into another (Subject Matte \u2192 Mask Shape \u2192 Seamless Merge). Needs the ml extra; Subject Matte runs on request (Run).",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Subject",
+   "hint": "a photo with one clear subject; sets the canvas"
+  },
+  {
+   "id": 2,
+   "kind": "file",
+   "path": null,
+   "slot": "Background",
+   "hint": "the scene to put it in"
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "subject_matte",
+   "name": "Subject Matte",
+   "values": {
+    "invert": false
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "mask_shape",
+   "name": "Mask Shape",
+   "values": {
+    "low": 0.4,
+    "high": 0.6,
+    "grow": -2.0,
+    "feather": 4.0,
+    "invert": false
+   },
+   "inputs": [
+    3
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "seamless_merge",
+   "name": "Seamless Merge",
+   "values": {
+    "max_blend": 100.0,
+    "invert": false,
+    "align": "fill"
+   },
+   "inputs": [
+    2,
+    1,
+    4
+   ]
+  }
+ ]
+}

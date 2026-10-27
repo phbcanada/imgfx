@@ -1,0 +1,84 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Whirlpools",
+ "description": "A twirl inside every cell of a Voronoi pattern, like marbled paper (Noise \u2192 Voronoi \u2192 Swirl Field \u2192 Displace).",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": ""
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "noise",
+   "name": "Noise",
+   "values": {
+    "scale": 400.0,
+    "octaves": 5,
+    "roughness": 0.5,
+    "style": "smooth",
+    "contrast": 1.0,
+    "seed": 1
+   },
+   "inputs": []
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "voronoi",
+   "name": "Voronoi",
+   "values": {
+    "mode": "scatter",
+    "spacing": 250.0,
+    "threshold": 0.1,
+    "smooth": 4.0,
+    "seed": 1
+   },
+   "inputs": [
+    2
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "swirl_field",
+   "name": "Swirl Field",
+   "values": {
+    "twirl": 120.0,
+    "pinch": 0.0,
+    "reach": 1.0,
+    "falloff": "smooth",
+    "threshold": 0.5,
+    "min_size": 10.0,
+    "max_features": 32
+   },
+   "inputs": [
+    3
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "displace",
+   "name": "Displace",
+   "values": {
+    "amount": 1.0,
+    "edges": "mirror"
+   },
+   "inputs": [
+    1,
+    4
+   ]
+  }
+ ]
+}

@@ -1,0 +1,54 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Rippled Glass",
+ "description": "The photo seen through hammered glass, with colour fringes (Noise \u2192 Refract).",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": ""
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "noise",
+   "name": "Noise",
+   "values": {
+    "scale": 150.0,
+    "octaves": 3,
+    "roughness": 0.5,
+    "style": "billow",
+    "contrast": 1.0,
+    "seed": 1
+   },
+   "inputs": []
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "refract",
+   "name": "Refract",
+   "values": {
+    "height": 60.0,
+    "depth": 200.0,
+    "ior": 1.5,
+    "dispersion": 0.03,
+    "smooth": 2.0,
+    "edges": "clamp"
+   },
+   "inputs": [
+    1,
+    2
+   ]
+  }
+ ]
+}

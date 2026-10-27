@@ -1,0 +1,64 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Topographic Depth",
+ "description": "Contour lines of the estimated depth drawn over the photo (Depth \u2192 Contours \u2192 Composite). Needs the ml extra.",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "a scene with depth"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "depth",
+   "name": "Depth",
+   "values": {
+    "model_input": 518
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "contours",
+   "name": "Contours",
+   "values": {
+    "mode": "lines",
+    "count": 16,
+    "offset": 0.5,
+    "width": 5.0,
+    "softness": 1.0,
+    "smooth": 1.0
+   },
+   "inputs": [
+    2
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    3,
+    1
+   ]
+  }
+ ]
+}

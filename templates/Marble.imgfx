@@ -1,0 +1,103 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Marble",
+ "description": "Stripes warped along the contours of fractal noise (domain warping). No files needed.",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "gradient",
+   "name": "Gradient",
+   "values": {
+    "shape": "linear",
+    "angle": 30.0,
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "size": 0.08,
+    "repeat": "mirror",
+    "falloff": "smooth",
+    "invert": false
+   },
+   "inputs": []
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    2,
+    1
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "noise",
+   "name": "Noise",
+   "values": {
+    "scale": 700.0,
+    "octaves": 3,
+    "roughness": 0.5,
+    "style": "smooth",
+    "contrast": 1.0,
+    "seed": 1
+   },
+   "inputs": []
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "gradient_field",
+   "name": "Gradient Field",
+   "values": {
+    "amount": 150.0,
+    "direction": "along",
+    "smooth": 8.0
+   },
+   "inputs": [
+    4
+   ]
+  },
+  {
+   "id": 6,
+   "kind": "algorithm",
+   "algorithm": "displace",
+   "name": "Displace",
+   "values": {
+    "amount": 1.0,
+    "edges": "mirror"
+   },
+   "inputs": [
+    3,
+    5
+   ]
+  }
+ ]
+}
