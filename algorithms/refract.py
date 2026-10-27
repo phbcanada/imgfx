@@ -22,7 +22,6 @@ import numpy as np
 from scipy.ndimage import gaussian_filter
 
 from imgfx import warp
-from imgfx.align import place
 
 NAME = "Refract"
 CATEGORY = "Distort"
@@ -55,8 +54,6 @@ def _offsets(nx, ny, nz, travel, ior):
 
 
 def run(image, surface, height, depth, ior, dispersion, smooth, edges, ctx):
-    if image.shape[:2] != (ctx.height, ctx.width):
-        image = place(image, ctx.width, ctx.height, "fill")
     f = gaussian_filter(surface, smooth) if smooth > 0.3 else np.asarray(surface, np.float32)
     h = f * np.float32(height)                      # surface height in pixels
     gy, gx = np.gradient(h)

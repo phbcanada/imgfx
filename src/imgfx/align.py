@@ -1,7 +1,8 @@
 """Fitting an input of a different size onto the canvas.
 
-When two inputs differ in size, the algorithm receives both unchanged and decides how
-to line them up; these are the common ways. Both inputs are at the same scale, so a
+The framework fits inputs of another size with "fill" (see pipeline.evaluate); an
+algorithm that declares ALIGNS = True receives them unchanged and lines them up
+itself, with these common ways. Both inputs are at the same scale, so a
 proxy and the full render line up the same way.
 """
 

@@ -9,7 +9,7 @@ from imgfx.graph import (
 )
 
 
-def make_alg(alg_id, run, inputs=(), types=(), output="same", params=None, live=True):
+def make_alg(alg_id, run, inputs=(), types=(), output="same", params=None, live=True, aligns=False):
     parsed = {}
     for name, spec in (params or {}).items():
         errors = []
@@ -18,6 +18,7 @@ def make_alg(alg_id, run, inputs=(), types=(), output="same", params=None, live=
     return algorithms.Algorithm(
         id=alg_id, path=Path(f"{alg_id}.py"), name=alg_id.title(), description="", inputs=tuple(inputs),
         output=output, params=parsed, run=run, input_types=tuple(types), file_hash=alg_id, live=live,
+        aligns=aligns,
     )
 
 
@@ -301,7 +302,7 @@ def test_second_file_is_proxied_at_the_canvas_scale(photo, tmp_path, write_img):
         seen["b"] = b.shape
         return a.copy()
 
-    found["mix"] = make_alg("mix", mix, ["a", "b"], ["image", "image"])
+    found["mix"] = make_alg("mix", mix, ["a", "b"], ["image", "image"], aligns=True)
     p = Pipeline()
     f1 = p.add_file(photo)
     f2 = p.add_file(write_img(tmp_path / "big.png", np.zeros((60, 100, 3), np.uint8)))

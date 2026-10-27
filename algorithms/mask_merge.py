@@ -14,6 +14,7 @@ from imgfx.align import MODES, place
 
 NAME = "Mask Merge"
 CATEGORY = "Merge"
+ALIGNS = True  # inputs arrive at their own size; Align fits them
 DESCRIPTION = "Show a second image over the first through a mask."
 INPUTS = {"base": "image", "other": "image", "mask": "scalar"}
 OUTPUT = "same"

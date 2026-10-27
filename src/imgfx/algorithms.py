@@ -1,7 +1,7 @@
 """Algorithm loader and validation.
 
 Each file in `algorithms/` declares NAME, INPUTS, OUTPUT, PARAMS and `run`, and
-optionally DESCRIPTION, CATEGORY, ANALYSIS_SIZE and LIVE (see CLAUDE.md). `load_file` returns either a validated `Algorithm` or a
+optionally DESCRIPTION, CATEGORY, ANALYSIS_SIZE, LIVE and ALIGNS (see CLAUDE.md). `load_file` returns either a validated `Algorithm` or a
 `LoadError`; it never raises, so one broken file can't take down the app.
 """
 
@@ -103,6 +103,7 @@ class Algorithm:
     category: str = DEFAULT_CATEGORY   # group in the "add stage" menu
     analysis_size: int | None = None   # run at most this long side, then resize to the canvas
     live: bool = True                  # False: too slow to re-run on every change; run on demand
+    aligns: bool = False               # True: receives inputs at their own size and fits them itself
 
     @property
     def types(self) -> tuple[str, ...]:
@@ -293,6 +294,9 @@ def _validate(module: types.ModuleType, errors: list[str]) -> dict[str, Any]:
     live = ns.get("LIVE", True)
     if not isinstance(live, bool):
         errors.append(f"LIVE must be True or False, got {live!r}")
+    aligns = ns.get("ALIGNS", False)
+    if not isinstance(aligns, bool):
+        errors.append(f"ALIGNS must be True or False, got {aligns!r}")
 
     raw_params = ns.get("PARAMS", {})
     params: dict[str, ParamSpec] = {}
@@ -331,6 +335,7 @@ def _validate(module: types.ModuleType, errors: list[str]) -> dict[str, Any]:
     return dict(
         name=name, description=description, inputs=tuple(inputs), output=output, params=params, run=run,
         input_types=tuple(input_types), category=category, analysis_size=analysis_size, live=live,
+        aligns=aligns,
     )
 
 

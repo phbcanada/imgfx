@@ -26,6 +26,7 @@ from imgfx.align import MODES, place
 
 NAME = "Seamless Merge"
 CATEGORY = "Merge"
+ALIGNS = True  # inputs arrive at their own size; Align fits them
 DESCRIPTION = "Show a second image over the first through a mask, blending each level of detail at its own scale."
 INPUTS = {"base": "image", "other": "image", "mask": "scalar"}
 OUTPUT = "same"

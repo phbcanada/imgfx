@@ -1,8 +1,8 @@
 """Sources, operator and canvas; evaluation.
 
 `evaluate` calls one algorithm on its inputs at a given scale: it checks the
-inputs' types, resolves parameters (scaling spatial ones), builds `ctx`, protects
-the inputs from modification, and checks that the result matches the declared
+inputs' types, fits inputs of another size to the canvas, resolves parameters
+(scaling spatial ones), builds `ctx`, protects the inputs from modification, and checks that the result matches the declared
 OUTPUT at canvas size. The stage graph (imgfx.graph) builds on it.
 """
 
@@ -15,7 +15,7 @@ from typing import Any
 
 import numpy as np
 
-from imgfx import color, fields
+from imgfx import align, color, fields
 from imgfx.algorithms import Algorithm
 
 log = logging.getLogger(__name__)
@@ -121,6 +121,8 @@ def evaluate(
 
     `canvas` is (width, height) at this scale; by default the first input's size.
     `sources` describes the inputs (see SourceInfo) and reaches the algorithm as ctx.sources.
+    Inputs of another size (secondary files) are fitted to the canvas (align "fill"),
+    unless the algorithm declares ALIGNS = True and lines them up itself.
     With ANALYSIS_SIZE, the inputs are shrunk by one common factor so the canvas fits,
     the algorithm runs at that size, and its result is resized to the canvas.
     """
@@ -130,6 +132,8 @@ def evaluate(
             raise AlgorithmError(f"{alg.name} is a generator and needs a canvas size")
         canvas = (inputs[0].shape[1], inputs[0].shape[0])
     width, height = canvas
+    if not alg.aligns:
+        inputs = [a if a.shape[:2] == (height, width) else align.place(a, width, height, "fill") for a in inputs]
 
     factor = 1.0
     if alg.analysis_size and max(width, height) > alg.analysis_size:

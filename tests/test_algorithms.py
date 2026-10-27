@@ -62,6 +62,7 @@ def test_generator_with_no_params(tmp_path):
         (('OUTPUT = "rgba"', 'OUTPUT = "rgba"\nANALYSIS_SIZE = 8'), "ANALYSIS_SIZE must be"),
         (('OUTPUT = "rgba"', 'OUTPUT = "rgba"\nANALYSIS_SIZE = 512.0'), "ANALYSIS_SIZE must be"),
         (('OUTPUT = "rgba"', 'OUTPUT = "rgba"\nLIVE = 0'), "LIVE must be"),
+        (('OUTPUT = "rgba"', 'OUTPUT = "rgba"\nALIGNS = "yes"'), "ALIGNS must be"),
         (('INPUTS = ["base", "overlay"]', 'INPUTS = ["base", "base"]'), "distinct"),
         (('OUTPUT = "rgba"', 'OUTPUT = "rgbx"'), "OUTPUT must be"),
         (('"type": "float", "default": 20.0', '"type": "flaot", "default": 20.0'), "type must be"),

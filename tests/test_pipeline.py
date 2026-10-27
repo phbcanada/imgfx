@@ -7,7 +7,7 @@ from imgfx import algorithms
 from imgfx.pipeline import AlgorithmError, Context, evaluate, resolve_params
 
 
-def make_alg(run, inputs=("image",), output="rgb", params=None, input_types=(), analysis_size=None):
+def make_alg(run, inputs=("image",), output="rgb", params=None, input_types=(), analysis_size=None, aligns=False):
     parsed = {}
     for name, spec in (params or {}).items():
         errors = []
@@ -16,6 +16,7 @@ def make_alg(run, inputs=("image",), output="rgb", params=None, input_types=(), 
     return algorithms.Algorithm(
         id="t", path=Path("t.py"), name="T", description="", inputs=tuple(inputs),
         output=output, params=parsed, run=run, input_types=tuple(input_types), analysis_size=analysis_size,
+        aligns=aligns,
     )
 
 
@@ -159,16 +160,49 @@ def test_vector_and_label_outputs_are_validated():
         evaluate(bad, [IMG], {}, 1.0)
 
 
-def test_canvas_size_is_explicit_and_inputs_may_differ():
+def test_inputs_of_another_size_are_fitted_to_the_canvas():
+    seen = {}
+
+    def run(base, other, ctx):
+        seen["sizes"] = (base.shape, other.shape, ctx.width, ctx.height)
+        seen["other"] = other.copy()
+        return np.zeros((ctx.height, ctx.width, 3), np.float32)
+
+    other = np.zeros((10, 20, 3), np.float32)
+    other[:, 5:15] = 1.0  # the middle half: what fill keeps of a wider image
+    alg = make_alg(run, inputs=("base", "other"))
+    out = evaluate(alg, [IMG, other], {}, 1.0, canvas=(6, 4))
+    assert out.shape == (4, 6, 3) and seen["sizes"] == ((4, 6, 3), (4, 6, 3), 6, 4)
+    assert seen["other"][:, 2:4].min() > 0.9 and seen["other"][:, 0].max() < 0.1
+
+
+def test_an_algorithm_that_aligns_gets_its_inputs_unchanged():
     seen = {}
 
     def run(base, other, ctx):
         seen["sizes"] = (base.shape, other.shape, ctx.width, ctx.height)
         return np.zeros((ctx.height, ctx.width, 3), np.float32)
 
-    alg = make_alg(run, inputs=("base", "other"))
+    alg = make_alg(run, inputs=("base", "other"), aligns=True)
     out = evaluate(alg, [IMG, np.zeros((10, 20, 3), np.float32)], {}, 1.0, canvas=(6, 4))
     assert out.shape == (4, 6, 3) and seen["sizes"] == ((4, 6, 3), (10, 20, 3), 6, 4)
+
+
+def test_a_single_input_of_another_size_gives_a_canvas_sized_result():
+    """An extractor on a secondary file (e.g. Subject Matte on a second photo)."""
+    alg = make_alg(lambda image, ctx: image[..., 0].copy(), output="scalar")
+    out = evaluate(alg, [np.zeros((30, 30, 3), np.float32)], {}, 1.0, canvas=(60, 40))
+    assert out.shape == (40, 60)
+    small = make_alg(lambda image, ctx: image[..., 0].copy(), output="scalar", analysis_size=20)
+    out = evaluate(small, [np.zeros((50, 50, 3), np.float32)], {}, 1.0, canvas=(60, 40))
+    assert out.shape == (40, 60)
+
+
+def test_a_fitted_vector_field_is_scaled():
+    alg = make_alg(lambda field, ctx: field.copy(), inputs=("field",), input_types=("vector",), output="same")
+    field = np.ones((10, 10, 2), np.float32)  # 1 px offsets
+    out = evaluate(alg, [field], {}, 1.0, canvas=(20, 20))
+    np.testing.assert_allclose(out, 2.0, rtol=1e-5)
 
 
 def test_analysis_size_runs_small_and_resizes_to_the_canvas():

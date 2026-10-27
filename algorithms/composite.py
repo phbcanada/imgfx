@@ -26,6 +26,7 @@ from imgfx.align import MODES, place
 
 NAME = "Composite"
 CATEGORY = "Merge"
+ALIGNS = True  # inputs arrive at their own size; Align fits them
 DESCRIPTION = "Combine a foreground with a background (images or mattes): over, inside, outside or atop."
 INPUTS = {"foreground": ["image", "scalar"], "background": ["image", "scalar"]}
 OUTPUT = ["rgba", "scalar"]  # scalar when both inputs are mattes

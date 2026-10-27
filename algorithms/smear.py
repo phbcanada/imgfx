@@ -24,7 +24,6 @@ import cv2
 import numpy as np
 
 from imgfx import warp
-from imgfx.align import place
 
 NAME = "Smear"
 CATEGORY = "Distort"
@@ -67,8 +66,6 @@ def _follow(image, field, x, y, dx, dy, step, weights, edges, acc):
 
 
 def run(image, field, amount, samples, shape, falloff, edges, ctx):
-    if image.shape[:2] != (ctx.height, ctx.width):
-        image = place(image, ctx.width, ctx.height, "fill")
     vx, vy = np.ascontiguousarray(field[..., 0]), np.ascontiguousarray(field[..., 1])
     length = cv2.magnitude(vx, vy)
     if amount <= 0 or not (length > _STILL).any():

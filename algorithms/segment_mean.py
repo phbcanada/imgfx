@@ -15,7 +15,6 @@ so the averages, and the random values per id, are too.
 
 import numpy as np
 
-from imgfx.align import place
 from imgfx.color import rgb_to_oklab
 from imgfx.filters import label_means
 
@@ -32,8 +31,6 @@ PARAMS = {
 
 
 def run(values, labels, mix, jitter, seed, ctx):
-    if values.shape[:2] != labels.shape:
-        values = place(values, labels.shape[1], labels.shape[0], "fill")
     means = label_means(values, labels)
     if jitter > 0:
         change = (np.random.default_rng(seed).random(len(means)) * 2 - 1) * np.float32(jitter)
