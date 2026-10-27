@@ -5,7 +5,7 @@ import pytest
 
 from imgfx import algorithms
 from imgfx.graph import (
-    AlgoStage, Evaluator, NeedsRun, Pipeline, PipelineError, StageCache, StageError,
+    AlgoStage, Evaluator, FileStage, NeedsRun, Pipeline, PipelineError, StageCache, StageError,
 )
 
 
@@ -180,6 +180,60 @@ def test_json_rejects_bad_order():
     ]}
     with pytest.raises(PipelineError):
         Pipeline.from_json(data)
+
+
+def test_json_version_2_records_names_hashes_and_slots(photo):
+    p, found, _, (f, e, u) = chain(photo)
+    data = p.to_json(found)
+    assert data["format"] == "imgfx-pipeline" and data["version"] == 2
+    assert data["stages"][1]["name"] == "Edges" and data["stages"][1]["hash"] == "edges"
+    q = Pipeline.loads(Pipeline.from_json(data).dumps())  # ids, values and wiring survive
+    assert q.stages == Pipeline.from_json(data).stages
+    slot = Pipeline.from_json({**data, "stages": [{"id": 1, "kind": "file", "path": None, "slot": "Photo",
+                                                    "hint": "any photo"}]})
+    assert slot.stage(1).path is None and slot.stage(1).slot == "Photo" and slot.empty_slots() == [1]
+    assert Pipeline.loads(slot.dumps()).stage(1) == slot.stage(1)
+
+
+def test_json_versions_and_formats():
+    stages = [{"id": 1, "kind": "file", "path": "x.png"}]
+    assert Pipeline.from_json({"version": 1, "output": 1, "stages": stages}).output == 1  # an old autosave
+    with pytest.raises(PipelineError, match="newer"):
+        Pipeline.from_json({"format": "imgfx-pipeline", "version": 3, "stages": stages})
+    with pytest.raises(PipelineError, match="not an imgfx pipeline"):
+        Pipeline.from_json({"format": "something-else", "version": 2, "stages": stages})
+    with pytest.raises(PipelineError, match="same id"):
+        Pipeline.from_json({"version": 2, "stages": stages * 2})
+    assert Pipeline.from_json({"version": 2, "output": 9, "stages": stages}).output is None
+
+
+def test_colours_are_saved_as_lists():
+    p = Pipeline()
+    found = {"tint": make_alg("tint", lambda color, ctx: None, output="rgb",
+                              params={"color": {"type": "color", "default": [1, 0, 0]}})}
+    t = p.add_algorithm(found["tint"], found)
+    p.set_value(t, "color", (0.5, 0.25, 1.0))
+    assert p.to_json()["stages"][0]["values"] == {"color": [0.5, 0.25, 1.0]}
+    q = Pipeline.loads(p.dumps())
+    assert q.update_algorithms(found) == [] and q.stage(t).values == {"color": (0.5, 0.25, 1.0)}
+
+
+def test_update_algorithms_reports_what_changed(photo):
+    p, found, _, (f, e, u) = chain(photo)
+    g = p.add_algorithm(found["gain"], found)
+    p.set_values(g, {"amount": 50, "old": 1})
+    data = p.to_json(found)
+    data["stages"][2]["algorithm"] = "gone"
+    q = Pipeline.from_json(data)
+    notes = q.update_algorithms(found)
+    assert any("Stage 3 · Push: algorithm 'gone' is not loaded" == n for n in notes)
+    assert q.stage(u).values == p.stage(u).values and q.stage(u).name == "Push"  # left as saved
+    assert any("amount = 50 changed to 10.0" in n for n in notes)
+    assert any("unknown parameter 'old' dropped" in n for n in notes)
+    assert q.stage(g).values == {"amount": 10.0}
+    q.set_values(g, {})
+    assert any("new parameter 'amount'" in n for n in q.update_algorithms(found))
+    assert q.update_algorithms(found) == ["Stage 3 · Push: algorithm 'gone' is not loaded"]
 
 
 # --- evaluation and cache --------------------------------------------------------------
@@ -376,3 +430,12 @@ def test_a_choice_of_output_types_feeds_any_input_that_takes_one_of_them(photo):
     assert p.compatible("scalar", m, found) and p.compatible("image", m, found)
     assert p.compatible("image|scalar", m, found) and p.compatible("image|scalar", f, found)
     assert not p.compatible("vector", m, found)
+
+
+def test_an_empty_slot_names_itself(photo, tmp_path):
+    p, found, _, (f, e, u) = chain(photo)
+    p.stages[0] = FileStage(f, None, "Photo", "any photo")
+    with pytest.raises(StageError, match="Slot 'Photo' is empty: choose a file \\(any photo\\)") as err:
+        evaluator(found, tmp_path).evaluate(p.snapshot(), u)
+    assert err.value.stage_id == f
+    assert evaluator(found, tmp_path).cached(p.snapshot(), u) is None

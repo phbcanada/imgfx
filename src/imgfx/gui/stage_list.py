@@ -248,11 +248,11 @@ class StageList(QWidget):
             row = _Row()
             star = "  ★" if stage.id == output else ""
             if isinstance(stage, FileStage):
-                row.title.setText(f"{n} · {stage.path.name}{star}")
-                row.detail.setText("File")
+                row.title.setText(f"{n} · {stage.title}{star}")
+                row.detail.setText("File" if stage.slot is None else f"Slot: {stage.slot}")
             else:
                 alg = algorithms.get(stage.algorithm)
-                name = alg.name if alg else f"⚠ {stage.algorithm}"
+                name = alg.name if alg else f"⚠ {stage.name or stage.algorithm} (missing)"
                 row.title.setText(f"{n} · {name}{star}")
                 row.detail.setText(_input_summary(pipeline, stage, alg))
             row.set_thumbnail(thumbs.get(stage.id), notes.get(stage.id, ""))

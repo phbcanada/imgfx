@@ -32,7 +32,10 @@ from imgfx.proxy import DEFAULT_MAX_LONG_SIDE, get_proxy
 
 log = logging.getLogger(__name__)
 
-PIPELINE_VERSION = 1
+# The pipeline document (see CLAUDE.md, "Pipeline files"): the same JSON is autosaved,
+# written to .imgfx files, used for templates and, later, render sidecars.
+PIPELINE_FORMAT = "imgfx-pipeline"
+PIPELINE_VERSION = 2  # 1: autosaves before pipeline files (no "format", no slots)
 # Algorithms renamed since pipelines were saved: old id -> (new id, old input index per new input).
 _RENAMED = {
     "over": ("composite", (1, 0)),  # Over(background, foreground) became Composite(foreground, background)
@@ -65,7 +68,14 @@ class NeedsRun(Exception):
 @dataclass(frozen=True)
 class FileStage:
     id: int
-    path: Path
+    path: Path | None                                 # None: an empty template slot
+    slot: str | None = None                           # a template's name for this file ("Photo")
+    hint: str = ""                                    # what the slot expects, shown while it is empty
+
+    @property
+    def title(self) -> str:
+        """The file name, or the slot's name while it is empty."""
+        return self.path.name if self.path is not None else f"{self.slot or 'File'} (empty)"
 
 
 @dataclass(frozen=True)
@@ -74,6 +84,7 @@ class AlgoStage:
     algorithm: str                                    # algorithm id (file stem)
     values: dict[str, Any] = field(default_factory=dict, hash=False)  # replaced, never mutated
     inputs: tuple[int | None, ...] = ()               # source stage id per input; None: not connected
+    name: str = field(default="", compare=False)      # NAME as saved, shown if the algorithm is missing
 
 
 Stage = FileStage | AlgoStage
@@ -247,11 +258,15 @@ class Pipeline:
     def set_values(self, stage_id: int, values: dict[str, Any]) -> None:
         self._replace(dataclasses.replace(self._algo(stage_id), values=dict(values)))
 
-    def set_path(self, stage_id: int, path: str | Path) -> None:
+    def set_path(self, stage_id: int, path: str | Path | None) -> None:
         s = self.stage(stage_id)
         if not isinstance(s, FileStage):
             raise PipelineError(f"stage {self.index(stage_id) + 1} is not a file")
-        self._replace(dataclasses.replace(s, path=Path(path)))
+        self._replace(dataclasses.replace(s, path=None if path is None else Path(path)))
+
+    def empty_slots(self) -> list[int]:
+        """File stages still waiting for a file (from a template), in order."""
+        return [s.id for s in self.stages if isinstance(s, FileStage) and s.path is None]
 
     def set_canvas_size(self, width: int, height: int) -> None:
         """The full-resolution canvas when there is no file stage (a file sets it otherwise)."""
@@ -264,22 +279,42 @@ class Pipeline:
             self.index(stage_id)  # must exist
         self.output = stage_id
 
-    def update_algorithms(self, algorithms: dict[str, Algorithm]) -> None:
-        """After a reload: keep each stage's values for parameters that still exist (re-coerced
-        to the new spec), add defaults for new ones, and fit the inputs to the new INPUTS."""
-        for s in list(self.stages):
-            if not isinstance(s, AlgoStage) or s.algorithm not in algorithms:
+    def update_algorithms(self, algorithms: dict[str, Algorithm]) -> list[str]:
+        """After loading or a reload: keep each stage's values for parameters that still exist
+        (re-coerced to the new spec), add defaults for new ones, and fit the inputs to the new
+        INPUTS. Stages whose algorithm is missing are left exactly as they are. Returns what
+        had to change, one message per change ("Stage 3 · Edges: ...")."""
+        notes = []
+        for i, s in enumerate(list(self.stages)):
+            if not isinstance(s, AlgoStage):
                 continue
-            alg = algorithms[s.algorithm]
+            alg = algorithms.get(s.algorithm)
+            where = f"Stage {i + 1} · {alg.name if alg else s.name or s.algorithm}"
+            if alg is None:
+                notes.append(f"{where}: algorithm {s.algorithm!r} is not loaded")
+                continue
             values = {}
             for name, spec in alg.params.items():
+                if name not in s.values:
+                    values[name] = spec.default
+                    notes.append(f"{where}: new parameter {name!r} set to its default {spec.default!r}")
+                    continue
+                old = s.values[name]
                 try:
-                    values[name] = spec.coerce(s.values[name]) if name in s.values else spec.default
+                    values[name] = spec.coerce(old)
                 except (ValueError, TypeError):
                     values[name] = spec.default
+                    notes.append(f"{where}: {name} = {old!r} is not valid, reset to {spec.default!r}")
+                    continue
+                if _jsonable({name: values[name]}) != _jsonable({name: old}):
+                    notes.append(f"{where}: {name} = {old!r} changed to {values[name]!r}")
+            notes += [f"{where}: unknown parameter {name!r} dropped" for name in s.values if name not in alg.params]
             n = len(alg.inputs)
+            if len(s.inputs) != n:
+                notes.append(f"{where}: had {len(s.inputs)} input(s), now takes {n}")
             inputs = (s.inputs + (None,) * n)[:n]
-            self._replace(dataclasses.replace(s, values=values, inputs=inputs))
+            self._replace(dataclasses.replace(s, values=values, inputs=inputs, name=alg.name))
+        return notes
 
     def _algo(self, stage_id: int) -> AlgoStage:
         s = self.stage(stage_id)
@@ -292,45 +327,76 @@ class Pipeline:
 
     # --- saving ---
 
-    def to_json(self) -> dict:
+    def to_json(self, algorithms: dict[str, Algorithm] | None = None) -> dict:
+        """The pipeline document. With `algorithms`, each algorithm stage also records the
+        algorithm's NAME and file hash (informational: the id is what is loaded)."""
         def one(s: Stage) -> dict:
             if isinstance(s, FileStage):
-                return {"id": s.id, "kind": "file", "path": str(s.path)}
-            return {"id": s.id, "kind": "algorithm", "algorithm": s.algorithm, "values": s.values, "inputs": list(s.inputs)}
-        return {"version": PIPELINE_VERSION, "stages": [one(s) for s in self.stages], "output": self.output,
-                "canvas": list(self.canvas_size)}
+                d = {"id": s.id, "kind": "file", "path": None if s.path is None else str(s.path)}
+                if s.slot is not None:
+                    d.update(slot=s.slot, hint=s.hint)
+                return d
+            d = {"id": s.id, "kind": "algorithm", "algorithm": s.algorithm}
+            alg = (algorithms or {}).get(s.algorithm)
+            if alg is not None:
+                d.update(name=alg.name, hash=alg.file_hash)
+            elif s.name:
+                d["name"] = s.name
+            d.update(values=_jsonable(s.values), inputs=list(s.inputs))
+            return d
+        return {"format": PIPELINE_FORMAT, "version": PIPELINE_VERSION, "canvas": list(self.canvas_size),
+                "output": self.output, "stages": [one(s) for s in self.stages]}
 
     @classmethod
     def from_json(cls, data: dict) -> Pipeline:
-        if data.get("version") != PIPELINE_VERSION:
-            raise PipelineError(f"unsupported pipeline version {data.get('version')!r}")
+        """A pipeline from its document (any version up to PIPELINE_VERSION). Values are
+        taken as saved; `update_algorithms` fits them to the loaded algorithms."""
+        if not isinstance(data, dict) or data.get("format", PIPELINE_FORMAT) != PIPELINE_FORMAT:
+            raise PipelineError("not an imgfx pipeline")
+        version = data.get("version")
+        if not isinstance(version, int) or version < 1:
+            raise PipelineError(f"unsupported pipeline version {version!r}")
+        if version > PIPELINE_VERSION:
+            raise PipelineError(f"the pipeline was saved by a newer imgfx (version {version})")
         p = cls()
         for d in data["stages"]:
             if d["kind"] == "file":
-                p.stages.append(FileStage(int(d["id"]), Path(d["path"])))
+                path = d.get("path")
+                slot = d.get("slot")
+                p.stages.append(FileStage(int(d["id"]), None if path is None else Path(path),
+                                          None if slot is None else str(slot), str(d.get("hint", ""))))
             elif d["kind"] == "algorithm":
                 algorithm = str(d["algorithm"])
                 inputs = tuple(None if i is None else int(i) for i in d.get("inputs", []))
                 if algorithm in _RENAMED:
                     algorithm, order = _RENAMED[algorithm]
                     inputs = tuple(inputs[i] if i < len(inputs) else None for i in order)
-                p.stages.append(AlgoStage(int(d["id"]), algorithm, dict(d.get("values", {})), inputs))
+                p.stages.append(AlgoStage(int(d["id"]), algorithm, dict(d.get("values", {})), inputs,
+                                          str(d.get("name", ""))))
             else:
                 raise PipelineError(f"unknown stage kind {d['kind']!r}")
+        if len({s.id for s in p.stages}) != len(p.stages):
+            raise PipelineError("two stages have the same id")
         if not _valid_order(p.stages):
             raise PipelineError("stages refer to later or missing stages")
-        p.output = data.get("output")
+        output = data.get("output")
+        p.output = output if any(s.id == output for s in p.stages) else None
         if "canvas" in data:
             p.set_canvas_size(*(int(v) for v in data["canvas"]))
         p._next_id = max((s.id for s in p.stages), default=0) + 1
         return p
 
-    def dumps(self) -> str:
-        return json.dumps(self.to_json(), indent=1)
+    def dumps(self, algorithms: dict[str, Algorithm] | None = None) -> str:
+        return json.dumps(self.to_json(algorithms), indent=1)
 
     @classmethod
     def loads(cls, text: str) -> Pipeline:
         return cls.from_json(json.loads(text))
+
+
+def _jsonable(values: dict[str, Any]) -> dict[str, Any]:
+    """Values as JSON writes them (colours are tuples in memory, lists in JSON)."""
+    return {k: list(v) if isinstance(v, tuple) else v for k, v in values.items()}
 
 
 def _valid_order(stages: list[Stage]) -> bool:
@@ -451,6 +517,11 @@ class Evaluator:
 
     def _file(self, stage: FileStage, scale: float | None, cached_only: bool) -> tuple[str, StageResult]:
         """A file's proxy: the canvas file's at `max_long_side` (scale None), others at `scale`."""
+        if stage.path is None:
+            if cached_only:
+                raise _NotCached()
+            hint = f" ({stage.hint})" if stage.hint else ""
+            raise StageError(stage.id, f"Slot {stage.slot or 'File'!r} is empty: choose a file{hint} with Replace File…")
         try:
             st = stage.path.stat()
         except OSError as e:

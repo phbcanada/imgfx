@@ -240,7 +240,8 @@ class MainWindow(QMainWindow):
         failed = len(results) - len(self.algorithms)
         log.info("Loaded %d algorithm(s)%s", len(self.algorithms), f", {failed} failed" if failed else "")
         self.evaluator.algorithms = self.algorithms
-        self.pipeline.update_algorithms(self.algorithms)
+        for note in self.pipeline.update_algorithms(self.algorithms):
+            log.debug(note)
         self.stage_list.set_algorithms(results)
         self._changed(structure=True)
 

@@ -80,15 +80,19 @@ class StagePanel(QWidget):
         stage = pipeline.stage(stage_id)
         n = pipeline.index(stage_id) + 1
         if isinstance(stage, FileStage):
-            self._title.setText(f"{n} · {stage.path.name}")
-            self._description.setText(f"{stage.path}\n{file_info}".strip())
+            self._title.setText(f"{n} · {stage.title}")
+            if stage.path is None:
+                hint = f" ({stage.hint})" if stage.hint else ""
+                self._description.setText(f"Choose a file for {stage.slot or 'this slot'}{hint} with Replace File….")
+            else:
+                self._description.setText(f"{stage.path}\n{file_info}".strip())
             self._params.build(None, {})
             self._replace.show()
             return
         alg = algorithms.get(stage.algorithm)
         if alg is None:
-            self._title.setText(f"{n} · {stage.algorithm}")
-            self._description.setText("This algorithm is not loaded: it is missing or broken (see the console).")
+            self._title.setText(f"{n} · {stage.name or stage.algorithm}")
+            self._description.setText(f"Algorithm {stage.algorithm!r} is not loaded: it is missing or broken (see the console).")
             self._params.build(None, {})
             return
         self._title.setText(f"{n} · {alg.name}")
@@ -139,6 +143,6 @@ class StagePanel(QWidget):
 
 def _stage_name(stage, algorithms) -> str:
     if isinstance(stage, FileStage):
-        return stage.path.name
+        return stage.title
     alg = algorithms.get(stage.algorithm)
-    return alg.name if alg else stage.algorithm
+    return alg.name if alg else stage.name or stage.algorithm
