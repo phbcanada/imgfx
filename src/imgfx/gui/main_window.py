@@ -479,6 +479,8 @@ class MainWindow(QMainWindow):
         if empty:
             log.info("%s: %s", self.pipeline.stage(empty[0]).slot or "File", path)
             self.pipeline.set_path(empty[0], path)
+            if len(empty) == 1:
+                self.statusBar().clearMessage()  # "Choose files for: ..."
             self._changed(structure=True, select=empty[0])
             return
         after = self._selected()
@@ -512,6 +514,8 @@ class MainWindow(QMainWindow):
         if path:
             self._last_dir = str(Path(path).parent)
             self.pipeline.set_path(sid, path)
+            if not self.pipeline.empty_slots():
+                self.statusBar().clearMessage()
             self._changed(structure=True)
 
     def add_algorithm(self, alg_id: str) -> None:
