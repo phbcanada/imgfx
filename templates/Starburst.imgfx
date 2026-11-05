@@ -24,9 +24,9 @@
    "name": "Radial Field",
    "values": {
     "direction": 0.0,
-    "amount": 250.0,
+    "amount": 2000.0,
     "profile": "grow",
-    "radius": 0.5,
+    "radius": 4.0,
     "center_x": 0.5,
     "center_y": 0.5,
     "rays": 90,

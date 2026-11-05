@@ -4,10 +4,13 @@ Direction turns every offset away from straight out of the centre: 0° points
 outwards (a burst), 180° inwards (an implosion), 90° counter-clockwise around the
 centre on screen and -90° clockwise (a vortex); angles in between give spirals.
 
-Profile sets the length at distance d from the centre, with R = Radius:
-  constant   Amount everywhere
-  grow       Amount × d / R: content moves in proportion to its distance, so with
-             Advect a burst is a true zoom and a vortex a rigid rotation
+Profile sets the length at distance d from the centre, with R = Radius (the
+effect's reach for every profile):
+  constant   Amount inside R and 0 outside: a disc that bursts or spins against a
+             still background, torn at its edge
+  grow       Amount × d / R inside R, Amount beyond: inside, content moves in
+             proportion to its distance, so with Advect a burst is a true zoom and
+             a vortex a rigid rotation; the largest Radius zooms the whole canvas
   fade       Amount at the centre, falling smoothly to 0 at R
 Rays break the field into that many wedges of random length (Ray contrast sets how
 much they differ, Seed picks them): with Smear this gives starbursts and light
@@ -62,12 +65,12 @@ def run(direction, amount, profile, radius, center_x, center_y, rays, ray_contra
     ux, uy = dx * inv, dy * inv  # unit vector out of the centre (0 at the centre itself)
 
     if profile == "grow":
-        length = np.float32(amount) * d / r_px
+        length = np.float32(amount) * np.minimum(d / r_px, 1)
     elif profile == "fade":
         t = np.clip(1 - d / r_px, 0, 1)
         length = np.float32(amount) * t * t * (3 - 2 * t)
     else:
-        length = np.full_like(d, amount)
+        length = np.where(d < r_px, np.float32(amount), np.float32(0))
     if rays > 0:
         length = length * _rays(np.arctan2(-dy, dx), rays, np.float32(ray_contrast), seed)
 

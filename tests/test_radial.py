@@ -49,7 +49,11 @@ def test_burst_points_out_and_vortex_turns_counter_clockwise(algs):
 
 def test_profiles(algs):
     grow = gen(algs["radial_field"], 200, 200, amount=40.0, radius=0.25)  # R = 50 px
-    assert np.hypot(*grow[100, 175]) == pytest.approx(40 * 75.5 / 50, rel=0.01)
+    assert np.hypot(*grow[100, 125]) == pytest.approx(40 * 25.5 / 50, rel=0.01)
+    assert np.hypot(*grow[100, 175]) == pytest.approx(40, rel=1e-4)  # held at Amount beyond Radius
+    const = gen(algs["radial_field"], 200, 200, profile="constant", amount=40.0, radius=0.25)
+    assert np.hypot(*const[100, 140]) == pytest.approx(40, rel=1e-4)
+    assert np.abs(const[100, 160]).max() == 0
     fade = gen(algs["radial_field"], 200, 200, profile="fade", amount=40.0, radius=0.25)
     assert np.hypot(*fade[100, 101]) == pytest.approx(40, rel=0.01)
     assert np.abs(fade[100, 160]).max() == 0
