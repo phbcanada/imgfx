@@ -49,14 +49,16 @@ def test_burst_points_out_and_vortex_turns_counter_clockwise(algs):
 
 def test_profiles(algs):
     grow = gen(algs["radial_field"], 200, 200, amount=40.0, radius=0.25)  # R = 50 px
-    assert np.hypot(*grow[100, 125]) == pytest.approx(40 * 25.5 / 50, rel=0.01)
-    assert np.hypot(*grow[100, 175]) == pytest.approx(40, rel=1e-4)  # held at Amount beyond Radius
+    assert np.hypot(*grow[100, 105]) == pytest.approx(40 * 5.5 / 50, rel=0.01)  # linear near the centre
+    assert np.hypot(*grow[100, 150]) == pytest.approx(40 * np.tanh(50.5 / 50), rel=1e-4)
+    assert 39 < np.hypot(*grow[0, 0]) < 40  # easing towards Amount far out
     const = gen(algs["radial_field"], 200, 200, profile="constant", amount=40.0, radius=0.25)
     assert np.hypot(*const[100, 140]) == pytest.approx(40, rel=1e-4)
     assert np.abs(const[100, 160]).max() == 0
     fade = gen(algs["radial_field"], 200, 200, profile="fade", amount=40.0, radius=0.25)
     assert np.hypot(*fade[100, 101]) == pytest.approx(40, rel=0.01)
-    assert np.abs(fade[100, 160]).max() == 0
+    assert np.hypot(*fade[100, 150]) == pytest.approx(40 * 2 ** -((50.5 / 50) ** 2), rel=1e-4)  # about half
+    assert 0 < np.hypot(*fade[0, 0]) < 40 / 16  # easing towards 0 beyond 2R
 
 
 def test_rays_vary_length_by_angle_only(algs):
@@ -91,7 +93,7 @@ def test_advect_one_step_through_a_uniform_field_is_displace(algs):
 def test_advect_through_a_vortex_rotates(algs):
     # A rigid rotation by 90° over the whole canvas: grow profile, length = d × π/2 / R.
     size = 101
-    r = 0.5
+    r = 4.0  # large, so tanh is linear to within 0.1 % over the canvas
     field = gen(algs["radial_field"], size, size, direction=90.0, profile="grow",
                 amount=float(np.pi / 2 * r * size), radius=r)
     img = smooth_image(size, size)
