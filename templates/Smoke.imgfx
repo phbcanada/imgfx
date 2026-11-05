@@ -1,0 +1,65 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Smoke",
+ "description": "The image stirred along curl noise like smoke or ink in water (Noise \u2192 Gradient Field along \u2192 Advect).",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": ""
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "noise",
+   "name": "Noise",
+   "values": {
+    "scale": 700.0,
+    "octaves": 4,
+    "roughness": 0.5,
+    "style": "smooth",
+    "contrast": 1.0,
+    "seed": 3
+   },
+   "inputs": []
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "gradient_field",
+   "name": "Gradient Field",
+   "values": {
+    "amount": 40.0,
+    "direction": "along",
+    "smooth": 6.0
+   },
+   "inputs": [
+    2
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "advect",
+   "name": "Advect",
+   "values": {
+    "amount": 4.0,
+    "steps": 48,
+    "edges": "mirror"
+   },
+   "inputs": [
+    1,
+    3
+   ]
+  }
+ ]
+}

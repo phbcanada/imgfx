@@ -1,0 +1,159 @@
+"""Radial Field, Advect and Polar Remap."""
+
+import numpy as np
+import pytest
+
+from imgfx import algorithms, warp
+from imgfx.pipeline import evaluate
+
+
+@pytest.fixture(scope="module")
+def algs():
+    found = {}
+    for name in ("radial_field", "advect", "polar", "displace"):
+        a = algorithms.load_file(algorithms.default_algorithms_dir() / f"{name}.py")
+        assert isinstance(a, algorithms.Algorithm), getattr(a, "message", a)
+        found[name] = a
+    return found
+
+
+def run(alg, inputs, scale=1.0, **values):
+    return evaluate(alg, inputs, values, scale)
+
+
+def gen(alg, width, height, at=1.0, **values):
+    return evaluate(alg, [], values, at, canvas=(width, height))
+
+
+def smooth_image(h, w, seed=0):
+    """Smooth rgb with structure in every direction, coarse enough to survive resampling."""
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+    rng = np.random.default_rng(seed)
+    chans = [0.5 + 0.4 * np.sin(x / rng.uniform(6, 12) + y / rng.uniform(6, 12) + c) for c in range(3)]
+    return np.stack(chans, -1).astype(np.float32)
+
+
+# Radial Field
+
+def test_burst_points_out_and_vortex_turns_counter_clockwise(algs):
+    out = gen(algs["radial_field"], 101, 101, profile="constant", amount=10.0)
+    assert out.shape == (101, 101, 2) and out.dtype == np.float32
+    np.testing.assert_allclose(out[50, 90], [10, 0], atol=0.2)   # right of centre: points right
+    np.testing.assert_allclose(out[10, 50], [0, -10], atol=0.2)  # above: points up
+    ccw = gen(algs["radial_field"], 101, 101, profile="constant", amount=10.0, direction=90.0)
+    np.testing.assert_allclose(ccw[50, 90], [0, -10], atol=0.2)  # right of centre: moves up
+    np.testing.assert_allclose(ccw[10, 50], [-10, 0], atol=0.2)  # above: moves left
+    inward = gen(algs["radial_field"], 101, 101, profile="constant", amount=10.0, direction=180.0)
+    np.testing.assert_allclose(inward, -out, atol=1e-4)
+
+
+def test_profiles(algs):
+    grow = gen(algs["radial_field"], 200, 200, amount=40.0, radius=0.25)  # R = 50 px
+    assert np.hypot(*grow[100, 175]) == pytest.approx(40 * 75.5 / 50, rel=0.01)
+    fade = gen(algs["radial_field"], 200, 200, profile="fade", amount=40.0, radius=0.25)
+    assert np.hypot(*fade[100, 101]) == pytest.approx(40, rel=0.01)
+    assert np.abs(fade[100, 160]).max() == 0
+
+
+def test_rays_vary_length_by_angle_only(algs):
+    out = gen(algs["radial_field"], 201, 201, profile="constant", amount=10.0, rays=12, ray_contrast=1.0)
+    length = np.hypot(out[..., 0], out[..., 1])
+    assert length.max() <= 10 + 1e-4 and length.min() < 3
+    # Along one ray from the centre (the middle row of an odd-sized canvas) the length stays the same.
+    assert np.ptp(length[100, 110:201]) < 1e-3
+    other = gen(algs["radial_field"], 201, 201, profile="constant", amount=10.0, rays=12, ray_contrast=1.0, seed=2)
+    assert not np.allclose(out, other)
+
+
+def test_radial_field_matches_across_scales(algs):
+    full = gen(algs["radial_field"], 400, 200, amount=60.0, direction=30.0, rays=8)
+    half = gen(algs["radial_field"], 200, 100, at=0.5, amount=60.0, direction=30.0, rays=8)
+    # Vectors are in pixels of their own array, so half-scale offsets are half as long.
+    np.testing.assert_allclose(half[50, 160], full[101, 321] / 2, rtol=0.05, atol=0.3)
+
+
+# Advect
+
+def test_advect_one_step_through_a_uniform_field_is_displace(algs):
+    img = smooth_image(40, 50)
+    field = np.zeros((40, 50, 2), np.float32)
+    field[..., 0], field[..., 1] = 3.5, -1.25
+    np.testing.assert_allclose(run(algs["advect"], [img, field], steps=1),
+                               run(algs["displace"], [img, field]), atol=1e-5)
+    np.testing.assert_allclose(run(algs["advect"], [img, field], steps=20),
+                               run(algs["displace"], [img, field]), atol=1e-4)
+
+
+def test_advect_through_a_vortex_rotates(algs):
+    # A rigid rotation by 90° over the whole canvas: grow profile, length = d × π/2 / R.
+    size = 101
+    r = 0.5
+    field = gen(algs["radial_field"], size, size, direction=90.0, profile="grow",
+                amount=float(np.pi / 2 * r * size), radius=r)
+    img = smooth_image(size, size)
+    out = run(algs["advect"], [img, field], steps=64)
+    # Content turns counter-clockwise on screen: the pixel above the centre now shows
+    # what was to its right.
+    expected = np.rot90(img, k=1)  # rot90 turns the array counter-clockwise as displayed
+    inner = (slice(30, 71), slice(30, 71))
+    np.testing.assert_allclose(out[inner], expected[inner], atol=0.03)
+    # A single straight jump does not rotate.
+    jump = run(algs["displace"], [img, field])
+    assert np.abs(jump[inner] - expected[inner]).max() > 0.1
+
+
+def test_advect_accepts_masks_and_keeps_alpha_with_colour(algs):
+    field = gen(algs["radial_field"], 60, 60, amount=8.0, direction=90.0, profile="fade")
+    mask = smooth_image(60, 60)[..., 0]
+    assert run(algs["advect"], [mask, field]).shape == (60, 60)
+    rgba = np.zeros((60, 60, 4), np.float32)
+    rgba[20:40, 20:40] = [0.3, 0.2, 0.1, 0.5]  # premultiplied: colour never exceeds alpha
+    out = run(algs["advect"], [rgba, field])
+    assert (out[..., :3] <= out[..., 3:] + 1e-6).all()
+
+
+# Polar Remap
+
+def test_to_polar_then_from_polar_gives_back_the_image(algs):
+    img = smooth_image(120, 120)
+    strip = run(algs["polar"], [img], mode="to polar", radius=0.7071, rotate=20.0)
+    back = run(algs["polar"], [strip], mode="from polar", radius=0.7071, rotate=20.0)
+    y, x = np.mgrid[0:120, 0:120]
+    inside = np.hypot(x + 0.5 - 60, y + 0.5 - 60) < 50
+    inside &= np.hypot(x + 0.5 - 60, y + 0.5 - 60) > 5  # the centre is stretched over the top row
+    assert np.abs(back - img)[inside].max() < 0.05
+
+
+def test_to_polar_layout(algs):
+    # An image that is 1 right of the centre and 0 elsewhere shows up at angle 0 and
+    # 360°: the strip's left and right edges.
+    img = np.zeros((100, 100), np.float32)
+    img[45:55, 60:100] = 1
+    strip = run(algs["polar"], [img], mode="to polar", radius=0.7071)
+    assert strip[70, 0] > 0.9 and strip[70, -1] > 0.9 and strip[70, 50] == 0
+    # A quarter of the way across is straight up.
+    img2 = np.zeros((100, 100), np.float32)
+    img2[0:40, 45:55] = 1
+    assert run(algs["polar"], [img2], mode="to polar", radius=0.7071)[70, 25] > 0.9
+
+
+def test_from_polar_makes_rays_from_columns_and_rings_from_rows(algs):
+    cols = np.zeros((101, 101), np.float32)
+    cols[:, ::10] = 1
+    rays = run(algs["polar"], [cols], mode="from polar", radius=0.7071)
+    y, x = np.mgrid[0:101, 0:101] + 0.5
+    ring = np.abs(np.hypot(x - 50.5, y - 50.5) - 30) < 1
+    # Along a circle the value changes; along a ray (the middle row) it doesn't.
+    assert np.ptp(rays[ring]) > 0.5
+    assert np.ptp(rays[50, 55:101]) < 1e-3
+    rows = np.zeros((101, 101), np.float32)
+    rows[::10] = 1
+    rings = run(algs["polar"], [rows], mode="from polar", radius=0.7071)
+    # Rings are the same all round: a quarter turn changes nothing.
+    np.testing.assert_allclose(rings, np.rot90(rings), atol=0.02)
+    assert np.ptp(rings[50, 55:101]) >= 0.5
+    # With 4 repeats the pattern repeats every quarter turn; with 1 it does not.
+    quad = run(algs["polar"], [smooth_image(101, 101)[..., 0]], mode="from polar", repeats=4)
+    np.testing.assert_allclose(quad, np.rot90(quad), atol=0.02)
+    once = run(algs["polar"], [smooth_image(101, 101)[..., 0]], mode="from polar")
+    assert np.abs(once - np.rot90(once)).max() > 0.2

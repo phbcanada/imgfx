@@ -1,0 +1,56 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Starburst",
+ "description": "A zoom burst broken into rays of light streaking out of the centre (Radial Field \u2192 Smear).",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": ""
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "radial_field",
+   "name": "Radial Field",
+   "values": {
+    "direction": 0.0,
+    "amount": 250.0,
+    "profile": "grow",
+    "radius": 0.5,
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "rays": 90,
+    "ray_contrast": 0.9,
+    "seed": 1
+   },
+   "inputs": []
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "smear",
+   "name": "Smear",
+   "values": {
+    "amount": 1.0,
+    "samples": 48,
+    "shape": "trail",
+    "falloff": "linear",
+    "edges": "clamp"
+   },
+   "inputs": [
+    1,
+    2
+   ]
+  }
+ ]
+}

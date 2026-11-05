@@ -1,0 +1,98 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Radial Sort",
+ "description": "Pixel sorting along rays out of the centre, in the mid-tones (Polar Remap \u2192 Pixel Sort \u2192 Polar Remap back).",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": ""
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "polar",
+   "name": "Polar Remap",
+   "values": {
+    "mode": "to polar",
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "radius": 1.0,
+    "rotate": 0.0,
+    "repeats": 1,
+    "edges": "clamp"
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "range_mask",
+   "name": "Range Mask",
+   "values": {
+    "lightness_min": 0.3,
+    "lightness_max": 0.8,
+    "lightness_soft": 0.1,
+    "chroma_min": 0.0,
+    "chroma_max": 0.4,
+    "chroma_soft": 0.02,
+    "hue": 30.0,
+    "hue_width": 360.0,
+    "hue_soft": 20.0,
+    "smooth": 0.0,
+    "invert": false
+   },
+   "inputs": [
+    2
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "pixel_sort",
+   "name": "Pixel Sort",
+   "values": {
+    "angle": -90.0,
+    "key": "lightness",
+    "order": "ascending",
+    "threshold": 0.5,
+    "max_length": 0.0,
+    "min_length": 0.0,
+    "seed": 1
+   },
+   "inputs": [
+    2,
+    3
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "polar",
+   "name": "Polar Remap",
+   "values": {
+    "mode": "from polar",
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "radius": 1.0,
+    "rotate": 0.0,
+    "repeats": 1,
+    "edges": "clamp"
+   },
+   "inputs": [
+    4
+   ]
+  }
+ ]
+}
