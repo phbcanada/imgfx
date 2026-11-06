@@ -8,12 +8,14 @@ Profile sets the length at distance d from the centre, with R = Radius (the
 effect's reach for every profile):
   constant   Amount inside R and 0 outside: a disc that bursts or spins against a
              still background, torn at its edge
-  grow       Amount × tanh(d / R): near the centre about Amount × d / R, so content
-             moves in proportion to its distance (with Advect a burst is a zoom and
-             a vortex a rigid rotation), easing towards Amount further out (76 %
-             at R, 96 % at 2R); the largest Radius zooms the whole canvas
-  fade       Amount × 2^-(d / R)²: Amount at the centre, half at R, easing
-             towards 0 further out (1/16 at 2R)
+  grow       Amount × knee(d / R): rising in a straight line from 0 at the centre,
+             so content moves in proportion to its distance (with Advect a burst
+             is a zoom and a vortex a rigid rotation), then rounding off towards
+             Amount around R; the largest Radius zooms the whole canvas
+  fade       Amount × (1 - knee(d / R)): falling in a straight line from Amount at
+             the centre, then rounding off towards 0 around R
+where knee(x) = x / (1 + x⁴)^¼ is within 2 % of x up to x = 0.5, 0.84 at 1,
+0.96 at 1.5, and approaches 1 without a corner.
 Rays break the field into that many wedges of random length (Ray contrast sets how
 much they differ, Seed picks them): with Smear this gives starbursts and light
 streaks, with Displace a jagged explosion. Use it with Advect, Smear or Displace.
@@ -66,10 +68,10 @@ def run(direction, amount, profile, radius, center_x, center_y, rays, ray_contra
     inv = np.divide(1, d, out=np.zeros_like(d), where=d > 0)
     ux, uy = dx * inv, dy * inv  # unit vector out of the centre (0 at the centre itself)
 
-    if profile == "grow":
-        length = np.float32(amount) * np.tanh(d / r_px)
-    elif profile == "fade":
-        length = np.float32(amount) * np.exp2(-np.square(d / r_px))
+    if profile in ("grow", "fade"):
+        x = d / r_px
+        knee = x / np.sqrt(np.sqrt(1 + np.square(np.square(x))))
+        length = np.float32(amount) * (knee if profile == "grow" else 1 - knee)
     else:
         length = np.where(d < r_px, np.float32(amount), np.float32(0))
     if rays > 0:

@@ -50,15 +50,17 @@ def test_burst_points_out_and_vortex_turns_counter_clockwise(algs):
 def test_profiles(algs):
     grow = gen(algs["radial_field"], 200, 200, amount=40.0, radius=0.25)  # R = 50 px
     assert np.hypot(*grow[100, 105]) == pytest.approx(40 * 5.5 / 50, rel=0.01)  # linear near the centre
-    assert np.hypot(*grow[100, 150]) == pytest.approx(40 * np.tanh(50.5 / 50), rel=1e-4)
-    assert 39 < np.hypot(*grow[0, 0]) < 40  # easing towards Amount far out
+    assert np.hypot(*grow[100, 120]) == pytest.approx(40 * 20.5 / 50, rel=0.01)  # still linear at 0.4 R
+    assert np.hypot(*grow[100, 150]) == pytest.approx(40 * 0.84, rel=0.01)  # rounding off at R
+    assert 39.5 < np.hypot(*grow[0, 0]) < 40  # easing towards Amount far out
     const = gen(algs["radial_field"], 200, 200, profile="constant", amount=40.0, radius=0.25)
     assert np.hypot(*const[100, 140]) == pytest.approx(40, rel=1e-4)
     assert np.abs(const[100, 160]).max() == 0
     fade = gen(algs["radial_field"], 200, 200, profile="fade", amount=40.0, radius=0.25)
-    assert np.hypot(*fade[100, 101]) == pytest.approx(40, rel=0.01)
-    assert np.hypot(*fade[100, 150]) == pytest.approx(40 * 2 ** -((50.5 / 50) ** 2), rel=1e-4)  # about half
-    assert 0 < np.hypot(*fade[0, 0]) < 40 / 16  # easing towards 0 beyond 2R
+    assert np.hypot(*fade[100, 101]) == pytest.approx(40 * (1 - np.hypot(1.5, 0.5) / 50), rel=0.01)
+    assert np.hypot(*fade[100, 120]) == pytest.approx(40 * (1 - 20.5 / 50), rel=0.01)  # linear fall
+    assert np.hypot(*fade[100, 150]) == pytest.approx(40 * (1 - 1.01 / (1 + 1.01 ** 4) ** 0.25), rel=0.01)
+    assert 0 < np.hypot(*fade[0, 0]) < 40 * 0.01  # easing towards 0 beyond 2R
 
 
 def test_rays_vary_length_by_angle_only(algs):
