@@ -167,7 +167,7 @@ def test_swirl_field_is_zero_without_twirl_or_pinch_or_features(algs):
     m = square_mask(51, 5)
     assert not run(algs["swirl_field"], [m], twirl=0.0, pinch=0.0).any()
     assert not run(algs["swirl_field"], [np.zeros((20, 20), np.float32)]).any()
-    assert not run(algs["swirl_field"], [m], min_size=30.0).any()  # the square is 11 px: too small
+    assert not run(algs["swirl_field"], [m], min_size=100 * 30 / 51).any()  # 30 px; the square is 11 px: too small
 
 
 def test_swirl_field_turns_content_counter_clockwise_exactly(algs):

@@ -24,7 +24,7 @@
    "name": "Edge Flow",
    "values": {
     "direction": "along",
-    "amount": 100.0,
+    "amount": 2.5,
     "blur": 6.0,
     "smooth": 24.0,
     "strength": 12.0

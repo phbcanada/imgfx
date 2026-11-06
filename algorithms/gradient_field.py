@@ -4,7 +4,8 @@ Each offset points uphill ("uphill"), downhill ("downhill") or along the contour
 ("along", uphill turned 90° counter-clockwise on screen). Its length is Amount times
 the local steepness relative to the field's steep parts (the 99th percentile of the
 slope), capped at 1: steepness is a ratio, so the field looks the same at proxy and
-full resolution, and Amount (a spatial parameter) is the longest offset in pixels.
+full resolution. Amount is the longest offset, as a percentage of the canvas's long
+side (1 % is 40 px on a 4000 px image), so it means the same on any image size.
 """
 
 import numpy as np
@@ -16,8 +17,8 @@ DESCRIPTION = "Offsets along the slope of a scalar field (or along its contours)
 INPUTS = {"field": "scalar"}
 OUTPUT = "vector"
 PARAMS = {
-    "amount":    {"type": "float", "default": 30.0, "min": 0.0, "max": 1000.0, "step": 1.0, "spatial": True,
-                  "label": "Amount (px)"},
+    "amount":    {"type": "float", "default": 1.0, "min": 0.0, "max": 25.0, "step": 0.05,
+                  "label": "Amount (% of long side)"},
     "direction": {"type": "enum", "default": "uphill", "options": ["uphill", "downhill", "along"]},
     "smooth":    {"type": "float", "default": 2.0, "min": 0.0, "max": 200.0, "step": 0.5, "spatial": True,
                   "label": "Smooth (px)"},
@@ -33,7 +34,8 @@ def run(field, amount, direction, smooth, ctx):
     if top <= 0:
         return out
     # Unit direction times relative steepness, capped at 1.
-    k = np.minimum(length / top, 1) / np.maximum(length, 1e-12) * np.float32(amount)
+    longest = np.float32(amount / 100 * max(ctx.width, ctx.height))
+    k = np.minimum(length / top, 1) / np.maximum(length, 1e-12) * longest
     if direction == "downhill":
         k = -k
     if direction == "along":

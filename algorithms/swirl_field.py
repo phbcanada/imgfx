@@ -14,7 +14,7 @@ large twirls are true rotations rather than one small step.
 
 Resolution: centres and radii scale with the image and Reach is a multiple of the
 feature's own radius, so proxy and full render twirl the same. Features smaller than
-Min size across (spatial) are left out; ones close to that size may come and go
+Min size across (a percentage of the canvas's long side) are left out; ones close to that size may come and go
 between proxy and full render. Only the Max features largest are used.
 """
 
@@ -35,8 +35,8 @@ PARAMS = {
                      "label": "Reach (× radius)"},
     "falloff":      {"type": "enum", "default": "smooth", "options": ["smooth", "linear", "none"]},
     "threshold":    {"type": "float", "default": 0.5, "min": 0.0, "max": 1.0, "step": 0.01},
-    "min_size":     {"type": "float", "default": 10.0, "min": 0.0, "max": 2000.0, "step": 1.0, "spatial": True,
-                     "label": "Min size (px)"},
+    "min_size":     {"type": "float", "default": 0.25, "min": 0.0, "max": 100.0, "step": 0.05,
+                     "label": "Min size (% of long side)"},
     "max_features": {"type": "int", "default": 32, "min": 1, "max": 1000},
 }
 
@@ -62,7 +62,7 @@ def run(features, twirl, pinch, reach, falloff, threshold, min_size, max_feature
         return out
     area, cx, cy = label_geometry(ids)
     radius = np.sqrt(area / np.pi)
-    keep = np.flatnonzero((area > 0) & (2 * radius >= min_size))
+    keep = np.flatnonzero((area > 0) & (2 * radius >= min_size / 100 * max(w, h)))
     keep = keep[keep != 0]
     keep = keep[np.argsort(-area[keep], kind="stable")][:max_features]
 

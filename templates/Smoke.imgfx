@@ -38,7 +38,7 @@
    "algorithm": "gradient_field",
    "name": "Gradient Field",
    "values": {
-    "amount": 40.0,
+    "amount": 1.0,
     "direction": "along",
     "smooth": 6.0
    },

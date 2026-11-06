@@ -59,7 +59,7 @@
     "reach": 1.0,
     "falloff": "smooth",
     "threshold": 0.5,
-    "min_size": 10.0,
+    "min_size": 0.25,
     "max_features": 32
    },
    "inputs": [

@@ -74,10 +74,10 @@ def test_distance_of_an_empty_mask_is_far_everywhere(algs):
 
 def test_gradient_field_on_a_ramp(algs):
     ramp = np.tile(np.linspace(0, 1, 64, dtype=np.float32), (32, 1))
-    up = run(algs["gradient_field"], [ramp], amount=10.0, smooth=0.0)
+    up = run(algs["gradient_field"], [ramp], amount=100 * 10 / 64, smooth=0.0)  # 10 px
     np.testing.assert_allclose(up[5:-5, 5:-5, 0], 10.0, rtol=1e-3)
     np.testing.assert_allclose(up[5:-5, 5:-5, 1], 0.0, atol=1e-4)
-    along = run(algs["gradient_field"], [ramp], amount=10.0, smooth=0.0, direction="along")
+    along = run(algs["gradient_field"], [ramp], amount=100 * 10 / 64, smooth=0.0, direction="along")
     np.testing.assert_allclose(along[5:-5, 5:-5, 1], -10.0, rtol=1e-3)
     flat = run(algs["gradient_field"], [np.zeros((8, 8), np.float32)])
     assert not flat.any()
@@ -120,7 +120,7 @@ def test_the_slice_looks_the_same_at_proxy_and_full_resolution(algs):
     full = disc_image(400)
     half = fields.resize(full, 200, 200)
     params = {"edges": {"blur": 4.0}, "distance": {"range": 60.0, "threshold": 0.3},
-              "gradient_field": {"amount": 20.0, "smooth": 4.0}, "displace": {}}
+              "gradient_field": {"amount": 5.0, "smooth": 4.0}, "displace": {}}
 
     def chain(img, scale):
         e = run(algs["edges"], [img], scale, **params["edges"])

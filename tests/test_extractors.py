@@ -80,18 +80,18 @@ def test_range_mask_chroma_alpha_and_invert(algs):
 # --- Edge Flow -----------------------------------------------------------------------
 
 def test_edge_flow_runs_along_edges(algs):
-    out = run(algs["edge_flow"], [step_image()], amount=10.0)
+    out = run(algs["edge_flow"], [step_image()], amount=5.0)
     at_edge = out[60:140, 100]
     assert np.abs(at_edge[:, 0]).max() < 0.5 and at_edge[:, 1].min() > 5  # vertical edge: points down
     assert np.abs(out[:, :50]).max() < 0.1  # flat: no flow
-    across = run(algs["edge_flow"], [step_image()], amount=10.0, direction="across")
+    across = run(algs["edge_flow"], [step_image()], amount=5.0, direction="across")
     assert across[100, 100, 0] > 5 and abs(across[100, 100, 1]) < 0.5
-    horiz = run(algs["edge_flow"], [step_image(vertical=False)], amount=10.0)
+    horiz = run(algs["edge_flow"], [step_image(vertical=False)], amount=5.0)
     assert horiz[100, 100, 0] > 5  # horizontal edge: points right
 
 
 def test_edge_flow_proxy_matches_full_resolution(algs):
-    values = {"amount": 20.0, "blur": 4.0, "smooth": 12.0}
+    values = {"amount": 5.0, "blur": 4.0, "smooth": 12.0}
     y, x = np.mgrid[0:400, 0:400].astype(np.float32)
     img = np.repeat((0.3 + 0.3 * (np.hypot(x - 200, y - 200) < 120))[..., None], 3, axis=2).astype(np.float32)
     full = run(algs["edge_flow"], [img], 1.0, **values)
