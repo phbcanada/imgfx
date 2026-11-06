@@ -24,7 +24,7 @@
    "name": "Radial Field",
    "values": {
     "direction": 100.0,
-    "amount": 900.0,
+    "strength": 0.8,
     "profile": "fade",
     "radius": 0.44,
     "center_x": 0.5,
