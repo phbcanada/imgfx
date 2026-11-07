@@ -71,6 +71,7 @@ class FileStage:
     path: Path | None                                 # None: an empty template slot
     slot: str | None = None                           # a template's name for this file ("Photo")
     hint: str = ""                                    # what the slot expects, shown while it is empty
+    enabled: bool = True                              # disabled: nothing to pass through (users fail)
 
     @property
     def title(self) -> str:
@@ -85,6 +86,7 @@ class AlgoStage:
     values: dict[str, Any] = field(default_factory=dict, hash=False)  # replaced, never mutated
     inputs: tuple[int | None, ...] = ()               # source stage id per input; None: not connected
     name: str = field(default="", compare=False)      # NAME as saved, shown if the algorithm is missing
+    enabled: bool = True                              # disabled: passes its first input through
 
 
 Stage = FileStage | AlgoStage
@@ -147,6 +149,8 @@ class Pipeline:
         s = self.stage(stage_id)
         if isinstance(s, FileStage):
             return "image"
+        if not s.enabled:
+            return self.produces(s.inputs[0], algorithms) if s.inputs and s.inputs[0] is not None else "unknown"
         alg = algorithms.get(s.algorithm)
         if alg is None:
             return "unknown"
@@ -297,6 +301,12 @@ class Pipeline:
     def set_values(self, stage_id: int, values: dict[str, Any]) -> None:
         self._replace(dataclasses.replace(self._algo(stage_id), values=dict(values)))
 
+    def set_enabled(self, stage_id: int, enabled: bool) -> None:
+        """Enable or disable a stage. A disabled algorithm stage passes its first input
+        through unchanged (a bypass); a disabled file or generator has nothing to pass, so
+        the stages that use it fail with an error naming it."""
+        self._replace(dataclasses.replace(self.stage(stage_id), enabled=bool(enabled)))
+
     def set_path(self, stage_id: int, path: str | Path | None) -> None:
         s = self.stage(stage_id)
         if not isinstance(s, FileStage):
@@ -374,6 +384,8 @@ class Pipeline:
                 d = {"id": s.id, "kind": "file", "path": None if s.path is None else str(s.path)}
                 if s.slot is not None:
                     d.update(slot=s.slot, hint=s.hint)
+                if not s.enabled:
+                    d["enabled"] = False
                 return d
             d = {"id": s.id, "kind": "algorithm", "algorithm": s.algorithm}
             alg = (algorithms or {}).get(s.algorithm)
@@ -382,6 +394,8 @@ class Pipeline:
             elif s.name:
                 d["name"] = s.name
             d.update(values=_jsonable(s.values), inputs=list(s.inputs))
+            if not s.enabled:
+                d["enabled"] = False
             return d
         return {"format": PIPELINE_FORMAT, "version": PIPELINE_VERSION, "canvas": list(self.canvas_size),
                 "output": self.output, "stages": [one(s) for s in self.stages]}
@@ -403,7 +417,8 @@ class Pipeline:
                 path = d.get("path")
                 slot = d.get("slot")
                 p.stages.append(FileStage(int(d["id"]), None if path is None else Path(path),
-                                          None if slot is None else str(slot), str(d.get("hint", ""))))
+                                          None if slot is None else str(slot), str(d.get("hint", "")),
+                                          bool(d.get("enabled", True))))
             elif d["kind"] == "algorithm":
                 algorithm = str(d["algorithm"])
                 inputs = tuple(None if i is None else int(i) for i in d.get("inputs", []))
@@ -411,7 +426,7 @@ class Pipeline:
                     algorithm, order = _RENAMED[algorithm]
                     inputs = tuple(inputs[i] if i < len(inputs) else None for i in order)
                 p.stages.append(AlgoStage(int(d["id"]), algorithm, dict(d.get("values", {})), inputs,
-                                          str(d.get("name", ""))))
+                                          str(d.get("name", "")), bool(d.get("enabled", True))))
             else:
                 raise PipelineError(f"unknown stage kind {d['kind']!r}")
         if len({s.id for s in p.stages}) != len(p.stages):
@@ -586,13 +601,19 @@ class Evaluator:
         if stage_id in memo:
             return memo[stage_id]
         stage = snap.stage(stage_id)
+        if not stage.enabled:
+            # Bypass: the first input's result under its own key, so toggling never re-runs.
+            memo[stage_id] = self._eval(snap, bypass_source(snap, stage), canvas, run, memo, cached_only)
+            return memo[stage_id]
         if isinstance(stage, FileStage):
             is_canvas = stage.id == snap.canvas_file().id
             memo[stage_id] = self._file(stage, None if is_canvas else canvas.scale, cached_only)
             return memo[stage_id]
 
         alg = stage_algorithm(stage, self.algorithms)
-        inputs = [self._eval(snap, src, canvas, run, memo, cached_only) for src in stage_inputs(stage, alg)]
+        sources = stage_inputs(stage, alg)
+        inputs = [self._eval(snap, src, canvas, run, memo, cached_only) for src in sources]
+        check_bypassed_inputs(snap, stage, alg, sources, [r for _, r in inputs])
         key = _key("algo", alg.id, alg.file_hash, sorted(stage.values.items(), key=lambda kv: kv[0]),
                    canvas.scale, canvas.width, canvas.height, [k for k, _ in inputs])
         hit = self.cache.get(key)
@@ -623,6 +644,26 @@ def stage_inputs(stage: AlgoStage, alg: Algorithm) -> list[int]:
             raise StageError(stage.id, f"{alg.name}: input {name!r} is not connected")
         out.append(src)
     return out
+
+
+def bypass_source(snap: Snapshot, stage: Stage) -> int:
+    """The stage a disabled stage passes through (its first input), or StageError."""
+    if isinstance(stage, AlgoStage) and stage.inputs and stage.inputs[0] is not None:
+        return stage.inputs[0]
+    if isinstance(stage, AlgoStage) and stage.inputs:
+        raise StageError(stage.id, "The stage is disabled and its first input is not connected")
+    raise StageError(stage.id, "The stage is disabled and has no input to pass through")
+
+
+def check_bypassed_inputs(snap: Snapshot, stage: AlgoStage, alg: Algorithm, sources: list[int],
+                          inputs: list[StageResult]) -> None:
+    """StageError naming the disabled stage when one passes through a type an input doesn't take."""
+    for name, declared, src, r in zip(alg.inputs, alg.types, sources, inputs):
+        if not snap.stage(src).enabled:
+            actual = fields.data_type(r.array)
+            if not fields.accepts(declared, actual):
+                raise StageError(stage.id, f"{alg.name}: input {name!r} expects {declared}, but disabled "
+                                           f"stage {snap.index(src) + 1} passes {actual} through")
 
 
 def run_stage(stage: AlgoStage, alg: Algorithm, inputs: list[StageResult], canvas: Canvas) -> StageResult:

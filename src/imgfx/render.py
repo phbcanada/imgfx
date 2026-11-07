@@ -42,8 +42,8 @@ from imgfx import document, io
 from imgfx.algorithms import Algorithm, default_algorithms_dir, discover
 from imgfx.document import Document
 from imgfx.graph import (
-    AlgoStage, Canvas, FileStage, Pipeline, PipelineError, Snapshot, StageError, StageResult, run_stage, stage_algorithm,
-    stage_inputs,
+    AlgoStage, Canvas, FileStage, Pipeline, PipelineError, Snapshot, Stage, StageError, StageResult, bypass_source,
+    check_bypassed_inputs, run_stage, stage_algorithm, stage_inputs,
 )
 
 log = logging.getLogger(__name__)
@@ -75,12 +75,20 @@ def stage_label(snap: Snapshot, stage_id: int, algorithms: dict[str, Algorithm])
     return f"Stage {snap.index(stage_id) + 1} · {name}"
 
 
+def _sources(s: Stage) -> list[int]:
+    """The stages a stage reads: a disabled one only its first input (the bypass)."""
+    if not isinstance(s, AlgoStage):
+        return []
+    inputs = s.inputs if s.enabled else s.inputs[:1]
+    return [i for i in inputs if i is not None]
+
+
 def needed_stages(snap: Snapshot, stage_id: int) -> list[int]:
     """The stages `stage_id` depends on (itself included), in evaluation order."""
     needed = {stage_id}
     for s in reversed(snap.stages):
-        if s.id in needed and isinstance(s, AlgoStage):
-            needed.update(i for i in s.inputs if i is not None)
+        if s.id in needed:
+            needed.update(_sources(s))
     return [s.id for s in snap.stages if s.id in needed]
 
 
@@ -92,6 +100,12 @@ def check_renderable(snap: Snapshot, algorithms: dict[str, Algorithm]) -> list[s
     for sid in needed_stages(snap, snap.output):
         s = snap.stage(sid)
         where = stage_label(snap, sid, algorithms)
+        if not s.enabled:
+            try:
+                bypass_source(snap, s)
+            except StageError as e:
+                problems.append(f"{where}: {str(e)[0].lower()}{str(e)[1:]}")
+            continue
         if isinstance(s, FileStage):
             if s.path is None:
                 problems.append(f"{where}: the slot is empty")
@@ -122,6 +136,7 @@ def render_snapshot(
     if stage_id is None:
         raise StageError(0, "The pipeline has no stages")
     order = needed_stages(snap, stage_id)
+    needed = set(order)
     first = snap.canvas_file()
     if first is not None:
         # The canvas file sets the canvas size, so it loads first (it has no inputs), even
@@ -130,10 +145,8 @@ def render_snapshot(
     # How many later stages still need each result; a result is dropped at zero.
     uses = dict.fromkeys(order, 0)
     for sid in order:
-        s = snap.stage(sid)
-        if isinstance(s, AlgoStage):
-            for src in {i for i in s.inputs if i is not None}:
-                uses[src] += 1
+        for src in set(_sources(snap.stage(sid))):
+            uses[src] += 1
     results: dict[int, StageResult] = {}
     canvas = _canvas(snap)
 
@@ -145,15 +158,21 @@ def render_snapshot(
             progress(done, len(order), label)
         log.info("%s …", label)
         s = snap.stage(sid)
-        if isinstance(s, FileStage):
+        if isinstance(s, FileStage) and (s.enabled or sid not in needed):
+            # (a disabled canvas file still sets the canvas)
             result = _load(s)
             if first is not None and s.id == first.id:
                 h, w = result.array.shape[:2]
                 canvas = Canvas(w, h, 1.0, w, h)
         else:
-            alg = stage_algorithm(s, algorithms)
-            sources = stage_inputs(s, alg)
-            result = run_stage(s, alg, [results[i] for i in sources], canvas)
+            if not s.enabled:
+                sources = [bypass_source(snap, s)]
+                result = results[sources[0]]
+            else:
+                alg = stage_algorithm(s, algorithms)
+                sources = stage_inputs(s, alg)
+                check_bypassed_inputs(snap, s, alg, sources, [results[i] for i in sources])
+                result = run_stage(s, alg, [results[i] for i in sources], canvas)
             for src in set(sources):
                 uses[src] -= 1
                 if uses[src] == 0 and src != stage_id:

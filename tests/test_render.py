@@ -278,3 +278,36 @@ def test_sidecar_records_models_used_during_the_render(monkeypatch):
     start = ml.requests()
     ml._requested.append("birefnet-lite")
     assert ml.requested_since(start) == ["birefnet-lite"]
+
+
+def test_render_bypasses_disabled_stages(big_photo):
+    found, counts = algos()
+    p = Pipeline()
+    f = p.add_file(big_photo)
+    g1 = p.add_algorithm(found["gain"], found)
+    g2 = p.add_algorithm(found["gain"], found)
+    p.set_enabled(g2, False)
+    assert render.needed_stages(p.snapshot(), g2) == [f, g1, g2]
+    r = render.render_snapshot(p.snapshot(), found)
+    assert counts["gain"].calls == 1
+    np.testing.assert_allclose(r.result.array.max(), 2.0, atol=1e-6)
+
+
+def test_a_disabled_stage_needs_only_its_first_input(big_photo):
+    p, found, counts, (f, e, u) = chain(big_photo)
+    p.set_enabled(u, False)
+    assert render.needed_stages(p.snapshot(), u) == [f, u]
+    render.render_snapshot(p.snapshot(), found)
+    assert counts["edges"].calls == 0 and counts["push"].calls == 0
+
+
+def test_check_renderable_lists_disabled_stages_with_nothing_to_pass(big_photo):
+    found, _ = algos()
+    p = Pipeline()
+    f = p.add_file(big_photo)
+    p.add_algorithm(found["gain"], found)
+    p.set_enabled(f, False)
+    assert render.check_renderable(p.snapshot(), found) == [
+        "Stage 1 · photo.png: the stage is disabled and has no input to pass through"]
+    with pytest.raises(StageError, match="no input to pass through"):
+        render.render_snapshot(p.snapshot(), found)

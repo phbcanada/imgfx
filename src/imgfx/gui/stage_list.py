@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
-    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton, QSizePolicy, QToolButton,
+    QGraphicsOpacityEffect, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton, QSizePolicy, QToolButton,
     QVBoxLayout, QWidget,
 )
 
@@ -13,6 +13,7 @@ from imgfx.algorithms import Algorithm, LoadError
 from imgfx.graph import AlgoStage, FileStage, Pipeline
 
 THUMB_W, THUMB_H = 72, 54
+DISABLED_OPACITY = 0.35  # disabled stages are drawn faded
 BADGE_W = 18  # width of the output-type badge, in points; it is as tall as a thumbnail
 
 TYPE_TIPS = {
@@ -188,7 +189,7 @@ class StageList(QWidget):
         self._up = tool("▲", "Move the stage up", lambda: self.move_requested.emit(-1))
         self._down = tool("▼", "Move the stage down", lambda: self.move_requested.emit(1))
         self._output = tool("★", "Make this the output stage (O)", self.output_requested)
-        self._remove = tool("✕", "Remove the stage (Delete)", self.remove_requested)
+        self._remove = tool("🗑", "Remove the stage (Delete)", self.remove_requested)
         bottom = QHBoxLayout()
         for b in (self._up, self._down, self._output):
             bottom.addWidget(b)
@@ -255,6 +256,13 @@ class StageList(QWidget):
                 name = alg.name if alg else f"⚠ {stage.name or stage.algorithm} (missing)"
                 row.title.setText(f"{n} · {name}{star}")
                 row.detail.setText(_input_summary(pipeline, stage, alg))
+            if not stage.enabled:
+                row.detail.setText(f"Disabled · {row.detail.text()}")
+                row.setToolTip("Disabled: passes its first input through (X enables it)"
+                               if isinstance(stage, AlgoStage) else "Disabled (X enables it)")
+                fade = QGraphicsOpacityEffect(row)
+                fade.setOpacity(DISABLED_OPACITY)
+                row.setGraphicsEffect(fade)
             row.set_thumbnail(thumbs.get(stage.id), notes.get(stage.id, ""))
             row.badge.set_type(pipeline.produces(stage.id, algorithms))
             item = QListWidgetItem()

@@ -147,3 +147,17 @@ def test_append_template_adds_its_stages_after_the_output(window, photo):
     assert len(stages) == before + 1 and stages[-1].algorithm == "edges" and stages[-1].inputs == (out,)
     assert w.pipeline.output_id() == stages[-1].id and w.stage_list.current_id() == stages[-1].id
     assert not w.prompts["warnings"]
+
+
+def test_x_disables_and_enables_the_selected_stage(window, photo):
+    w = window()
+    w.add_file(photo)
+    w.add_algorithm("edges")
+    sid = w.stage_list.current_id()
+    assert w._enable_act.text() == "&Disable Stage" and w._enable_act.shortcut().toString() == "X"
+    w._enable_act.trigger()
+    assert not w.pipeline.stage(sid).enabled and w._enable_act.text() == "&Enable Stage"
+    assert w.stage_list._rows[sid].graphicsEffect() is not None  # drawn faded
+    assert w.stage_list.current_id() == sid
+    w._enable_act.trigger()
+    assert w.pipeline.stage(sid).enabled and w.stage_list._rows[sid].graphicsEffect() is None

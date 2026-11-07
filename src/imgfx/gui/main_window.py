@@ -221,6 +221,9 @@ class MainWindow(QMainWindow):
         stage_menu = self.menuBar().addMenu("&Stage")
         stage_menu.addAction(QAction("Make &Output Stage", self, shortcut=QKeySequence("O"),
                                      toolTip="Mark the selected stage as the output (★)", triggered=self.set_output))
+        self._enable_act = QAction("&Disable Stage", self, shortcut=QKeySequence("X"), triggered=self.toggle_enabled,
+                                   toolTip="Disable the selected stage (it passes its first input through), or enable it")
+        stage_menu.addAction(self._enable_act)
 
     # --- settings ---
 
@@ -607,6 +610,18 @@ class MainWindow(QMainWindow):
             self.pipeline.set_output(sid)
             self._changed(structure=True, select=sid)
 
+    def toggle_enabled(self) -> None:
+        sid = self._selected()
+        if sid is not None:
+            self.pipeline.set_enabled(sid, not self.pipeline.stage(sid).enabled)
+            self._changed(structure=True, select=sid)
+
+    def _update_enable_action(self) -> None:
+        sid = self._selected()
+        stage = self.pipeline.stage(sid) if sid is not None else None
+        self._enable_act.setEnabled(stage is not None)
+        self._enable_act.setText("&Enable Stage" if stage is not None and not stage.enabled else "&Disable Stage")
+
     def new_pipeline(self) -> None:
         if self._maybe_save():
             self._set_pipeline(Pipeline(), None)
@@ -667,6 +682,7 @@ class MainWindow(QMainWindow):
         self._request()
 
     def _show_panel(self) -> None:
+        self._update_enable_action()
         sid = self._selected()
         info, defaults = "", None
         if sid is not None:

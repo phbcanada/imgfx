@@ -488,3 +488,61 @@ def test_append_without_a_feed_or_files(photo):
     before = p.canvas_size
     added = p.append(gen, found, feed=p.output_id())
     assert p.stage(added[0]).inputs == (None,) and p.canvas_size == before
+
+
+# --- disabled stages ------------------------------------------------------------------
+
+def test_a_disabled_stage_passes_its_first_input_through_without_running(photo, tmp_path):
+    found, counts = algos()
+    p = Pipeline()
+    f = p.add_file(photo)
+    g = p.add_algorithm(found["gain"], found)
+    ev = evaluator(found, tmp_path)
+    on = ev.evaluate(p.snapshot(), g).array
+    p.set_enabled(g, False)
+    off = ev.evaluate(p.snapshot(), g).array
+    np.testing.assert_array_equal(off, ev.evaluate(p.snapshot(), f).array)
+    p.set_enabled(g, True)
+    np.testing.assert_array_equal(ev.evaluate(p.snapshot(), g).array, on)
+    assert counts["gain"].calls == 1  # toggling back is a cache hit
+
+
+def test_a_disabled_stage_produces_its_first_inputs_type(photo):
+    p, found, _, (f, e, u) = chain(photo)
+    assert p.produces(e, found) == "scalar"
+    p.set_enabled(e, False)
+    assert p.produces(e, found) == "image"
+
+
+def test_a_bypass_of_the_wrong_type_names_the_disabled_stage(photo, tmp_path):
+    p, found, _, (f, e, u) = chain(photo)
+    p.set_enabled(e, False)  # push's mask now gets the rgb photo
+    with pytest.raises(StageError, match="disabled stage 2 passes rgb through") as info:
+        evaluator(found, tmp_path).evaluate(p.snapshot(), u)
+    assert info.value.stage_id == u
+
+
+def test_disabled_files_and_generators_have_nothing_to_pass(photo, tmp_path):
+    found, _ = algos()
+    p = Pipeline()
+    f = p.add_file(photo)
+    g = p.add_algorithm(found["gain"], found)
+    p.set_enabled(f, False)
+    with pytest.raises(StageError, match="no input to pass through") as info:
+        evaluator(found, tmp_path).evaluate(p.snapshot(), g)
+    assert info.value.stage_id == f
+    p.set_enabled(f, True)
+    p.set_input(g, 0, None)
+    p.set_enabled(g, False)
+    with pytest.raises(StageError, match="first input is not connected"):
+        evaluator(found, tmp_path).evaluate(p.snapshot(), g)
+
+
+def test_enabled_is_saved_only_when_false(photo):
+    p, found, _, (f, e, u) = chain(photo)
+    p.set_enabled(f, False)
+    p.set_enabled(e, False)
+    data = p.to_json(found)
+    assert [d.get("enabled") for d in data["stages"]] == [False, False, None]
+    q = Pipeline.from_json(data)
+    assert [s.enabled for s in q.stages] == [False, False, True]
