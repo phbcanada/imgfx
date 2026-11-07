@@ -9,13 +9,14 @@ from PySide6.QtWidgets import (
     QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QSpinBox, QSplitter, QVBoxLayout, QWidget,
 )
 
-from imgfx import document, fields
+from imgfx import document, fields, render
 from imgfx.algorithms import Algorithm, discover
 from imgfx.document import Document
 from imgfx.graph import Evaluator, FileStage, NeedsRun, Pipeline, PipelineError, StageCache, StageError
 from imgfx.gui.console import LEVELS as CONSOLE_LEVELS, Console
 from imgfx.gui.histogram import HistogramWidget
 from imgfx.gui.preview import PreviewController, Rendered
+from imgfx.gui.render_panel import RenderBar, RenderDialog, RenderRunner
 from imgfx.gui.spinner import Spinner
 from imgfx.gui.stage_list import StageList
 from imgfx.gui.stage_panel import StagePanel
@@ -32,7 +33,8 @@ IMAGE_FILTER = (
     f"Camera raw ({_RAW_PATTERNS});;"
     "All files (*)"
 )
-PIPELINE_FILTER = f"imgfx pipelines (*{document.EXTENSION});;All files (*)"
+PIPELINE_FILTER = (f"Pipelines and render sidecars (*{document.EXTENSION} *.json);;"
+                   f"imgfx pipelines (*{document.EXTENSION});;All files (*)")
 MAX_RECENT = 10
 
 
@@ -91,6 +93,13 @@ class MainWindow(QMainWindow):
         center_layout.addWidget(self.histogram)
         center_layout.addSpacing(6)
         center_layout.addWidget(self.stage_panel, 1)
+        self.render_bar = RenderBar()
+        self.render_bar.render_requested.connect(self.render_dialog)
+        self.render_bar.cancel_requested.connect(self.cancel_render)
+        center_layout.addWidget(self.render_bar)
+        self.renderer = RenderRunner(self)
+        self.renderer.progress.connect(self._on_render_progress)
+        self.renderer.finished.connect(self._on_render_finished)
 
         # Right: result
         self.viewer = Viewer()
@@ -182,6 +191,9 @@ class MainWindow(QMainWindow):
         file_menu.addAction(QAction("&Reload Algorithms", self, shortcut=QKeySequence("Ctrl+R"),
                                     triggered=self.reload_algorithms))
         file_menu.addSeparator()
+        file_menu.addAction(QAction("Re&nder…", self, shortcut=QKeySequence("Ctrl+Shift+R"),
+                                    triggered=self.render_dialog))
+        file_menu.addSeparator()
         file_menu.addAction(QAction("&Quit", self, shortcut=QKeySequence.StandardKey.Quit, triggered=self.close))
 
         view_menu = self.menuBar().addMenu("&View")
@@ -257,9 +269,15 @@ class MainWindow(QMainWindow):
         s.setValue("pipeline/modified", self._modified)
 
     def closeEvent(self, event):
+        if self.renderer.running() and QMessageBox.question(
+            self, "imgfx", "A render is running. Cancel it and quit?"
+        ) != QMessageBox.StandardButton.Yes:
+            event.ignore()
+            return
         if not self._maybe_save():
             event.ignore()
             return
+        self.renderer.wait()
         self._save_settings()
         self._save_pipeline()
         self.console.detach()
@@ -344,6 +362,10 @@ class MainWindow(QMainWindow):
         self._add_recent(path)
         log.info("Opened %s (%d stage(s))", path, len(doc.pipeline.stages))
         self._set_pipeline(doc.pipeline, path if doc.kind == "pipeline" else None, logging.WARNING)
+        if doc.kind == "render":  # an untitled copy of the rendered pipeline: Save asks where
+            self._modified = True
+            self._save_pipeline()
+            self._update_title()
         if doc.missing_files:
             shown = "\n".join(str(p) for p in doc.missing_files[:10])
             more = f"\n… and {len(doc.missing_files) - 10} more" if len(doc.missing_files) > 10 else ""
@@ -496,7 +518,7 @@ class MainWindow(QMainWindow):
     def add_file(self, path: str) -> None:
         """Add an image as a file stage (filling the first empty template slot, if any);
         a .imgfx file is opened instead."""
-        if Path(path).suffix.lower() == document.EXTENSION:
+        if Path(path).suffix.lower() in (document.EXTENSION, ".json"):
             self.open_document(path)
             return
         self._last_dir = str(Path(path).parent)
@@ -519,7 +541,7 @@ class MainWindow(QMainWindow):
 
     def open_image(self, path: str) -> None:
         """Command line: open a .imgfx file, or replace the canvas file (or add one if there is none)."""
-        if Path(path).suffix.lower() == document.EXTENSION:
+        if Path(path).suffix.lower() in (document.EXTENSION, ".json"):
             self.open_document(path)
             return
         first = self.pipeline.snapshot().canvas_file()
@@ -748,3 +770,58 @@ class MainWindow(QMainWindow):
 
     def _on_zoom(self, zoom: float) -> None:
         self._zoom_label.setText(f"Zoom {zoom * 100:.0f}%")
+
+    # --- full render ---
+
+    def _default_render_path(self) -> Path:
+        first = self.pipeline.snapshot().canvas_file()
+        if self._doc_path is not None:
+            stem = self._doc_path.stem
+        elif first is not None and first.path is not None:
+            stem = first.path.stem
+        else:
+            stem = "render"
+        folder = QSettings().value("render/dir") or (str(self._doc_path.parent) if self._doc_path else self._last_dir)
+        return Path(folder or Path.home()) / f"{stem}.exr"
+
+    def render_dialog(self) -> None:
+        if self.renderer.running():
+            QMessageBox.information(self, "Render", "A render is already running.")
+            return
+        problems = render.check_renderable(self.pipeline.snapshot(), self.algorithms)
+        if problems:
+            QMessageBox.warning(self, "Render", "Cannot render yet:\n" + "\n".join(problems))
+            return
+        dialog = RenderDialog(self._default_render_path(), self)
+        if not dialog.exec():
+            return
+        self.start_render(dialog.output(), dialog.extra(), dialog.half())
+
+    def start_render(self, output: Path, extra: Path | None = None, half: bool = True) -> None:
+        """Render the output stage in a subprocess (the pipeline as it is now)."""
+        job = render.RenderJob.make(self.pipeline, self.algorithms, output, extra, half)
+        self.render_bar.set_running(True)
+        self.renderer.start(job)
+
+    def cancel_render(self) -> None:
+        self.renderer.cancel()
+
+    def _on_render_progress(self, done: int, total: int, label: str) -> None:
+        self.render_bar.set_progress(done, total, label)
+
+    def _on_render_finished(self, outcome: str, event: dict) -> None:
+        self.render_bar.set_running(False)
+        if outcome == "done":
+            names = ", ".join(Path(p).name for p in event.get("outputs", []))
+            log.info("Render finished in %.1f s: %s (sidecar %s)", event.get("seconds", 0), names,
+                     Path(event.get("sidecar", "")).name)
+            self.statusBar().showMessage(f"Rendered {names} in {event.get('seconds', 0):.1f} s", 10000)
+        elif outcome == "cancelled":
+            log.info("Render cancelled")
+            self.statusBar().showMessage("Render cancelled", 5000)
+        else:
+            message = event.get("message", "The render failed")
+            if event.get("details"):
+                log.error("%s", event["details"].rstrip())
+            log.error("Render failed: %s", message)
+            QMessageBox.warning(self, "Render", f"The render failed:\n{message}")
