@@ -8,6 +8,7 @@ in (decoding ordinary files) and on the way out (`to_display_u8`).
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -222,3 +223,115 @@ def to_display_u8(img: np.ndarray) -> np.ndarray:
             dst[..., 3] = 255
         dst[..., :3] = np.clip(color.linear_to_srgb_block(rgb) * 255 + 0.5, 0, 255)
     return out
+
+
+# --- export ------------------------------------------------------------------
+
+# Extension -> format. EXR holds the working-space values; the others are sRGB-encoded.
+EXPORT_FORMATS = {".exr": "exr", ".tif": "tiff", ".tiff": "tiff", ".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg"}
+JPEG_QUALITY = 95
+
+
+class ImageSaveError(Exception):
+    pass
+
+
+def export_format(path: str | Path) -> str:
+    fmt = EXPORT_FORMATS.get(Path(path).suffix.lower())
+    if fmt is None:
+        raise ImageSaveError(f"Cannot write {Path(path).name}: use one of {', '.join(sorted(EXPORT_FORMATS))}")
+    return fmt
+
+
+def save_image(path: str | Path, array: np.ndarray, half: bool = True) -> None:
+    """Write a stage result. The format follows the extension (see EXPORT_FORMATS).
+
+    EXR: the values themselves. Images in linear Rec.709 with premultiplied alpha (EXR's
+    convention), half float by default (`half=False`: float32), ZIP compressed. Scalars
+    are one channel Y, vectors two float32 channels u, v (pixel offsets), labels one
+    uint32 channel id. 16-bit TIFF, 8-bit PNG and JPEG: what the viewer shows, sRGB-
+    encoded and tagged sRGB. Images are unpremultiplied (straight alpha; JPEG has none,
+    so its colour is the image over black), scalars are grey, vectors and labels their
+    flow-colour and segment-colour pictures. The file is written under a temporary name
+    and renamed, so an interrupted write never leaves a partial image.
+    """
+    from imgfx import fields
+
+    path = Path(path)
+    fmt = export_format(path)
+    kind = fields.data_type(array)
+    if kind not in ("rgb", "rgba", "scalar", "vector", "labels"):
+        raise ImageSaveError(f"Cannot write {kind}")
+    if fmt == "exr":
+        data, names, pixel = _exr_data(array, kind, half)
+    else:
+        data, names = _encoded_data(array, kind, fmt)
+        pixel = {"tiff": oiio.UINT16}.get(fmt, oiio.UINT8)
+    if data.ndim == 2:
+        data = data[..., np.newaxis]  # OIIO reads a 2-D array as rows of interleaved channels
+    h, w = data.shape[:2]
+    spec = oiio.ImageSpec(w, h, len(names), pixel)
+    spec.channelnames = tuple(names)
+    spec.alpha_channel = names.index("A") if "A" in names else -1
+    if fmt == "exr":
+        spec.attribute("compression", "zip")
+        if kind in ("rgb", "rgba"):
+            spec.attribute("oiio:ColorSpace", "lin_rec709")
+    else:
+        spec.attribute("oiio:ColorSpace", "sRGB")
+        if "A" in names:
+            spec.attribute("oiio:UnassociatedAlpha", 1)
+        if fmt == "tiff":
+            spec.attribute("compression", "zip")
+        elif fmt == "jpeg":
+            spec.attribute("Compression", f"jpeg:{JPEG_QUALITY}")
+
+    tmp = path.with_name(f".{path.stem}.partial{path.suffix}")
+    try:
+        out = oiio.ImageOutput.create(str(tmp))
+        if out is None:
+            raise ImageSaveError(f"Cannot write {path.name}: {oiio.geterror()}")
+        if not out.open(str(tmp), spec):
+            raise ImageSaveError(f"Cannot write {path}: {out.geterror()}")
+        ok = out.write_image(data)
+        error = out.geterror()
+        out.close()
+        if not ok:
+            raise ImageSaveError(f"Cannot write {path}: {error}")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    log.info("Wrote %s (%d × %d, %s)", path, w, h, ", ".join(names))
+
+
+def _exr_data(array: np.ndarray, kind: str, half: bool) -> tuple[np.ndarray, list[str], object]:
+    if kind == "labels":
+        return np.ascontiguousarray(array, np.uint32), ["id"], oiio.UINT
+    if kind == "vector":
+        return np.ascontiguousarray(array, np.float32), ["u", "v"], oiio.FLOAT
+    names = {"rgb": ["R", "G", "B"], "rgba": ["R", "G", "B", "A"], "scalar": ["Y"]}[kind]
+    return np.ascontiguousarray(array, np.float32), names, oiio.HALF if half else oiio.FLOAT
+
+
+def _encoded_data(array: np.ndarray, kind: str, fmt: str) -> tuple[np.ndarray, list[str]]:
+    """sRGB-encoded float 0..1, as the viewer shows it."""
+    from imgfx import fields
+
+    if kind in ("vector", "labels"):
+        array, kind = fields.visualize(array), "rgb"
+    if kind == "scalar":
+        grey = np.clip(array, 0, 1).astype(np.float32, copy=False)
+        return color.linear_to_srgb(grey, out=grey), ["Y"]
+    keep_alpha = kind == "rgba" and fmt != "jpeg"
+    h, w = array.shape[:2]
+    out = np.empty((h, w, 4 if keep_alpha else 3), np.float32)
+    for y in range(0, h, STRIP_ROWS):
+        src = array[y:y + STRIP_ROWS].astype(np.float32, copy=False)
+        dst = out[y:y + STRIP_ROWS]
+        rgb = src[..., :3]
+        if keep_alpha:
+            a = src[..., 3:4]
+            rgb = np.divide(rgb, a, out=np.zeros_like(rgb), where=a > 0)
+            dst[..., 3] = np.clip(a[..., 0], 0, 1)
+        dst[..., :3] = np.clip(color.linear_to_srgb_block(rgb), 0, 1)
+    return out, ["R", "G", "B", "A"] if keep_alpha else ["R", "G", "B"]

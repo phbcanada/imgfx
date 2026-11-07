@@ -135,3 +135,73 @@ def test_referred_kind_is_recorded(tmp_path, write_img):
 def test_raw_is_scene_referred():
     _, info = io.load_image(Path(RAW_SAMPLE))
     assert info.referred == "scene"
+
+
+# --- export ------------------------------------------------------------------
+
+def _ramp_rgba():
+    rng = np.random.default_rng(1)
+    rgb = rng.uniform(0, 1, (12, 16, 3)).astype(np.float32)
+    a = np.linspace(0, 1, 16, dtype=np.float32)[None, :, None].repeat(12, 0)
+    return np.concatenate([rgb * a, a], axis=2)  # premultiplied
+
+
+@pytest.mark.parametrize("ext,tol", [(".exr", 2e-3), (".tif", 2e-4), (".png", 0.02)])
+def test_save_round_trips_rgba(tmp_path, ext, tol):
+    from imgfx.io import save_image
+    img = _ramp_rgba()
+    path = tmp_path / f"out{ext}"
+    save_image(path, img)
+    back, info = io.load_image(path)
+    assert back.shape == img.shape
+    # Compare colour where alpha is high enough for 8-bit straight alpha to hold it.
+    visible = img[..., 3] > 0.2
+    np.testing.assert_allclose(back[visible], img[visible], atol=tol)
+    np.testing.assert_allclose(back[..., 3], img[..., 3], atol=tol)
+    assert not list(tmp_path.glob(".*partial*"))
+
+
+def test_save_exr_keeps_values_above_one_and_float32(tmp_path):
+    from imgfx.io import save_image
+    img = np.full((4, 5, 3), 7.25, np.float32)
+    img[0, 0] = 1 / 3
+    save_image(tmp_path / "a.exr", img, half=False)
+    back, info = io.load_image(tmp_path / "a.exr")
+    assert info.referred == "scene"
+    np.testing.assert_array_equal(back, img)
+
+
+def test_save_jpeg_drops_alpha(tmp_path):
+    from imgfx.io import save_image
+    img = _ramp_rgba()
+    save_image(tmp_path / "a.jpg", img)
+    back, _ = io.load_image(tmp_path / "a.jpg")
+    assert back.shape == (12, 16, 3)
+
+
+def test_save_fields(tmp_path):
+    import OpenImageIO as oiio
+    from imgfx.io import save_image
+    scalar = np.linspace(0, 1, 20, dtype=np.float32).reshape(4, 5)
+    vector = np.stack([scalar * 300, -scalar], axis=2)
+    labels = np.arange(20, dtype=np.int32).reshape(4, 5)
+    save_image(tmp_path / "s.exr", scalar, half=False)
+    save_image(tmp_path / "v.exr", vector)
+    save_image(tmp_path / "l.exr", labels)
+    for name, arr, channels in [("s", scalar, ("Y",)), ("v", vector, ("u", "v")), ("l", labels, ("id",))]:
+        buf = oiio.ImageBuf(str(tmp_path / f"{name}.exr"))
+        assert tuple(buf.spec().channelnames) == channels
+        got = buf.get_pixels(oiio.UINT if name == "l" else oiio.FLOAT)
+        np.testing.assert_array_equal(got.reshape(arr.shape), arr)
+    save_image(tmp_path / "s.png", scalar)
+    back, _ = io.load_image(tmp_path / "s.png")  # grey, sRGB-encoded: decodes back to the values
+    np.testing.assert_allclose(back[..., 0], scalar, atol=0.01)
+    save_image(tmp_path / "v.tif", vector)
+    save_image(tmp_path / "l.png", labels)
+    assert io.load_image(tmp_path / "l.png")[0].shape == (4, 5, 3)
+
+
+def test_save_rejects_unknown_extension(tmp_path):
+    from imgfx.io import ImageSaveError, save_image
+    with pytest.raises(ImageSaveError):
+        save_image(tmp_path / "a.bmp", np.zeros((2, 2, 3), np.float32))
