@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -118,3 +120,153 @@ def test_check_renderable(big_photo, tmp_path):
     problems = render.check_renderable(p.snapshot(), found)
     assert any("not found" in m for m in problems) and any("not connected" in m for m in problems)
     assert render.check_renderable(Pipeline().snapshot(), found) == ["The pipeline has no stages"]
+
+
+# --- jobs, sidecars and the subprocess ------------------------------------------------
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+
+from imgfx import document, io
+from imgfx.algorithms import Algorithm, discover
+
+GAIN = '''
+NAME = "Gain"
+INPUTS = ["image"]
+OUTPUT = "same"
+PARAMS = {"amount": {"type": "float", "default": 0.5, "min": 0, "max": 10}}
+
+def run(image, amount, ctx):
+    print("printed by an algorithm")
+    return image * amount
+'''
+
+SLOW = '''
+import time
+NAME = "Slow"
+INPUTS = ["image"]
+OUTPUT = "same"
+PARAMS = {}
+
+def run(image, ctx):
+    time.sleep(30)
+    return image.copy()
+'''
+
+
+@pytest.fixture
+def algo_dir(tmp_path):
+    d = tmp_path / "algorithms"
+    d.mkdir()
+    (d / "gain.py").write_text(GAIN)
+    (d / "slow.py").write_text(SLOW)
+    return d
+
+
+def _job(big_photo, algo_dir, tmp_path, algorithm="gain", extra=True):
+    found = {a.id: a for a in discover(algo_dir) if isinstance(a, Algorithm)}
+    p = Pipeline()
+    p.add_file(big_photo)
+    p.add_algorithm(found[algorithm], found)
+    out = tmp_path / "renders" / "out.exr"
+    return render.RenderJob.make(p, found, out, tmp_path / "renders" / "out.png" if extra else None,
+                                 algorithms_dir=algo_dir), p, found
+
+
+def test_render_job_writes_images_and_sidecar(big_photo, algo_dir, tmp_path):
+    job, p, found = _job(big_photo, algo_dir, tmp_path)
+    done = render.render_job(job)
+    out = tmp_path / "renders" / "out.exr"
+    assert done["outputs"] == [str(out), str(out.with_suffix(".png"))]
+    image, _ = io.load_image(out)
+    assert image.shape == (80, 120, 3)
+    assert done["sidecar"] == str(tmp_path / "renders" / "out.exr.json")
+
+    data = json.loads(Path(done["sidecar"]).read_text())
+    assert data["kind"] == "render" and data["format"] == "imgfx-pipeline"
+    assert data["stages"][0]["path"] == "../photo.png"   # relative to the sidecar's folder
+    assert data["stages"][1]["hash"] == found["gain"].file_hash
+    info = data["render"]
+    assert info["canvas"] == [120, 80] and info["stage"] == 2
+    assert [o["format"] for o in info["outputs"]] == ["exr", "png"] and info["outputs"][0]["precision"] == "half"
+    assert info["inputs"][0]["sha256"] == render.file_sha256(big_photo)
+    assert info["models"] == [] and "timestamp" in info and "version" in info["imgfx"]
+
+    doc = document.load(done["sidecar"])  # re-creates the pipeline
+    assert doc.kind == "render" and doc.pipeline.stages == p.stages and doc.render == info
+
+
+def test_render_job_rejects_formats(big_photo, algo_dir, tmp_path):
+    job, _, _ = _job(big_photo, algo_dir, tmp_path)
+    job.output = tmp_path / "out.png"
+    with pytest.raises(io.ImageSaveError):
+        render.render_job(job)
+
+
+def test_render_job_notes_changed_algorithms(big_photo, algo_dir, tmp_path):
+    job, _, _ = _job(big_photo, algo_dir, tmp_path, extra=False)
+    (algo_dir / "gain.py").write_text(GAIN.replace("0.5", "0.25"))
+    render.render_job(job)
+    info = json.loads((tmp_path / "renders" / "out.exr.json").read_text())["render"]
+    assert any("gain.py changed" in w for w in info["warnings"])
+
+
+def _run(job, tmp_path):
+    job_file = tmp_path / "job.json"
+    job_file.write_text(json.dumps(job.to_json()))
+    return subprocess.Popen(render.command(job_file), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def _events(proc):
+    out, err = proc.communicate(timeout=120)
+    return [json.loads(line) for line in out.splitlines()], err
+
+
+def test_subprocess_reports_progress_and_done(big_photo, algo_dir, tmp_path):
+    job, _, _ = _job(big_photo, algo_dir, tmp_path)
+    proc = _run(job, tmp_path)
+    events, err = _events(proc)
+    assert proc.returncode == 0, err
+    kinds = [e["event"] for e in events]
+    assert kinds[-1] == "done" and "progress" in kinds and "log" in kinds
+    assert [e["label"] for e in events if e["event"] == "progress"] == ["Stage 1 · photo.png", "Stage 2 · Gain", "Done"]
+    assert "printed by an algorithm" in err   # not mixed into the events
+    assert Path(events[-1]["sidecar"]).exists()
+
+
+def test_subprocess_reports_stage_errors(big_photo, algo_dir, tmp_path):
+    (algo_dir / "gain.py").write_text(GAIN.replace("return image * amount", "return 1 / 0"))
+    job, _, _ = _job(big_photo, algo_dir, tmp_path)
+    proc = _run(job, tmp_path)
+    events, _ = _events(proc)
+    assert proc.returncode == 1
+    assert events[-1]["event"] == "error" and events[-1]["stage"] == 2
+    assert "ZeroDivisionError" in events[-1]["message"] and events[-1]["details"]
+    assert not (tmp_path / "renders" / "out.exr").exists()
+
+
+def test_subprocess_cancels_on_sigterm(big_photo, algo_dir, tmp_path):
+    job, _, _ = _job(big_photo, algo_dir, tmp_path, algorithm="slow")
+    proc = _run(job, tmp_path)
+    for line in proc.stdout:  # wait until the slow stage has started
+        if json.loads(line).get("label") == "Stage 2 · Slow":
+            break
+    time.sleep(0.2)
+    proc.send_signal(signal.SIGTERM)
+    events, _ = _events(proc)
+    assert proc.returncode == 2 and events[-1]["event"] == "cancelled"
+    assert not (tmp_path / "renders").exists() or not any((tmp_path / "renders").iterdir())
+
+
+def test_cli(big_photo, algo_dir, tmp_path, monkeypatch):
+    monkeypatch.setenv("IMGFX_ALGORITHMS_DIR", str(algo_dir))
+    job, p, found = _job(big_photo, algo_dir, tmp_path)
+    document.save(tmp_path / "a.imgfx", document.Document(p), found)
+    from imgfx.app import main
+    assert main(["render", str(tmp_path / "a.imgfx"), str(tmp_path / "cli.tif"), "--also", str(tmp_path / "cli.jpg")]) == 0
+    assert (tmp_path / "cli.tif").exists() and (tmp_path / "cli.jpg").exists() and (tmp_path / "cli.tif.json").exists()
+    assert main(["render", str(tmp_path / "a.imgfx"), str(tmp_path / "cli.png")]) == 1

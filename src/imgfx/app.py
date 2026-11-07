@@ -17,7 +17,12 @@ def _setup_logging() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="imgfx", description="Experimental image manipulation tool.")
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["render"]:
+        from imgfx.render import cli
+        return cli(argv[1:])
+    parser = argparse.ArgumentParser(prog="imgfx", description="Experimental image manipulation tool.",
+                                     epilog="imgfx render PIPELINE OUTPUT renders without the GUI (imgfx render -h).")
     parser.add_argument("image", nargs="?", help="a pipeline (.imgfx) to open, or an image to use as the canvas file (replaces the first file stage)")
     parser.add_argument(
         "--proxy-size",

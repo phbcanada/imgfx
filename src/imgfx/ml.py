@@ -171,6 +171,12 @@ def model(name: str) -> Any:
         return _loaded[name]
 
 
+def loaded() -> list[str]:
+    """Models loaded in this process so far (a render sidecar records them)."""
+    with _lock:
+        return sorted(_loaded)
+
+
 def memo(name: str, x: np.ndarray, compute: Callable[[], np.ndarray]) -> np.ndarray:
     """`compute()` (a model's output for input `x`), remembered for the last MEMO_SIZE
     inputs. A slow model's stage can then offer cheap parameters (e.g. invert) without

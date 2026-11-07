@@ -1,8 +1,8 @@
 """Pipeline files (.imgfx) and templates.
 
 A pipeline file is the pipeline document (`Pipeline.to_json`) plus a `kind`
-("pipeline", "template", later "render" for sidecars), an optional `name` and
-`description`. File paths are stored twice: relative to the document's folder
+("pipeline", "template", or "render" for render sidecars), an optional `name` and
+`description`, and for sidecars a `render` block (see `imgfx.render`). File paths are stored twice: relative to the document's folder
 (`path`, so a project folder can move) and absolute (`abs_path`, so the document
 alone can move). A template's file stages are slots without paths (see CLAUDE.md,
 "Pipeline files and templates").
@@ -33,6 +33,7 @@ class Document:
     name: str = ""
     description: str = ""
     missing_files: list[Path] = field(default_factory=list)  # file stages whose file wasn't found
+    render: dict = field(default_factory=dict)  # sidecars: what was rendered, when, with what
 
 
 def to_json(doc: Document, base_dir: Path | None, algorithms: dict[str, Algorithm] | None = None) -> dict:
@@ -50,7 +51,8 @@ def to_json(doc: Document, base_dir: Path | None, algorithms: dict[str, Algorith
             absolute = Path(d["path"]).absolute()
             d["path"] = _relative(absolute, base_dir) if base_dir is not None else str(absolute)
             d["abs_path"] = str(absolute)
-    return {**head, **data}
+    tail = {"render": doc.render} if doc.render else {}
+    return {**head, **data, **tail}
 
 
 def from_json(data: dict, base_dir: Path | None) -> Document:
@@ -66,7 +68,8 @@ def from_json(data: dict, base_dir: Path | None) -> Document:
             if not Path(d["path"]).exists():
                 missing.append(Path(d["path"]))
     pipeline = Pipeline.from_json(data)
-    return Document(pipeline, kind, str(data.get("name", "")), str(data.get("description", "")), missing)
+    return Document(pipeline, kind, str(data.get("name", "")), str(data.get("description", "")), missing,
+                    dict(data.get("render") or {}))
 
 
 def save(path: str | Path, doc: Document, algorithms: dict[str, Algorithm] | None = None) -> None:
