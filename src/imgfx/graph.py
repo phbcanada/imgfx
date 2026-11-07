@@ -591,14 +591,8 @@ class Evaluator:
             memo[stage_id] = self._file(stage, None if is_canvas else canvas.scale, cached_only)
             return memo[stage_id]
 
-        alg = self.algorithms.get(stage.algorithm)
-        if alg is None:
-            raise StageError(stage.id, f"Algorithm {stage.algorithm!r} is not loaded (see the console)")
-        inputs: list[tuple[str, StageResult]] = []
-        for name, src in zip(alg.inputs, stage.inputs):
-            if src is None:
-                raise StageError(stage.id, f"{alg.name}: input {name!r} is not connected")
-            inputs.append(self._eval(snap, src, canvas, run, memo, cached_only))
+        alg = stage_algorithm(stage, self.algorithms)
+        inputs = [self._eval(snap, src, canvas, run, memo, cached_only) for src in stage_inputs(stage, alg)]
         key = _key("algo", alg.id, alg.file_hash, sorted(stage.values.items(), key=lambda kv: kv[0]),
                    canvas.scale, canvas.width, canvas.height, [k for k, _ in inputs])
         hit = self.cache.get(key)
@@ -607,16 +601,39 @@ class Evaluator:
                 raise _NotCached()
             if not alg.live and stage.id not in run:
                 raise NeedsRun(stage.id)
-            arrays = [r.array for _, r in inputs]
-            sources = [SourceInfo(referred=r.referred) for _, r in inputs]
-            try:
-                array = evaluate(alg, arrays, stage.values, canvas.scale, sources, (canvas.width, canvas.height))
-            except AlgorithmError as e:
-                raise StageError(stage.id, str(e), e.details) from e
-            hit = StageResult(array, inputs[0][1].referred if inputs else "unknown")
+            hit = run_stage(stage, alg, [r for _, r in inputs], canvas)
             self.cache.put(key, hit)
         memo[stage_id] = (key, hit)
         return memo[stage_id]
+
+
+def stage_algorithm(stage: AlgoStage, algorithms: dict[str, Algorithm]) -> Algorithm:
+    """The stage's algorithm, or StageError if it isn't loaded."""
+    alg = algorithms.get(stage.algorithm)
+    if alg is None:
+        raise StageError(stage.id, f"Algorithm {stage.algorithm!r} is not loaded (see the console)")
+    return alg
+
+
+def stage_inputs(stage: AlgoStage, alg: Algorithm) -> list[int]:
+    """The stage ids feeding each input, or StageError if one isn't connected."""
+    out = []
+    for name, src in zip(alg.inputs, stage.inputs):
+        if src is None:
+            raise StageError(stage.id, f"{alg.name}: input {name!r} is not connected")
+        out.append(src)
+    return out
+
+
+def run_stage(stage: AlgoStage, alg: Algorithm, inputs: list[StageResult], canvas: Canvas) -> StageResult:
+    """Run one algorithm stage on its input results (shared by the preview and the full render)."""
+    sources = [SourceInfo(referred=r.referred) for r in inputs]
+    try:
+        array = evaluate(alg, [r.array for r in inputs], stage.values, canvas.scale, sources,
+                         (canvas.width, canvas.height))
+    except AlgorithmError as e:
+        raise StageError(stage.id, str(e), e.details) from e
+    return StageResult(array, inputs[0].referred if inputs else "unknown")
 
 
 class _NotCached(Exception):
