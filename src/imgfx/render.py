@@ -222,8 +222,8 @@ def peak_memory_mb() -> float | None:
 
 
 def render_info(snap: Snapshot, rendered: RenderResult, outputs: list[dict], started: float, seconds: float,
-                warnings: list[str] | None = None) -> dict:
-    """The sidecar's `render` block."""
+                models: list[str] = (), warnings: list[str] | None = None) -> dict:
+    """The sidecar's `render` block. `models`: the names of the models used (see imgfx.ml)."""
     from imgfx import __version__, ml
 
     inputs = []
@@ -241,7 +241,7 @@ def render_info(snap: Snapshot, rendered: RenderResult, outputs: list[dict], sta
         "canvas": [rendered.canvas.full_width, rendered.canvas.full_height],
         "outputs": outputs,
         "inputs": inputs,
-        "models": [ml.describe(name) for name in ml.loaded()],
+        "models": [ml.describe(name) for name in models],
         "imgfx": {"version": __version__, **git_state()},
         "python": platform.python_version(),
         "platform": platform.platform(),
@@ -324,7 +324,10 @@ def render_job(job: RenderJob, algorithms: dict[str, Algorithm] | None = None,
     if problems:
         raise StageError(0, "Cannot render: " + "; ".join(problems))
 
+    from imgfx import ml
+    model_requests = ml.requests()
     rendered = render_snapshot(snap, algorithms, progress=progress, cancelled=cancelled)
+    models = ml.requested_since(model_requests)
     outputs = []
     for path, half in [(job.output, job.half), (job.extra, True)]:
         if path is None:
@@ -339,7 +342,7 @@ def render_job(job: RenderJob, algorithms: dict[str, Algorithm] | None = None,
         outputs.append(out)
     seconds = time.perf_counter() - t0
     sidecar = sidecar_path(job.output)
-    info = render_info(snap, rendered, outputs, started, seconds, warnings)
+    info = render_info(snap, rendered, outputs, started, seconds, models, warnings)
     document.save(sidecar, Document(doc.pipeline, "render", render=info), algorithms)
     log.info("Rendered %s in %.1f s", job.output.name, seconds)
     return {"outputs": [o["abs_path"] for o in outputs], "sidecar": str(sidecar), "seconds": round(seconds, 2)}

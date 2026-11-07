@@ -270,3 +270,11 @@ def test_cli(big_photo, algo_dir, tmp_path, monkeypatch):
     assert main(["render", str(tmp_path / "a.imgfx"), str(tmp_path / "cli.tif"), "--also", str(tmp_path / "cli.jpg")]) == 0
     assert (tmp_path / "cli.tif").exists() and (tmp_path / "cli.jpg").exists() and (tmp_path / "cli.tif.json").exists()
     assert main(["render", str(tmp_path / "a.imgfx"), str(tmp_path / "cli.png")]) == 1
+
+
+def test_sidecar_records_models_used_during_the_render(monkeypatch):
+    from imgfx import ml
+    monkeypatch.setattr(ml, "_requested", ["depth-anything-v2-small"])  # used before the render
+    start = ml.requests()
+    ml._requested.append("birefnet-lite")
+    assert ml.requested_since(start) == ["birefnet-lite"]

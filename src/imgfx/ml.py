@@ -104,6 +104,7 @@ REGISTRY: dict[str, ModelInfo] = {
 
 _loaded: dict[str, Any] = {}
 _hashes: dict[str, str] = {}
+_requested: list[str] = []  # every model() call's name, in order
 _lock = threading.Lock()
 _memo: OrderedDict[tuple, np.ndarray] = OrderedDict()
 MEMO_SIZE = 4  # model outputs kept by `memo`
@@ -161,6 +162,7 @@ def model(name: str) -> Any:
     info = REGISTRY[name]
     require(*info.packages)
     with _lock:
+        _requested.append(name)
         if name not in _loaded:
             path = weights_path(name)
             log.info("Loading model %s", name)
@@ -171,10 +173,17 @@ def model(name: str) -> Any:
         return _loaded[name]
 
 
-def loaded() -> list[str]:
-    """Models loaded in this process so far (a render sidecar records them)."""
+def requests() -> int:
+    """How many times `model()` has been called; with `requested_since`, a render sidecar
+    records which models the render used."""
     with _lock:
-        return sorted(_loaded)
+        return len(_requested)
+
+
+def requested_since(count: int) -> list[str]:
+    """The models asked for since `requests()` returned `count`, sorted."""
+    with _lock:
+        return sorted(set(_requested[count:]))
 
 
 def memo(name: str, x: np.ndarray, compute: Callable[[], np.ndarray]) -> np.ndarray:
