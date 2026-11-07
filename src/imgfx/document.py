@@ -183,3 +183,12 @@ def apply_template(doc: Document) -> Pipeline:
     if doc.kind != "template":
         raise PipelineError("not a template")
     return Pipeline.from_json(doc.pipeline.to_json())
+
+
+def append_template(pipeline: Pipeline, doc: Document, algorithms: dict[str, Algorithm]) -> list[int]:
+    """Add a template's stages to the end of `pipeline`, fed by its output stage (see
+    `Pipeline.append`): the template's first slot becomes the current result, other slots
+    are added empty. Returns the ids of the added stages."""
+    if doc.kind != "template":
+        raise PipelineError("not a template")
+    return pipeline.append(doc.pipeline, algorithms, feed=pipeline.output_id())

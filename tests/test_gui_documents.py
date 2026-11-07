@@ -132,3 +132,18 @@ def test_a_template_opens_with_empty_slots_that_dropped_images_fill(window, phot
     assert w.windowTitle() == "Untitled[*] — imgfx" and not w.isWindowModified()
     w.add_file(photo)  # fills the slot instead of adding a stage
     assert w.pipeline.empty_slots() == [] and len(w.pipeline.stages) == 2 and w.isWindowModified()
+
+
+def test_append_template_adds_its_stages_after_the_output(window, photo):
+    w = window()
+    w.add_file(photo)
+    w.add_algorithm("edges")
+    path = document.save_template(document.make_template(w.pipeline, "Edges"))
+    w.add_algorithm("light")  # after the edges stage, now the output
+    out = w.pipeline.output_id()
+    before = len(w.pipeline.stages)
+    w.append_template(path)
+    stages = w.pipeline.stages
+    assert len(stages) == before + 1 and stages[-1].algorithm == "edges" and stages[-1].inputs == (out,)
+    assert w.pipeline.output_id() == stages[-1].id and w.stage_list.current_id() == stages[-1].id
+    assert not w.prompts["warnings"]

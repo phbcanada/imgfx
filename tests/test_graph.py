@@ -440,3 +440,51 @@ def test_an_empty_slot_names_itself(photo, tmp_path):
         evaluator(found, tmp_path).evaluate(p.snapshot(), u)
     assert err.value.stage_id == f
     assert evaluator(found, tmp_path).cached(p.snapshot(), u) is None
+
+
+# --- appending (Append Template) ------------------------------------------------------
+
+def test_append_feeds_the_first_file_with_the_given_stage(photo):
+    p, found, _, (f, e, u) = chain(photo)
+    other, _, _, (f2, e2, u2) = chain(photo)
+    other.set_path(f2, None)
+    added = p.append(other, found, feed=u)
+    assert len(added) == 2 and p.stages[-2:] == [p.stage(i) for i in added]
+    new_e, new_u = (p.stage(i) for i in added)
+    assert new_e.algorithm == "edges" and new_e.inputs == (u,)
+    assert new_u.algorithm == "push" and new_u.inputs == (u, new_e.id)
+    assert len({s.id for s in p.stages}) == len(p.stages) and p.output_id() == new_u.id
+    assert other.stage(e2).inputs == (f2,)  # the template itself is unchanged
+
+
+def test_append_keeps_other_files_and_a_file_the_feed_does_not_fit(photo):
+    found, _ = algos()
+    p = Pipeline()
+    f = p.add_file(photo)
+    m = p.add_algorithm(found["edges"], found)  # a scalar: can't feed an image input
+    p.set_output(f)
+    t = Pipeline()
+    a = t.add_file(photo)
+    b = t.add_file(photo)
+    t.add_algorithm(found["gain"], found)
+    added = p.append(t, found, feed=m)
+    assert [type(p.stage(i)) for i in added] == [FileStage, FileStage, AlgoStage]
+    assert p.stage(added[2]).inputs == (added[0],) and p.output is None  # the template's output: its last
+    p2 = Pipeline()
+    f = p2.add_file(photo)
+    added = p2.append(t, found, feed=f)
+    assert [type(p2.stage(i)) for i in added] == [FileStage, AlgoStage]  # second file kept, first fed
+
+
+def test_append_without_a_feed_or_files(photo):
+    found, _ = algos()
+    p = Pipeline()
+    t, _, _, _ = chain(photo)
+    assert len(p.append(t, found)) == 3 and isinstance(p.stages[0], FileStage)
+    gen = Pipeline()
+    gen.set_canvas_size(50, 60)
+    gen.stages.append(AlgoStage(7, "edges", {}, (None,)))
+    gen._next_id = 8
+    before = p.canvas_size
+    added = p.append(gen, found, feed=p.output_id())
+    assert p.stage(added[0]).inputs == (None,) and p.canvas_size == before

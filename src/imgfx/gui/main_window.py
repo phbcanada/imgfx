@@ -162,7 +162,12 @@ class MainWindow(QMainWindow):
                                     triggered=self.new_pipeline))
         self._template_menu = file_menu.addMenu("New from &Template")
         self._template_menu.setToolTipsVisible(True)
-        self._template_menu.aboutToShow.connect(self._fill_template_menu)
+        self._template_menu.aboutToShow.connect(
+            lambda: self._fill_template_menu(self._template_menu, self.open_document))
+        self._append_menu = file_menu.addMenu("A&ppend Template")
+        self._append_menu.setToolTipsVisible(True)
+        self._append_menu.aboutToShow.connect(
+            lambda: self._fill_template_menu(self._append_menu, self.append_template))
         file_menu.addAction(QAction("&Open…", self, shortcut=QKeySequence.StandardKey.Open,
                                     triggered=self.open_dialog))
         self._recent_menu = file_menu.addMenu("Open &Recent")
@@ -397,20 +402,21 @@ class MainWindow(QMainWindow):
 
     # --- templates ---
 
-    def _fill_template_menu(self) -> None:
-        self._template_menu.clear()
+    def _fill_template_menu(self, menu, action) -> None:
+        """Built-in templates, then the user's; choosing one calls `action(path)`."""
+        menu.clear()
         templates = document.list_templates()
         builtin = True
         for t in templates:
-            if builtin and not t.builtin and not self._template_menu.isEmpty():
-                self._template_menu.addSeparator()
+            if builtin and not t.builtin and not menu.isEmpty():
+                menu.addSeparator()
             builtin = t.builtin
-            act = self._template_menu.addAction(t.name, lambda path=t.path: self.open_document(path))
+            act = menu.addAction(t.name, lambda path=t.path: action(path))
             act.setToolTip(t.description)
         if not templates:
-            self._template_menu.addAction("No Templates").setEnabled(False)
-        self._template_menu.addSeparator()
-        self._template_menu.addAction("Show My Templates Folder", self._show_templates_folder)
+            menu.addAction("No Templates").setEnabled(False)
+        menu.addSeparator()
+        menu.addAction("Show My Templates Folder", self._show_templates_folder)
 
     def _show_templates_folder(self) -> None:
         folder = document.user_templates_dir()
@@ -425,6 +431,25 @@ class MainWindow(QMainWindow):
         if pipeline.empty_slots():
             names = ", ".join(pipeline.stage(sid).slot or "File" for sid in pipeline.empty_slots())
             self.statusBar().showMessage(f"Choose files for: {names} (Replace File… or drop images)", 10000)
+
+    def append_template(self, path: str | Path) -> None:
+        """Add a template's stages to the end of the pipeline, fed by the output stage."""
+        try:
+            doc = document.load(path)
+            if doc.kind != "template":
+                raise PipelineError(f"{Path(path).name} is not a template")
+            added = document.append_template(self.pipeline, doc, self.algorithms)
+        except (OSError, PipelineError) as e:
+            QMessageBox.warning(self, "Append Template", f"Could not append the template:\n{e}")
+            return
+        for note in self.pipeline.update_algorithms(self.algorithms):
+            log.warning(note)
+        log.info("Appended template %r (%d stage(s))", doc.name, len(added))
+        empty = [sid for sid in self.pipeline.empty_slots() if sid in added]
+        if empty:
+            names = ", ".join(self.pipeline.stage(sid).slot or "File" for sid in empty)
+            self.statusBar().showMessage(f"Choose files for: {names} (Replace File… or drop images)", 10000)
+        self._changed(structure=True, select=empty[0] if empty else self.pipeline.output_id())
 
     def save_as_template(self) -> None:
         if not self.pipeline.stages:

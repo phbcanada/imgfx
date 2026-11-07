@@ -205,6 +205,45 @@ class Pipeline:
         self.stages.insert(at, stage)
         return stage.id
 
+    def append(self, other: Pipeline, algorithms: dict[str, Algorithm], feed: int | None = None) -> list[int]:
+        """Add a copy of `other`'s stages at the end, with new ids. With `feed` (a stage of
+        this pipeline), `other`'s first file stage is replaced by it: every input that used
+        that file uses `feed` instead, where the type fits (if one doesn't, the file stays,
+        so nothing is left unconnected). Other file stages are kept, empty slots included.
+        `other`'s canvas size is ignored. The output becomes `other`'s output (or the last
+        stage). Returns the ids of the added stages, in order."""
+        first = next((s.id for s in other.stages if isinstance(s, FileStage)), None)
+        if feed is not None and first is not None:
+            self.index(feed)  # must exist
+            for s in other.stages:
+                if isinstance(s, AlgoStage) and first in s.inputs:
+                    alg = algorithms.get(s.algorithm)
+                    for k, source in enumerate(s.inputs):
+                        declared = alg.types[k] if alg is not None and k < len(alg.types) else "any"
+                        if source == first and not self.compatible(declared, feed, algorithms):
+                            first = None  # keep the file: the current result doesn't fit
+                            break
+                if first is None:
+                    break
+        else:
+            first = None
+        ids = {first: feed} if first is not None else {}
+        added = []
+        for s in other.stages:
+            if s.id == first:
+                continue
+            ids[s.id] = self._new_id()
+            if isinstance(s, AlgoStage):
+                s = dataclasses.replace(s, id=ids[s.id], values=dict(s.values),
+                                        inputs=tuple(None if i is None else ids[i] for i in s.inputs))
+            else:
+                s = dataclasses.replace(s, id=ids[s.id])
+            self.stages.append(s)
+            added.append(s.id)
+        if added:
+            self.output = ids.get(other.output) if other.output is not None else None
+        return added
+
     def _insert_at(self, after: int | None) -> int:
         return len(self.stages) if after is None else self.index(after) + 1
 
