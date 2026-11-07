@@ -3,7 +3,7 @@
  "version": 2,
  "kind": "template",
  "name": "Flow Strokes",
- "description": "Painterly strokes that follow the image's edges (Edge Flow \u2192 Smear, line integral convolution).",
+ "description": "Painterly strokes that follow the image's edges (Edge Flow → Smear, line integral convolution).",
  "canvas": [
   2000,
   2000
@@ -27,7 +27,8 @@
     "amount": 2.5,
     "blur": 6.0,
     "smooth": 24.0,
-    "strength": 12.0
+    "strength": 12.0,
+    "threshold": 0.0
    },
    "inputs": [
     1

@@ -8,7 +8,7 @@ from imgfx import algorithms, fields
 from imgfx.color import oklab_to_rgb
 from imgfx.pipeline import evaluate
 
-NAMES = ("range_mask", "edge_flow", "texture", "skeleton", "segments", "voronoi", "reaction_diffusion")
+NAMES = ("range_mask", "edge_flow", "field_mask", "edges", "distance", "texture", "skeleton", "segments", "voronoi", "reaction_diffusion")
 
 
 @pytest.fixture(scope="module")
@@ -98,6 +98,52 @@ def test_edge_flow_proxy_matches_full_resolution(algs):
     proxy = run(algs["edge_flow"], [fields.resize(img, 100, 100)], 0.25, **values)
     small = fields.resize(full, 100, 100)
     assert np.abs(small - proxy).mean() < 0.3  # proxy pixels, out of a 5 px maximum
+
+
+def disc_mask(size=201, radius=60):
+    y, x = np.mgrid[0:size, 0:size].astype(np.float32)
+    return np.clip(radius - np.hypot(x - size // 2, y - size // 2) + 0.5, 0, 1).astype(np.float32)
+
+
+def test_edge_flow_follows_a_scalar_s_contours(algs):
+    out = run(algs["edge_flow"], [disc_mask()], amount=5.0)
+    assert out.shape == (201, 201, 2)
+    right, top = out[100, 160], out[40, 100]  # on the outline, right of and above the centre
+    assert np.hypot(*right) > 5 and abs(right[0]) < 0.1 * abs(right[1])  # vertical there: runs up or down
+    assert np.hypot(*top) > 5 and abs(top[1]) < 0.1 * abs(top[0])  # horizontal at the top
+    assert np.abs(out[100, 100]).max() < 1e-3 and np.abs(out[0, 0]).max() < 1e-3  # flat inside and out
+
+
+def test_edge_flow_along_the_distance_of_a_mask_fills_the_space(algs):
+    dist = run(algs["distance"], [disc_mask()], range=80.0)
+    out = run(algs["edge_flow"], [dist], amount=5.0, strength=20.0)
+    beyond = out[100, 185]  # 25 px outside the outline: still flows around it
+    assert np.hypot(*beyond) > 3 and abs(beyond[0]) < 0.1 * abs(beyond[1])
+
+
+def test_edge_flow_threshold_drops_weak_edges(algs):
+    img = step_image()
+    weak = img.copy()
+    weak[:, 150:] *= 1.2  # a faint second edge
+    plain = run(algs["edge_flow"], [weak], amount=5.0)
+    kept = run(algs["edge_flow"], [weak], amount=5.0, threshold=0.5)
+    assert np.hypot(*plain[100, 150]) > 0.5 and np.hypot(*kept[100, 150]) < 0.05
+    np.testing.assert_allclose(kept[100, 100], plain[100, 100], rtol=1e-4)  # the strong edge stays
+
+
+# --- Field Mask ----------------------------------------------------------------------
+
+def test_field_mask_turns_scales_and_masks(algs):
+    field = np.zeros((10, 20, 2), np.float32)
+    field[..., 0] = 4  # right
+    mask = np.zeros((10, 20), np.float32)
+    mask[:, 10:] = 0.5
+    out = run(algs["field_mask"], [field, mask])
+    assert np.abs(out[:, :10]).max() == 0
+    np.testing.assert_allclose(out[:, 10:], np.broadcast_to([2, 0], (10, 10, 2)))
+    turned = run(algs["field_mask"], [field, mask], rotate=90.0, amount=-2.0, invert=True)
+    np.testing.assert_allclose(turned[0, 0], [0, 8], atol=1e-5)  # up (counter-clockwise), reversed: down
+    np.testing.assert_allclose(turned[0, 15], [0, 4], atol=1e-5)
 
 
 # --- Texture -------------------------------------------------------------------------
