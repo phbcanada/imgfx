@@ -1,0 +1,66 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Ink Drawing",
+ "description": "Coherent ink lines along the photo's edges on warm paper (Line Drawing, composited as black over a Constant).",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "with clear shapes; portraits and buildings work well"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "line_drawing",
+   "name": "Line Drawing",
+   "values": {
+    "width": 4.0,
+    "length": 16.0,
+    "smooth": 16.0,
+    "threshold": 0.03,
+    "sharpness": 25.0
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     0.97,
+     0.95,
+     0.9
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    2,
+    3
+   ]
+  }
+ ]
+}

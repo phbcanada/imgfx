@@ -1,0 +1,132 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Oil Paint",
+ "description": "Broad strokes that follow the forms, with brush texture (Kuwahara; fine noise smeared along Edge Flow, added as Detail Transfer).",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "landscapes, flowers, portraits"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "kuwahara",
+   "name": "Kuwahara",
+   "values": {
+    "radius": 24.0,
+    "sharpness": 10.0,
+    "elongation": 2.0,
+    "smooth": 16.0,
+    "passes": 2
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "noise",
+   "name": "Noise",
+   "values": {
+    "scale": 8.0,
+    "octaves": 2,
+    "roughness": 0.5,
+    "style": "smooth",
+    "contrast": 1.0,
+    "seed": 1
+   },
+   "inputs": []
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     0.6,
+     0.6,
+     0.6
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    3,
+    4
+   ]
+  },
+  {
+   "id": 6,
+   "kind": "algorithm",
+   "algorithm": "edge_flow",
+   "name": "Edge Flow",
+   "values": {
+    "direction": "along",
+    "amount": 2.0,
+    "blur": 6.0,
+    "smooth": 60.0,
+    "strength": 40.0,
+    "threshold": 0.0
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 7,
+   "kind": "algorithm",
+   "algorithm": "smear",
+   "name": "Smear",
+   "values": {
+    "amount": 1.0,
+    "samples": 32,
+    "shape": "both sides",
+    "falloff": "linear",
+    "edges": "clamp"
+   },
+   "inputs": [
+    5,
+    6
+   ]
+  },
+  {
+   "id": 8,
+   "kind": "algorithm",
+   "algorithm": "detail_transfer",
+   "name": "Detail Transfer",
+   "values": {
+    "amount": 0.4,
+    "radius": 0.3,
+    "mode": "add",
+    "smoothing": "blur",
+    "edges": 0.1
+   },
+   "inputs": [
+    2,
+    7
+   ]
+  }
+ ]
+}
