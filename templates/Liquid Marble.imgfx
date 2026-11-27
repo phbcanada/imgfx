@@ -3,7 +3,7 @@
  "version": 2,
  "kind": "template",
  "name": "Liquid Marble",
- "description": "The photo stirred like marbled paint (Domain Warp → Advect: noise warped by noise, followed as a current).",
+ "description": "The photo stirred like marbled paint (Domain Warp \u2192 Advect: noise warped by noise, followed as a current).",
  "canvas": [
   2000,
   2000

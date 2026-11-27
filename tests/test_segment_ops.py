@@ -1,4 +1,4 @@
-"""Per-segment operations: Segment Mean and Segment Mask."""
+"""Per-segment operations: Segment Mean, Segment Mask and Segment Field."""
 
 import numpy as np
 import pytest
@@ -11,7 +11,7 @@ from imgfx.pipeline import evaluate
 @pytest.fixture(scope="module")
 def algs():
     found = {}
-    for name in ("segment_mean", "segment_mask"):
+    for name in ("segment_mean", "segment_mask", "segment_field", "displace"):
         a = algorithms.load_file(algorithms.default_algorithms_dir() / f"{name}.py")
         assert isinstance(a, algorithms.Algorithm), getattr(a, "message", a)
         found[name] = a
@@ -111,3 +111,49 @@ def test_segment_mask_looks_the_same_at_proxy_and_full_resolution(algs):
         full = run(algs["segment_mask"], [ids], **values)
         proxy = run(algs["segment_mask"], [fields.resize(ids, 100, 100)], 0.25, **values)
         assert np.abs(fields.resize(full, 100, 100) - proxy).mean() < 0.03, mode
+
+
+def test_segment_field_shifts_each_segment_as_one_piece(algs):
+    ids = grid_labels(200, 50)
+    ids[:50, :50] = 0  # no segment: stays put
+    f = run(algs["segment_field"], [ids], shift=5.0, rotate=0.0)
+    assert f.shape == (200, 200, 2) and f.dtype == np.float32
+    assert not f[:50, :50].any()
+    for i in np.unique(ids[ids > 0]):
+        piece = f[ids == i]
+        assert np.allclose(piece, piece[0], atol=1e-3)  # a pure shift is the same everywhere on the piece
+        assert np.hypot(*piece[0]) <= 0.05 * 200 + 1e-3
+    assert len({tuple(np.round(f[ids == i][0], 3)) for i in range(2, 17)}) == 15
+    assert np.array_equal(f, run(algs["segment_field"], [ids], shift=5.0, rotate=0.0))
+
+
+def test_segment_field_turns_and_scales_about_the_centroid(algs):
+    ids = np.ones((101, 101), np.int32)  # one piece, centroid at (50, 50)
+    f = run(algs["segment_field"], [ids], shift=0.0, rotate=90.0, size=50.0, seed=3)
+    assert np.allclose(f[50, 50], 0, atol=1e-4)  # the centroid stays put
+    # Displacing a coordinate ramp shows where each pixel's content came from: a
+    # rigid turn and scale keeps distances from the centre in one ratio.
+    y, x = np.mgrid[0:101, 0:101].astype(np.float32)
+    src_x, src_y = x - f[..., 0], y - f[..., 1]
+    r_src = np.hypot(src_x - 50, src_y - 50)[50, 60:90]
+    ratio = r_src / np.arange(10, 40)
+    assert np.allclose(ratio, ratio[0], rtol=1e-3) and abs(ratio[0] - 1) > 0.01
+
+
+@pytest.mark.parametrize("direction, sign", [("outward", 1), ("inward", -1)])
+def test_segment_field_outward_moves_pieces_away_from_the_centre(algs, direction, sign):
+    ids = grid_labels(200, 50)
+    f = run(algs["segment_field"], [ids], shift=10.0, rotate=0.0, direction=direction, jitter=0.0, spread=1.0, seed=2)
+    corner = f[10, 10]  # top-left piece: outward is up and left
+    assert sign * corner[0] < 0 and sign * corner[1] < 0
+    assert np.hypot(*f[190, 190]) > np.hypot(*f[110, 110])  # further from the centre moves further
+
+
+def test_segment_field_proxy_matches_full_resolution(algs):
+    ids = grid_labels(400, 80)
+    values = {"shift": 3.0, "rotate": 20.0, "size": 10.0, "seed": 5}
+    full = run(algs["segment_field"], [ids], 1.0, **values)
+    proxy = run(algs["segment_field"], [fields.resize(ids, 100, 100)], 0.25, **values)
+    small = fields.resize(full, 100, 100)
+    inside = fields.resize(ids, 100, 100) == fields.resize(np.roll(ids, 2, (0, 1)), 100, 100)  # away from cell edges
+    assert np.abs(small - proxy)[inside].mean() < 0.05 * np.abs(proxy).mean()

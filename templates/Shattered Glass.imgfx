@@ -1,0 +1,119 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Shattered Glass",
+ "description": "The photo as a pane struck at one point: Voronoi shards, densest at the impact, each knocked outward and turned a little (Gradient \u2192 Voronoi \u2192 Segment Field \u2192 Displace), with dark cracks.",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "any photo; move the impact with the Gradient's centre"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "gradient",
+   "name": "Gradient",
+   "values": {
+    "shape": "radial",
+    "angle": 0.0,
+    "center_x": 0.55,
+    "center_y": 0.4,
+    "size": 0.6,
+    "repeat": "clamp",
+    "falloff": "ease out",
+    "invert": true
+   },
+   "inputs": []
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "voronoi",
+   "name": "Voronoi",
+   "values": {
+    "mode": "scatter",
+    "spacing": 90.0,
+    "threshold": 0.1,
+    "smooth": 4.0,
+    "seed": 1
+   },
+   "inputs": [
+    2
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "segment_field",
+   "name": "Segment Field",
+   "values": {
+    "shift": 2.0,
+    "direction": "outward",
+    "rotate": 10.0,
+    "size": 4.0,
+    "center_x": 0.55,
+    "center_y": 0.4,
+    "spread": 0.3,
+    "jitter": 40.0,
+    "seed": 1
+   },
+   "inputs": [
+    3
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "displace",
+   "name": "Displace",
+   "values": {
+    "amount": 1.0,
+    "edges": "mirror"
+   },
+   "inputs": [
+    1,
+    4
+   ]
+  },
+  {
+   "id": 6,
+   "kind": "algorithm",
+   "algorithm": "segment_mask",
+   "name": "Segment Mask",
+   "values": {
+    "mode": "borders",
+    "fraction": 0.5,
+    "width": 6.0,
+    "feather": 0.0,
+    "invert": false,
+    "seed": 1
+   },
+   "inputs": [
+    3
+   ]
+  },
+  {
+   "id": 7,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    6,
+    5
+   ]
+  }
+ ]
+}
