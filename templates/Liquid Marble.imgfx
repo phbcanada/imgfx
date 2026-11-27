@@ -1,0 +1,52 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Liquid Marble",
+ "description": "The photo stirred like marbled paint (Domain Warp → Advect: noise warped by noise, followed as a current).",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "colourful, with large shapes"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "domain_warp",
+   "name": "Domain Warp",
+   "values": {
+    "amount": 5.0,
+    "scale": 45.0,
+    "octaves": 2,
+    "roughness": 0.35,
+    "iterations": 2,
+    "warp": 2.0,
+    "seed": 1
+   },
+   "inputs": []
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "advect",
+   "name": "Advect",
+   "values": {
+    "amount": 1.0,
+    "steps": 16,
+    "edges": "mirror"
+   },
+   "inputs": [
+    1,
+    2
+   ]
+  }
+ ]
+}

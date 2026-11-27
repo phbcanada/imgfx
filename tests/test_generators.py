@@ -1,4 +1,4 @@
-"""Milestone 5 generators: Gradient and Noise."""
+"""Generators: Gradient, Noise and Domain Warp."""
 
 import numpy as np
 import pytest
@@ -10,7 +10,7 @@ from imgfx.pipeline import evaluate
 @pytest.fixture(scope="module")
 def algs():
     found = {}
-    for name in ("gradient", "noise"):
+    for name in ("gradient", "noise", "domain_warp"):
         a = algorithms.load_file(algorithms.default_algorithms_dir() / f"{name}.py")
         assert isinstance(a, algorithms.Algorithm), getattr(a, "message", a)
         found[name] = a
@@ -76,3 +76,30 @@ def test_noise_proxy_matches_full_resolution(algs):
     small = fields.resize(full, 200, 200)
     assert np.corrcoef(small.ravel(), proxy.ravel())[0, 1] > 0.97
     assert abs(float(small.std()) - float(proxy.std())) < 0.03
+
+
+def test_domain_warp_is_a_vector_field_of_the_right_length(algs):
+    f = gen(algs["domain_warp"], 1000, 600, scale=10.0, amount=2.0)
+    assert f.shape == (600, 1000, 2) and f.dtype == np.float32
+    longest = 0.02 * 1000  # Amount is a percentage of the long side
+    assert np.allclose(f.std(axis=(0, 1)), 0.4 * longest, rtol=0.15)
+    assert 0.9 < float((np.hypot(f[..., 0], f[..., 1]) < longest).mean()) < 0.99
+    assert np.array_equal(f, gen(algs["domain_warp"], 1000, 600, scale=10.0, amount=2.0))
+    other = gen(algs["domain_warp"], 1000, 600, scale=10.0, amount=2.0, seed=2)
+    assert abs(np.corrcoef(f[..., 0].ravel(), other[..., 0].ravel())[0, 1]) < 0.3
+    assert not gen(algs["domain_warp"], 100, 100, amount=0.0).any()
+
+
+def test_domain_warp_iterations_fold_the_field(algs):
+    plain = gen(algs["domain_warp"], 600, 600, iterations=0)
+    warped = gen(algs["domain_warp"], 600, 600, iterations=3, warp=2.0)
+    slope = lambda f: float(np.abs(np.diff(f, axis=1)).mean())  # noqa: E731
+    assert slope(warped) > 2 * slope(plain)
+
+
+@pytest.mark.parametrize("values", [{"iterations": 0}, {}])
+def test_domain_warp_proxy_matches_full_resolution(algs, values):
+    full = gen(algs["domain_warp"], 2000, 1500, 1.0, **values)
+    proxy = gen(algs["domain_warp"], 500, 375, 0.25, **values)
+    small = fields.resize(full, 500, 375)  # also scales the vectors by 0.25
+    assert np.abs(small - proxy).mean() < 0.05 * np.abs(proxy).mean()
