@@ -1,41 +1,46 @@
-"""Range Mask: select pixels by lightness, chroma and hue (a darktable-style parametric mask).
+"""Range Mask: select pixels by lightness, saturation and hue (a darktable-style parametric mask).
 
-Colour is measured in OKLab on unpremultiplied values: lightness L (0 black, 1 white,
-perceptually even), chroma C (0 grey, about 0.3 for the most saturated sRGB colours)
-and hue h (degrees: about 30 red, 110 yellow, 140 green, 200 cyan, 265 blue, 330 magenta).
+Colour is measured on unpremultiplied values: lightness is OKLab L (0 black, 1 white,
+perceptually even); saturation is Okhsl saturation in percent (0 grey, 100 the most
+saturated colour sRGB has at that hue and lightness, so a deep navy or a dark red at
+the gamut edge counts as 100, as in a colour picker; colours beyond sRGB count as 100);
+hue is the OKLab hue angle (degrees: about 30 red, 110 yellow, 140 green, 200 cyan,
+265 blue, 330 magenta).
 
-Each of the three gives 1 inside its range and fades to 0 over its Soft margin outside
-it; the mask is their product. A Hue width of 360 accepts every hue. Hue means little
-for nearly grey pixels, so with a narrower hue range they fade out of the mask as their
-chroma falls below about 0.04. Smooth blurs the mask (alpha-weighted, a spatial
-parameter); the result is multiplied by the input's alpha.
+Lightness and Saturation are ranges (one slider with two thumbs). Each of the three
+gives 1 inside its range and fades to 0 over its Soft margin outside it; the mask is
+their product. A Hue width of 360 accepts every hue. Hue means little for nearly grey
+pixels, so with a narrower hue range they fade out of the mask as their OKLab chroma
+falls below about 0.04. Near black, saturation is easily high (a little colour noise
+is already a large share of the little colour that fits), so combine a Saturation
+range with a Lightness range when selecting saturated colours. Smooth blurs the mask
+(alpha-weighted, a spatial parameter); the result is multiplied by the input's alpha.
 """
 
 import numpy as np
 
-from imgfx.color import rgb_to_oklab
+from imgfx.color import okhsl_saturation, rgb_to_oklab
 from imgfx.filters import unpremultiply, weighted_gaussian
 
 NAME = "Range Mask"
 CATEGORY = "Extract"
-DESCRIPTION = "Mask of the pixels within lightness, chroma and hue ranges (OKLab), softly feathered."
+DESCRIPTION = "Mask of the pixels within lightness, saturation and hue ranges, softly feathered."
 INPUTS = {"image": "image"}
 OUTPUT = "scalar"
 PARAMS = {
-    "lightness_min":  {"type": "float", "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.01},
-    "lightness_max":  {"type": "float", "default": 1.0, "min": 0.0, "max": 1.0, "step": 0.01},
-    "lightness_soft": {"type": "float", "default": 0.1, "min": 0.0, "max": 0.5, "step": 0.01},
-    "chroma_min":     {"type": "float", "default": 0.0, "min": 0.0, "max": 0.4, "step": 0.005},
-    "chroma_max":     {"type": "float", "default": 0.4, "min": 0.0, "max": 0.4, "step": 0.005},
-    "chroma_soft":    {"type": "float", "default": 0.02, "min": 0.0, "max": 0.2, "step": 0.005},
-    "hue":            {"type": "float", "default": 30.0, "min": 0.0, "max": 360.0, "step": 1.0, "label": "Hue (°)"},
-    "hue_width":      {"type": "float", "default": 360.0, "min": 0.0, "max": 360.0, "step": 1.0,
-                       "label": "Hue width (°)"},
-    "hue_soft":       {"type": "float", "default": 20.0, "min": 0.0, "max": 180.0, "step": 1.0,
-                       "label": "Hue soft (°)"},
-    "smooth":         {"type": "float", "default": 0.0, "min": 0.0, "max": 100.0, "step": 0.5, "spatial": True,
-                       "label": "Smooth (px)"},
-    "invert":         {"type": "bool", "default": False},
+    "lightness":       {"type": "range", "default": [0.0, 1.0], "min": 0.0, "max": 1.0, "step": 0.01},
+    "lightness_soft":  {"type": "float", "default": 0.1, "min": 0.0, "max": 0.5, "step": 0.01},
+    "saturation":      {"type": "range", "default": [0.0, 100.0], "min": 0.0, "max": 100.0, "step": 1.0,
+                        "label": "Saturation (%)"},
+    "saturation_soft": {"type": "float", "default": 5.0, "min": 0.0, "max": 50.0, "step": 0.5},
+    "hue":             {"type": "float", "default": 30.0, "min": 0.0, "max": 360.0, "step": 1.0, "label": "Hue (°)"},
+    "hue_width":       {"type": "float", "default": 360.0, "min": 0.0, "max": 360.0, "step": 1.0,
+                        "label": "Hue width (°)"},
+    "hue_soft":        {"type": "float", "default": 20.0, "min": 0.0, "max": 180.0, "step": 1.0,
+                        "label": "Hue soft (°)"},
+    "smooth":          {"type": "float", "default": 0.0, "min": 0.0, "max": 100.0, "step": 0.5, "spatial": True,
+                        "label": "Smooth (px)"},
+    "invert":          {"type": "bool", "default": False},
 }
 
 _GREY_CHROMA = 0.04  # below this chroma, hue fades out of consideration
@@ -50,17 +55,19 @@ def _smoothstep(edge0, edge1, x):
 
 def _band(x, lo, hi, soft):
     """1 on [lo, hi], fading to 0 over `soft` outside it."""
+    if soft <= 0:  # a hard band, both ends included
+        return ((x >= lo) & (x <= hi)).astype(np.float32)
     return _smoothstep(lo - soft, lo, x) * (1 - _smoothstep(hi, hi + soft, x))
 
 
-def run(image, lightness_min, lightness_max, lightness_soft, chroma_min, chroma_max, chroma_soft,
-        hue, hue_width, hue_soft, smooth, invert, ctx):
+def run(image, lightness, lightness_soft, saturation, saturation_soft, hue, hue_width, hue_soft, smooth,
+        invert, ctx):
     rgb, alpha = unpremultiply(image)
     lab = rgb_to_oklab(np.maximum(rgb, 0))
-    lightness = lab[..., 0]
     chroma = np.hypot(lab[..., 1], lab[..., 2])
-    m = _band(lightness, lightness_min, lightness_max, lightness_soft)
-    m *= _band(chroma, chroma_min, chroma_max, chroma_soft)
+    m = _band(lab[..., 0], *lightness, lightness_soft)
+    if saturation != (0.0, 100.0):   # the full range accepts everything: skip the work
+        m *= _band(okhsl_saturation(lab) * np.float32(100), *saturation, saturation_soft)
     if hue_width < 360:
         h = np.degrees(np.arctan2(lab[..., 2], lab[..., 1]))
         dist = np.abs((h - hue + 180) % 360 - 180)  # 0..180 degrees from the centre hue

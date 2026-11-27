@@ -40,12 +40,16 @@
    "algorithm": "range_mask",
    "name": "Range Mask",
    "values": {
-    "lightness_min": 0.3,
-    "lightness_max": 0.85,
+    "lightness": [
+     0.3,
+     0.85
+    ],
     "lightness_soft": 0.1,
-    "chroma_min": 0.0,
-    "chroma_max": 0.4,
-    "chroma_soft": 0.02,
+    "saturation": [
+     0.0,
+     100.0
+    ],
+    "saturation_soft": 5.0,
     "hue": 30.0,
     "hue_width": 360.0,
     "hue_soft": 20.0,

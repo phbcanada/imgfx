@@ -55,7 +55,7 @@ def label_agreement(a, b):
 def test_range_mask_selects_lightness(algs):
     dark, mid, light = oklch(0.2, 0, 0), oklch(0.5, 0, 0), oklch(0.9, 0, 0)
     img = np.concatenate([dark, mid, light], axis=1)
-    out = run(algs["range_mask"], [img], lightness_min=0.4, lightness_max=0.6, lightness_soft=0.05)
+    out = run(algs["range_mask"], [img], lightness=[0.4, 0.6], lightness_soft=0.05)
     assert out[:, :8].max() < 1e-3 and out[:, 8:16].min() > 0.99 and out[:, 16:].max() < 1e-3
 
 
@@ -68,13 +68,39 @@ def test_range_mask_selects_hue_and_leaves_out_greys(algs):
     assert wrap.min() > 0.99  # hue distance wraps around 360°
 
 
-def test_range_mask_chroma_alpha_and_invert(algs):
+def test_range_mask_saturation_alpha_and_invert(algs):
     vivid = oklch(0.6, 0.2, 140)
     rgba = np.concatenate([vivid, np.ones((8, 8, 1), np.float32)], axis=2)
     rgba[:, :4] = 0  # transparent left half
-    out = run(algs["range_mask"], [rgba], chroma_min=0.1)
+    out = run(algs["range_mask"], [rgba], saturation=[60.0, 100.0])
     assert out[:, 4:].min() > 0.99 and out[:, :4].max() == 0
-    assert run(algs["range_mask"], [vivid], chroma_max=0.05, chroma_soft=0.01, invert=True).min() > 0.99
+    assert run(algs["range_mask"], [vivid], saturation=[0.0, 30.0], saturation_soft=5.0, invert=True).min() > 0.99
+
+
+def test_range_mask_saturation_is_relative_to_the_gamut_at_that_lightness(algs):
+    # A dark red on the gamut edge has little chroma but full saturation; a pale pink of
+    # more chroma is less saturated than it.
+    dark_red = np.zeros((8, 8, 3), np.float32)
+    dark_red[..., 0] = 0.05
+    pink = np.broadcast_to(np.array([0.9, 0.5, 0.5], np.float32), (8, 8, 3)).copy()
+    img = np.concatenate([dark_red, pink], axis=1)
+    out = run(algs["range_mask"], [img], saturation=[90.0, 100.0], saturation_soft=0.0)
+    assert out[:, :8].min() == 1 and out[:, 8:].max() == 0
+
+
+def test_range_mask_loads_old_lightness_and_chroma_values(algs):
+    from imgfx.graph import Pipeline
+
+    p = Pipeline.from_json({"format": "imgfx-pipeline", "version": 2, "stages": [{"id": 1, "kind": "file", "path": None},
+                                       {"id": 2, "kind": "algorithm", "algorithm": "range_mask", "inputs": [1],
+                                        "values": {"lightness_min": 0.3, "lightness_max": 0.8, "lightness_soft": 0.1,
+                                                   "chroma_min": 0.05, "chroma_max": 0.4, "chroma_soft": 0.02}}]})
+    notes = p.update_algorithms({"range_mask": algs["range_mask"]})
+    values = p.stages[1].values
+    assert values["lightness"] == (0.3, 0.8) and values["saturation"] == (0.0, 100.0)
+    assert any("became the range lightness" in n for n in notes)
+    assert any("'chroma_min' dropped" in n for n in notes)
+    assert not any("lightness_min" in n and "dropped" in n for n in notes)
 
 
 # --- Edge Flow -----------------------------------------------------------------------
