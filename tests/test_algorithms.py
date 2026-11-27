@@ -287,6 +287,29 @@ def test_bad_range_params(tmp_path, spec):
     assert isinstance(result, LoadError)
 
 
+def test_pick_hook(tmp_path):
+    a = load(tmp_path, GOOD + "\ndef pick(colour, values, extend):\n    return {}\n")
+    assert isinstance(a, Algorithm), a
+    assert callable(a.pick)
+    assert load(tmp_path, GOOD).pick is None
+
+
+@pytest.mark.parametrize("extra", [
+    "pick = 3\n",
+    "def pick(colour, values):\n    return {}\n",
+    "def pick(values, colour, extend):\n    return {}\n",
+])
+def test_bad_pick_hooks(tmp_path, extra):
+    assert isinstance(load(tmp_path, GOOD + "\n" + extra), LoadError)
+
+
+def test_pick_needs_an_image_first_input(tmp_path):
+    src = ('NAME = "M"\nINPUTS = {"mask": "scalar"}\nOUTPUT = "scalar"\n'
+           "def run(mask, ctx):\n    return mask\ndef pick(colour, values, extend):\n    return {}\n")
+    result = load(tmp_path, src)
+    assert isinstance(result, LoadError) and "pick needs a first input" in result.message
+
+
 TYPED = 'NAME = "T"\nINPUTS = {{"a": {inputs}}}\nOUTPUT = {output}\ndef run(a, ctx):\n    pass\n'
 
 

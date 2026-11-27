@@ -167,3 +167,53 @@ def evaluate(
     if factor != 1.0:
         result = fields.resize(result, width, height)
     return result
+
+
+# --- picking a colour on the viewer ------------------------------------------------
+
+def sample_colour(arr: np.ndarray, fx: float, fy: float, radius: int = 2) -> tuple[float, float, float] | None:
+    """The colour of a stage array at (fx, fy), fractions of its width and height:
+    linear, unpremultiplied rgb averaged over the (2·radius+1)² pixels around it
+    (weighted by alpha, so transparent pixels don't count). A scalar counts as grey, as
+    it would on an image input. None for vectors and labels, or where it's transparent."""
+    kind = fields.data_type(arr)
+    if kind == "scalar":
+        arr = fields.convert(arr, "rgb")
+    elif kind not in ("rgb", "rgba"):
+        return None
+    h, w = arr.shape[:2]
+    x, y = min(max(int(fx * w), 0), w - 1), min(max(int(fy * h), 0), h - 1)
+    patch = np.asarray(arr[max(y - radius, 0):y + radius + 1, max(x - radius, 0):x + radius + 1], np.float64)
+    patch = patch.reshape(-1, patch.shape[-1])
+    if patch.shape[1] == 4:
+        total = patch[:, 3].sum()
+        if total <= 1e-6:
+            return None
+        rgb = patch[:, :3].sum(axis=0) / total   # premultiplied sums / alpha: straight colour
+    else:
+        rgb = patch.mean(axis=0)
+    return tuple(float(c) for c in rgb)
+
+
+def apply_pick(alg: Algorithm, colour: tuple[float, float, float], values: dict[str, Any],
+               extend: bool) -> dict[str, Any]:
+    """The stage's values after picking `colour` (see `sample_colour`): calls the
+    algorithm's `pick` with the current values (as stored) and returns all values with
+    its changes coerced. `extend` is True for Shift-click."""
+    if alg.pick is None:
+        raise AlgorithmError(f"{alg.name} has no pick(colour, values, extend)")
+    current = {name: spec.coerce(values.get(name, spec.default)) for name, spec in alg.params.items()}
+    try:
+        changes = alg.pick(colour=tuple(colour), values=dict(current), extend=bool(extend))
+    except Exception as e:
+        raise AlgorithmError(f"{alg.name} ({alg.path.name}): pick raised {type(e).__name__}: {e}",
+                             traceback.format_exc()) from e
+    if not isinstance(changes, dict):
+        raise AlgorithmError(f"{alg.name}: pick must return a dict of parameter values, got {type(changes).__name__}")
+    unknown = set(changes) - set(alg.params)
+    if unknown:
+        raise AlgorithmError(f"{alg.name}: pick returned unknown parameters {sorted(unknown)}")
+    try:
+        return current | {name: alg.params[name].coerce(v) for name, v in changes.items()}
+    except (ValueError, TypeError) as e:
+        raise AlgorithmError(f"{alg.name}: pick returned an invalid value: {e}") from e

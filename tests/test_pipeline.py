@@ -260,3 +260,42 @@ def test_output_may_be_one_of_a_list():
     bad = make_alg(lambda image, ctx: np.zeros((*IMG.shape[:2], 2), np.float32), output="rgba|scalar")
     with pytest.raises(AlgorithmError, match=r"OUTPUT is one of \['rgba', 'scalar'\], got vector"):
         evaluate(bad, [IMG], {}, 1.0)
+
+
+# --- picking ---
+
+def test_sample_colour_averages_unpremultiplied_colour():
+    from imgfx.pipeline import sample_colour
+    img = np.zeros((10, 10, 4), np.float32)
+    img[..., 0] = 0.25       # premultiplied red 0.5 at alpha 0.5
+    img[..., 3] = 0.5
+    assert sample_colour(img, 0.5, 0.5) == pytest.approx((0.5, 0.0, 0.0))
+    img[:, :, 3] = 0
+    img[..., :3] = 0
+    assert sample_colour(img, 0.5, 0.5) is None                 # all transparent
+    assert sample_colour(np.full((4, 4), 0.5, np.float32), 0.1, 0.9)[0] == pytest.approx(0.214, abs=1e-3)  # grey
+    assert sample_colour(np.zeros((4, 4, 2), np.float32), 0.5, 0.5) is None   # a vector field
+    rgb = np.zeros((10, 20, 3), np.float32)
+    rgb[:, 10:] = 1
+    assert sample_colour(rgb, 0.99, 0.0) == pytest.approx((1, 1, 1))          # the right edge
+    assert sample_colour(rgb, 0.0, 0.0) == pytest.approx((0, 0, 0))
+
+
+def test_apply_pick_coerces_and_checks_the_result():
+    import dataclasses
+    from imgfx.pipeline import apply_pick
+    params = {"band": {"type": "range", "default": [0.0, 1.0], "min": 0, "max": 1},
+              "n": {"type": "int", "default": 3, "min": 0, "max": 5}}
+    base = make_alg(lambda **k: None, params=params)
+    seen = {}
+
+    def pick(colour, values, extend):
+        seen.update(colour=colour, values=values, extend=extend)
+        return {"band": [colour[0] + 0.5, -1]}
+    alg = dataclasses.replace(base, pick=pick)
+    out = apply_pick(alg, (0.2, 0.3, 0.4), {"n": 9}, True)
+    assert out == {"band": (0.0, 0.7), "n": 5}                  # coerced: ordered, clamped
+    assert seen == {"colour": (0.2, 0.3, 0.4), "values": {"band": (0.0, 1.0), "n": 5}, "extend": True}
+    for bad in (lambda **k: 1 / 0, lambda **k: [1], lambda **k: {"nope": 1}, lambda **k: {"n": "x"}):
+        with pytest.raises(AlgorithmError):
+            apply_pick(dataclasses.replace(base, pick=bad), (0, 0, 0), {}, False)

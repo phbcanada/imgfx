@@ -110,6 +110,9 @@ class Algorithm:
     analysis_size: int | None = None   # run at most this long side, then resize to the canvas
     live: bool = True                  # False: too slow to re-run on every change; run on demand
     aligns: bool = False               # True: receives inputs at their own size and fits them itself
+    # Optional pick(colour, values, extend) -> {param: value}: what a colour picked on the
+    # viewer (from the first input) does to the parameters; see CLAUDE.md.
+    pick: Callable | None = field(default=None, hash=False, compare=False)
 
     @property
     def types(self) -> tuple[str, ...]:
@@ -355,10 +358,22 @@ def _validate(module: types.ModuleType, errors: list[str]) -> dict[str, Any]:
             parts = [f"missing {missing}" if missing else "", f"unexpected {extra}" if extra else ""]
             errors.append("run arguments must be the INPUTS, the PARAMS and ctx: " + "; ".join(p for p in parts if p))
 
+    pick = ns.get("pick")
+    if pick is not None:
+        if not callable(pick):
+            errors.append("pick must be a function pick(colour, values, extend)")
+        else:
+            names = list(inspect.signature(pick).parameters)
+            if names != ["colour", "values", "extend"]:
+                errors.append(f"pick must take exactly (colour, values, extend), got ({', '.join(names)})")
+        first = input_types[0].split(TYPE_SEP) if input_types else []
+        if not any(t in ("image", "rgb", "rgba", "any") for t in first):
+            errors.append("pick needs a first input that takes an image (the colour is picked from it)")
+
     return dict(
         name=name, description=description, inputs=tuple(inputs), output=output, params=params, run=run,
         input_types=tuple(input_types), category=category, analysis_size=analysis_size, live=live,
-        aligns=aligns,
+        aligns=aligns, pick=pick,
     )
 
 
