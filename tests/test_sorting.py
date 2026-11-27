@@ -1,4 +1,4 @@
-"""Pixel Sort."""
+"""Pixel Sort and Flow Sort."""
 
 import numpy as np
 import pytest
@@ -7,6 +7,13 @@ from imgfx import algorithms, fields
 from imgfx.color import rgb_to_oklab
 from imgfx.filters import unpremultiply
 from imgfx.pipeline import evaluate
+
+
+@pytest.fixture(scope="module")
+def flow():
+    a = algorithms.load_file(algorithms.default_algorithms_dir() / "flow_sort.py")
+    assert isinstance(a, algorithms.Algorithm), getattr(a, "message", a)
+    return a
 
 
 @pytest.fixture(scope="module")
@@ -108,3 +115,56 @@ def test_pixel_sort_looks_the_same_at_proxy_and_full_resolution(sort):
     ramp_full = lightness(shrunk)[rows].mean(axis=0)
     ramp_proxy = lightness(proxy)[rows].mean(axis=0)
     assert np.abs(ramp_full - ramp_proxy).mean() < 0.03
+
+
+def uniform_field(h, w, dx, dy):
+    f = np.empty((h, w, 2), np.float32)
+    f[..., 0], f[..., 1] = dx, dy
+    return f
+
+
+def vortex(size):
+    y, x = np.mgrid[0:size, 0:size].astype(np.float32) - (size - 1) / 2
+    return np.dstack([-y, x])  # turning clockwise on screen (y points down)
+
+
+@pytest.mark.parametrize("dx, angle", [(3.0, 0.0), (-3.0, 180.0)])
+def test_flow_sort_on_a_straight_field_is_pixel_sort(flow, sort, dx, angle):
+    img = noise(40, 50, 4, seed=1)
+    img[..., :3] *= img[..., 3:]
+    mask = (noise(40, 50, 1, seed=2)[..., 0] > 0.3).astype(np.float32)
+    values = {"min_length": 3.0}  # not Max length: its random cuts are drawn per line, numbered differently
+    straight = run(flow, [img, uniform_field(40, 50, dx, 0.0), mask], spacing=1.0, **values)
+    assert np.array_equal(straight, run(sort, [img, mask], angle=angle, **values))
+
+
+def test_flow_sort_follows_curves_and_moves_pixels_whole(flow):
+    img = noise(120, 120, 4, seed=5)
+    img[..., :3] *= img[..., 3:]
+    mask = np.ones((120, 120), np.float32)
+    mask[:30] = 0
+    out = run(flow, [img, vortex(120), mask], spacing=3.0)
+    assert same_pixels(out, img)
+    assert np.array_equal(out[:30], img[:30])  # outside the mask: untouched
+    # Sorting along circles: lightness changes smoothly around the centre, so it
+    # varies much less between pixels next to each other on a circle than before.
+    y, x = np.mgrid[0:120, 0:120] - 59.5
+    ring = (np.hypot(x, y) > 35) & (np.hypot(x, y) < 50) & (np.arange(120)[:, None] >= 30)
+    tangent_step = lambda a: np.abs(np.diff(lightness(a), axis=1))[ring[:, 1:] & (np.abs(y[:, 1:]) > 40)].mean()  # noqa: E731
+    assert tangent_step(out) < 0.5 * tangent_step(img)
+
+
+def test_flow_sort_looks_the_same_at_proxy_and_full_resolution(flow):
+    img = noise(400, 400, seed=3)
+    y = np.arange(400)[:, None]
+    mask = np.broadcast_to(((y // 40) % 2 == 0).astype(np.float32), (400, 400)).copy()
+    values = {"max_length": 200.0, "spacing": 4.0}
+    full = run(flow, [img, uniform_field(400, 400, 2.0, 0.0), mask], **values)
+    proxy = run(flow, [fields.resize(img, 100, 100), uniform_field(100, 100, 0.5, 0.0),
+                       fields.resize(mask, 100, 100)], 0.25, **values)
+    shrunk = fields.resize(full, 100, 100)
+    rows = (np.arange(100) // 10) % 2 == 0
+    ramp_full = lightness(shrunk)[rows].mean(axis=0)
+    ramp_proxy = lightness(proxy)[rows].mean(axis=0)
+    # As with Pixel Sort, the first proxy column averages the dark starts of runs away.
+    assert np.abs(ramp_full - ramp_proxy).mean() < 0.04

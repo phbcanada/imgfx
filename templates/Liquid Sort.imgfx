@@ -1,0 +1,80 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Liquid Sort",
+ "description": "Pixel sorting that flows with the picture: the mid tones are sorted along streamlines of the image's own edges (Edge Flow \u2192 Flow Sort through a Range Mask).",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "with strong curves or texture"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "edge_flow",
+   "name": "Edge Flow",
+   "values": {
+    "direction": "along",
+    "amount": 1.0,
+    "blur": 4.0,
+    "smooth": 40.0,
+    "strength": 8.0,
+    "threshold": 0.0
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "range_mask",
+   "name": "Range Mask",
+   "values": {
+    "lightness_min": 0.3,
+    "lightness_max": 0.85,
+    "lightness_soft": 0.1,
+    "chroma_min": 0.0,
+    "chroma_max": 0.4,
+    "chroma_soft": 0.02,
+    "hue": 30.0,
+    "hue_width": 360.0,
+    "hue_soft": 20.0,
+    "smooth": 4.0,
+    "invert": false
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "flow_sort",
+   "name": "Flow Sort",
+   "values": {
+    "spacing": 12.0,
+    "key": "lightness",
+    "order": "ascending",
+    "threshold": 0.5,
+    "max_length": 600.0,
+    "min_length": 20.0,
+    "seed": 1
+   },
+   "inputs": [
+    1,
+    2,
+    3
+   ]
+  }
+ ]
+}
