@@ -41,6 +41,40 @@ def accepts(declared: str, actual: str) -> bool:
     return declared == actual
 
 
+# How an array reaches an input that doesn't take its type as it is (see `conversion`).
+ALPHA = "alpha"  # rgba into a scalar input: its alpha (coverage)
+GREY = "grey"    # scalar into an image input: an opaque grey image, as the viewer shows it
+
+
+def conversion(declared: str, actual: str) -> str | None:
+    """How an array of type `actual` reaches an input declared as `declared`: "" when
+    the input takes it as it is, ALPHA (an rgba image as a scalar: its alpha), GREY (a
+    scalar as an image: opaque grey, the value sRGB-decoded as the viewer shows it),
+    or None when it can't. An rgb image has no alpha, so it never becomes a scalar."""
+    if accepts(declared, actual):
+        return ""
+    if actual == "rgba" and accepts(declared, "scalar"):
+        return ALPHA
+    if actual == "scalar" and (accepts(declared, "rgb") or accepts(declared, "rgba")):
+        return GREY
+    return None
+
+
+def convert(arr: np.ndarray, declared: str) -> np.ndarray:
+    """`arr` in a form an input declared as `declared` takes (see `conversion`);
+    unchanged if it takes it as it is, or if no conversion applies."""
+    how = conversion(declared, data_type(arr))
+    if how == ALPHA:
+        return np.ascontiguousarray(arr[..., 3])
+    if how == GREY:
+        g = _srgb_decode(arr)
+        channels = 3 if accepts(declared, "rgb") else 4
+        out = np.ones((*arr.shape, channels), np.float32)
+        out[..., :3] = g[..., None]
+        return out
+    return arr
+
+
 # --- resizing ------------------------------------------------------------------
 
 def _oiio_resize(arr: np.ndarray, width: int, height: int, filtername: str) -> np.ndarray:

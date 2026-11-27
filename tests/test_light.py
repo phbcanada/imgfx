@@ -219,9 +219,15 @@ def test_proxy_and_full_res_agree(light):
     np.testing.assert_allclose(out_small[20:-20, 20:-20], down[20:-20, 20:-20], rtol=0.05, atol=2e-3)
 
 
-def test_scalar_input_is_rejected(light):
-    with pytest.raises(AlgorithmError, match="expects image, got scalar"):
-        run(light, np.ones((10, 10), np.float32))
+def test_a_vector_input_is_rejected(light):
+    with pytest.raises(AlgorithmError, match="expects image, got vector"):
+        run(light, np.ones((10, 10, 2), np.float32))
+
+
+def test_a_scalar_input_is_adjusted_as_grey(light):
+    out = run(light, np.full((10, 10), 0.5, np.float32))
+    assert out.shape == (10, 10, 3)
+    np.testing.assert_allclose(out[..., 0], out[..., 2], atol=1e-5)
 
 
 def test_tone_curve_default_depends_on_the_kind_of_input(light):

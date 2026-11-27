@@ -7,6 +7,7 @@ from typing import Any
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
+from imgfx import fields
 from imgfx.algorithms import Algorithm
 from imgfx.graph import AlgoStage, FileStage, Pipeline
 from imgfx.gui.param_panel import ParamPanel
@@ -118,14 +119,19 @@ class StagePanel(QWidget):
             combo = QComboBox()
             combo.addItem("—", None)
             for n, s in enumerate(earlier, start=1):
-                if pipeline.compatible(declared, s.id, algorithms):
-                    combo.addItem(f"{n} · {_stage_name(s, algorithms)}", s.id)
+                how = pipeline.connection(declared, s.id, algorithms)
+                if how is not None:
+                    combo.addItem(f"{n} · {_stage_name(s, algorithms)}{_CONVERSION_NOTE[how]}", s.id)
             index = combo.findData(src)
             combo.setCurrentIndex(index if index >= 0 else 0)
             combo.currentIndexChanged.connect(lambda _=0, c=combo, k=i: self.input_changed.emit(k, c.currentData()))
             accepted = declared.replace("|", " or ")
             label = QLabel(f"{name} ({accepted})")
-            label.setToolTip(f"Accepts {accepted}")
+            label.setToolTip(f"Accepts {accepted}"
+                             + (", or an rgba image's alpha" if fields.accepts(declared, "scalar")
+                                and not fields.accepts(declared, "rgba") else "")
+                             + (", or a scalar as grey" if fields.accepts(declared, "rgb")
+                                and not fields.accepts(declared, "scalar") else ""))
             self._inputs.addRow(label, combo)
 
     def set_running(self, running: bool) -> None:
@@ -139,6 +145,10 @@ class StagePanel(QWidget):
 
     def clear_error(self) -> None:
         self._error.hide()
+
+
+# Shown after a stage in an input's drop-down when it reaches the input through a conversion.
+_CONVERSION_NOTE = {"": "", fields.ALPHA: " (alpha)", fields.GREY: " (as grey)"}
 
 
 def _stage_name(stage, algorithms) -> str:

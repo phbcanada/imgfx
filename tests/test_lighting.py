@@ -344,9 +344,15 @@ def test_subsampled_base_ignores_transparent_neighbours(lighting, small_grid):
     assert row[190:].max() == pytest.approx(row[:40].mean(), rel=2e-3)
 
 
-def test_scalar_input_is_rejected(lighting):
-    with pytest.raises(AlgorithmError, match="expects image, got scalar"):
-        run(lighting, np.ones((10, 10), np.float32), shadows=10)
+def test_a_vector_input_is_rejected(lighting):
+    with pytest.raises(AlgorithmError, match="expects image, got vector"):
+        run(lighting, np.ones((10, 10, 2), np.float32), shadows=10)
+
+
+def test_a_scalar_input_is_adjusted_as_grey(lighting):
+    out = run(lighting, np.full((10, 10), 0.5, np.float32), shadows=10)
+    assert out.shape == (10, 10, 3)
+    np.testing.assert_allclose(out[..., 0], out[..., 2], atol=1e-5)
 
 
 def test_tone_map_default_depends_on_the_kind_of_input(lighting):

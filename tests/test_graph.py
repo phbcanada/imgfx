@@ -461,19 +461,28 @@ def test_append_keeps_other_files_and_a_file_the_feed_does_not_fit(photo):
     found, _ = algos()
     p = Pipeline()
     f = p.add_file(photo)
-    m = p.add_algorithm(found["edges"], found)  # a scalar: can't feed an image input
+    m = p.add_algorithm(found["edges"], found)  # a scalar: feeds an image input as grey
     p.set_output(f)
     t = Pipeline()
     a = t.add_file(photo)
     b = t.add_file(photo)
     t.add_algorithm(found["gain"], found)
     added = p.append(t, found, feed=m)
-    assert [type(p.stage(i)) for i in added] == [FileStage, FileStage, AlgoStage]
-    assert p.stage(added[2]).inputs == (added[0],) and p.output is None  # the template's output: its last
+    assert [type(p.stage(i)) for i in added] == [FileStage, AlgoStage]  # second file kept, first fed
+    assert p.stage(added[1]).inputs == (m,) and p.output is None  # the template's output: its last
     p2 = Pipeline()
     f = p2.add_file(photo)
     added = p2.append(t, found, feed=f)
-    assert [type(p2.stage(i)) for i in added] == [FileStage, AlgoStage]  # second file kept, first fed
+    assert [type(p2.stage(i)) for i in added] == [FileStage, AlgoStage]
+    # A file may be rgb, which has no alpha, so it never replaces a file used as a mask.
+    t2 = Pipeline()
+    a = t2.add_file(photo)
+    b = t2.add_file(photo)
+    u = t2.add_algorithm(found["push"], found)
+    t2.set_input(u, 0, b)
+    t2.set_input(u, 1, a)
+    added = p2.append(t2, found, feed=f)
+    assert [type(p2.stage(i)) for i in added] == [FileStage, FileStage, AlgoStage]
 
 
 def test_append_without_a_feed_or_files(photo):

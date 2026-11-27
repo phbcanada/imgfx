@@ -44,6 +44,17 @@ _RENAMED = {
 DEFAULT_CANVAS_SIZE = (2000, 2000)
 
 
+
+def _options(produced: str) -> list[str]:
+    """The data types a `Pipeline.produces` answer may stand for ("image": rgb or rgba)."""
+    return [t for p in produced.split("|") for t in (("rgb", "rgba") if p == "image" else (p,))]
+
+
+# One tiny array of each type, to find a conversion's result type.
+_EXAMPLES = {"rgb": np.zeros((1, 1, 3), np.float32), "rgba": np.zeros((1, 1, 4), np.float32),
+             "scalar": np.zeros((1, 1), np.float32), "vector": np.zeros((1, 1, 2), np.float32),
+             "labels": np.zeros((1, 1), np.int32)}
+
 class PipelineError(Exception):
     """An edit that would break the stage order (or refers to a missing stage)."""
 
@@ -157,17 +168,40 @@ class Pipeline:
         if alg.output != "same":
             return alg.output
         if s.inputs and s.inputs[0] is not None:
-            return self.produces(s.inputs[0], algorithms)
+            produced = self.produces(s.inputs[0], algorithms)
+            if produced == "unknown" or not alg.types:
+                return produced
+            # The first input's layout as the stage receives it (a scalar may arrive as grey).
+            received = []
+            for t in _options(produced):
+                how = fields.conversion(alg.types[0], t)
+                t = t if how in ("", None) else fields.data_type(fields.convert(_EXAMPLES[t], alg.types[0]))
+                if t not in received:
+                    received.append(t)
+            return "image" if received == ["rgb", "rgba"] else "|".join(received)
         return alg.types[0] if alg.types else "unknown"
 
-    def compatible(self, declared: str, stage_id: int, algorithms: dict[str, Algorithm]) -> bool:
-        """Whether stage `stage_id` can feed an input declared as `declared`."""
+    def connection(self, declared: str, stage_id: int, algorithms: dict[str, Algorithm],
+                   certain: bool = False) -> str | None:
+        """How stage `stage_id` can feed an input declared as `declared`: "" as it is,
+        fields.ALPHA or fields.GREY through a conversion, None not at all. A stage whose
+        type isn't known yet fits as it is. With `certain`, a conversion counts only if
+        every type the stage may produce fits (a file may be rgb, which has no alpha)."""
         produced = self.produces(stage_id, algorithms)
         if produced == "unknown":
-            return True
-        # It fits if any type the stage may produce fits ("image" may be rgb or rgba).
-        options = [t for p in produced.split("|") for t in (("rgb", "rgba") if p == "image" else (p,))]
-        return any(fields.accepts(declared, t) for t in options)
+            return ""
+        hows = [fields.conversion(declared, t) for t in _options(produced)]
+        if "" in hows:
+            return ""
+        found = [h for h in hows if h is not None]
+        if not found or (certain and len(found) < len(hows)):
+            return None
+        return found[0]
+
+    def compatible(self, declared: str, stage_id: int, algorithms: dict[str, Algorithm]) -> bool:
+        """Whether stage `stage_id` can feed an input declared as `declared`, as it is
+        or through a conversion (an rgba image as a scalar, a scalar as an image)."""
+        return self.connection(declared, stage_id, algorithms) is not None
 
     # --- editing ---
 
@@ -191,7 +225,9 @@ class Pipeline:
     ) -> int:
         """Add an algorithm stage after stage `after` (default: at the end), wiring each
         input to the nearest compatible earlier stage not already used by another input
-        (or, failing that, the nearest compatible one). The first input passes over
+        (or, failing that, the nearest compatible one). Stages that fit as they are are
+        preferred to conversions (an rgba image as a scalar, a scalar as an image), and a
+        file is never connected to a scalar input automatically (it may have no alpha). The first input passes over
         secondary files (any file but the canvas file) if something else fits: a second
         image is usually meant for a later input, as in "merge this into my photo"."""
         at = self._insert_at(after)
@@ -200,9 +236,11 @@ class Pipeline:
         secondary = {s.id for s in self.stages if isinstance(s, FileStage) and s.id != (canvas.id if canvas else None)}
         inputs: list[int | None] = []
         for k, declared in enumerate(alg.types):
-            fits = [sid for sid in earlier if self.compatible(declared, sid, algorithms)]
-            if k == 0:
-                fits.sort(key=lambda sid: sid in secondary)  # stable: nearest first within each group
+            how = {sid: self.connection(declared, sid, algorithms, certain=True) for sid in earlier}
+            fits = [sid for sid in earlier if how[sid] is not None]
+            # Stages that fit as they are come before conversions (stable: nearest first
+            # within each group); the first input also passes over secondary files.
+            fits.sort(key=lambda sid: (how[sid] != "", k == 0 and sid in secondary))
             unused = [sid for sid in fits if sid not in inputs]
             inputs.append(unused[0] if unused else fits[0] if fits else None)
         stage = AlgoStage(self._new_id(), alg.id, dict(values if values is not None else alg.defaults()), tuple(inputs))
@@ -224,7 +262,7 @@ class Pipeline:
                     alg = algorithms.get(s.algorithm)
                     for k, source in enumerate(s.inputs):
                         declared = alg.types[k] if alg is not None and k < len(alg.types) else "any"
-                        if source == first and not self.compatible(declared, feed, algorithms):
+                        if source == first and self.connection(declared, feed, algorithms, certain=True) is None:
                             first = None  # keep the file: the current result doesn't fit
                             break
                 if first is None:
@@ -263,7 +301,7 @@ class Pipeline:
             for k, source in enumerate(s.inputs):
                 if source == stage_id:
                     declared = alg.types[k] if alg is not None and k < len(alg.types) else "any"
-                    fits = bypass is not None and self.compatible(declared, bypass, algorithms)
+                    fits = bypass is not None and self.connection(declared, bypass, algorithms, certain=True) is not None
                     source = bypass if fits else None
                 inputs.append(source)
             self._replace(dataclasses.replace(s, inputs=tuple(inputs)))
@@ -661,7 +699,7 @@ def check_bypassed_inputs(snap: Snapshot, stage: AlgoStage, alg: Algorithm, sour
     for name, declared, src, r in zip(alg.inputs, alg.types, sources, inputs):
         if not snap.stage(src).enabled:
             actual = fields.data_type(r.array)
-            if not fields.accepts(declared, actual):
+            if fields.conversion(declared, actual) is None:
                 raise StageError(stage.id, f"{alg.name}: input {name!r} expects {declared}, but disabled "
                                            f"stage {snap.index(src) + 1} passes {actual} through")
 

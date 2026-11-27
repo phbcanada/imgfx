@@ -1,7 +1,8 @@
 """Sources, operator and canvas; evaluation.
 
 `evaluate` calls one algorithm on its inputs at a given scale: it checks the
-inputs' types, fits inputs of another size to the canvas, resolves parameters
+inputs' types (converting rgba to its alpha for a scalar input and a scalar to grey
+for an image input; imgfx.fields.conversion), fits inputs of another size to the canvas, resolves parameters
 (scaling spatial ones), builds `ctx`, protects the inputs from modification, and checks that the result matches the declared
 OUTPUT at canvas size. The stage graph (imgfx.graph) builds on it.
 """
@@ -105,8 +106,9 @@ def check_inputs(alg: Algorithm, inputs: list[np.ndarray]) -> None:
         raise AlgorithmError(f"{alg.name} needs {len(alg.inputs)} input(s), got {len(inputs)}")
     for name, declared, arr in zip(alg.inputs, alg.types, inputs):
         actual = fields.data_type(arr)
-        if not fields.accepts(declared, actual):
-            raise AlgorithmError(f"{alg.name}: input {name!r} expects {declared}, got {actual}")
+        if fields.conversion(declared, actual) is None:
+            hint = " (only an rgba image can be used as a scalar: its alpha)" if actual == "rgb" else ""
+            raise AlgorithmError(f"{alg.name}: input {name!r} expects {declared}, got {actual}{hint}")
 
 
 def evaluate(
@@ -127,6 +129,8 @@ def evaluate(
     the algorithm runs at that size, and its result is resized to the canvas.
     """
     check_inputs(alg, inputs)
+    # An rgba image into a scalar input gives its alpha; a scalar into an image input, grey.
+    inputs = [fields.convert(a, declared) for a, declared in zip(inputs, alg.types)]
     if canvas is None:
         if not inputs:
             raise AlgorithmError(f"{alg.name} is a generator and needs a canvas size")
