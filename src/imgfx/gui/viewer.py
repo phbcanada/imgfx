@@ -18,11 +18,16 @@ def _checker_brush(size: int = 8) -> QBrush:
 class Viewer(QGraphicsView):
     """Shows one image. Wheel or pinch zooms around the cursor, drag pans.
 
+    In pick mode (`set_pick_mode`) the cursor is a crosshair and a click emits
+    `picked(fx, fy, extend)` instead of panning: the position as fractions of the
+    image's width and height, and whether Shift was held.
+
     Zoom is reported as image pixels per physical screen pixel, so 100%
     means one proxy pixel per device pixel on HiDPI screens too.
     """
 
     zoom_changed = Signal(float)
+    picked = Signal(float, float, bool)
 
     MIN_ZOOM = 0.01
     MAX_ZOOM = 64.0
@@ -35,6 +40,7 @@ class Viewer(QGraphicsView):
         self._scene.addItem(self._item)
         self._fit_mode = True
         self._checker = _checker_brush()
+        self._picking = False
 
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
@@ -97,6 +103,38 @@ class Viewer(QGraphicsView):
         self._item.setTransformationMode(mode)
         self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, smooth)
         self.zoom_changed.emit(self.zoom())
+
+    # --- picking ---
+
+    def set_pick_mode(self, on: bool) -> None:
+        self._picking = on
+        self.setDragMode(QGraphicsView.DragMode.NoDrag if on else QGraphicsView.DragMode.ScrollHandDrag)
+        if on:
+            self.viewport().setCursor(Qt.CursorShape.CrossCursor)
+        else:
+            self.viewport().unsetCursor()  # the drag mode's hand again
+
+    def is_picking(self) -> bool:
+        return self._picking
+
+    def image_fraction(self, view_pos) -> tuple[float, float] | None:
+        """A viewport position as fractions of the image (0..1 inside it), or None off it."""
+        if not self.has_image():
+            return None
+        p = self.mapToScene(view_pos)
+        size = self._item.pixmap().size()
+        fx, fy = p.x() / size.width(), p.y() / size.height()
+        return (fx, fy) if 0 <= fx < 1 and 0 <= fy < 1 else None
+
+    def mousePressEvent(self, event):
+        if self._picking and event.button() == Qt.MouseButton.LeftButton:
+            where = self.image_fraction(event.position().toPoint())
+            if where is not None:
+                shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+                self.picked.emit(where[0], where[1], shift)
+            event.accept()
+            return
+        super().mousePressEvent(event)
 
     # --- events ---
 

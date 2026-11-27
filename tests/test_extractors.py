@@ -88,6 +88,40 @@ def test_range_mask_saturation_is_relative_to_the_gamut_at_that_lightness(algs):
     assert out[:, :8].min() == 1 and out[:, 8:].max() == 0
 
 
+def _pick(alg, rgb, values=None, extend=False):
+    from imgfx.pipeline import apply_pick
+    return apply_pick(alg, tuple(np.float32(rgb)), values or alg.defaults(), extend)
+
+
+def test_range_mask_pick_selects_the_colour_and_its_neighbours(algs):
+    alg = algs["range_mask"]
+    teal = oklch(0.6, 0.1, 190)
+    v = _pick(alg, teal[0, 0])
+    assert v["hue_width"] == 30 and abs(v["hue"] - 190) <= 1
+    assert v["lightness"][0] <= 0.5 and v["lightness"][1] >= 0.7
+    assert run(alg, [teal], **v).min() > 0.99
+    assert run(alg, [oklch(0.6, 0.1, 280)], **v).max() < 1e-3      # another hue
+    assert run(alg, [oklch(0.2, 0.05, 190)], **v).max() < 1e-3     # much darker
+
+
+def test_range_mask_pick_of_a_grey_accepts_every_hue(algs):
+    v = _pick(algs["range_mask"], oklch(0.5, 0.0, 0)[0, 0])
+    assert v["hue_width"] == 360 and v["saturation"][0] == 0
+
+
+def test_range_mask_shift_pick_extends_across_0_degrees(algs):
+    alg = algs["range_mask"]
+    v = _pick(alg, oklch(0.6, 0.12, 350)[0, 0])
+    v = _pick(alg, oklch(0.7, 0.12, 20)[0, 0], v, extend=True)
+    # The shorter way round: 335..35 (60°), not the long way through green and blue.
+    assert v["hue_width"] <= 62 and (v["hue"] >= 359 or v["hue"] <= 6)
+    for h in (350, 0, 20):
+        assert run(alg, [oklch(0.65, 0.12, h)], **v).min() > 0.99
+    assert v["lightness"][1] >= 0.79                                 # took in the lighter colour too
+    grey = _pick(alg, oklch(0.5, 0.0, 0)[0, 0], v, extend=True)
+    assert grey["hue"] == v["hue"] and grey["hue_width"] == v["hue_width"]  # a grey leaves hue alone
+
+
 def test_range_mask_loads_old_lightness_and_chroma_values(algs):
     from imgfx.graph import Pipeline
 

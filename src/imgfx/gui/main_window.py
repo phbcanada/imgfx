@@ -9,13 +9,16 @@ from PySide6.QtWidgets import (
     QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QSpinBox, QSplitter, QVBoxLayout, QWidget,
 )
 
-from imgfx import document, fields, render
+import numpy as np
+
+from imgfx import color, document, fields, render
+from imgfx.pipeline import AlgorithmError, apply_pick, sample_colour
 from imgfx.algorithms import Algorithm, discover
 from imgfx.document import Document
 from imgfx.graph import Evaluator, FileStage, NeedsRun, Pipeline, PipelineError, StageCache, StageError
 from imgfx.gui.console import LEVELS as CONSOLE_LEVELS, Console
 from imgfx.gui.histogram import HistogramWidget
-from imgfx.gui.preview import PreviewController, Rendered
+from imgfx.gui.preview import PreviewController, Rendered, display_image
 from imgfx.gui.render_panel import RenderBar, RenderDialog, RenderRunner
 from imgfx.gui.spinner import Spinner
 from imgfx.gui.stage_list import StageList
@@ -88,6 +91,11 @@ class MainWindow(QMainWindow):
         self.stage_panel.input_changed.connect(self._on_input_changed)
         self.stage_panel.run_requested.connect(self._on_run)
         self.stage_panel.replace_file_requested.connect(self.replace_file_dialog)
+        self.stage_panel.pick_toggled.connect(self.set_picking)
+        # The stage whose colour picker is on (the viewer shows its first input), and the
+        # picture of that input, kept while its cache key stays the same.
+        self._picking: int | None = None
+        self._pick_view: tuple[str, object, object] | None = None
         center = QWidget()
         center_layout = QVBoxLayout(center)
         center_layout.addWidget(self.histogram)
@@ -104,6 +112,7 @@ class MainWindow(QMainWindow):
         # Right: result
         self.viewer = Viewer()
         self.viewer.zoom_changed.connect(self._on_zoom)
+        self.viewer.picked.connect(self._on_picked)
         self.viewing_label = QLabel()
         self.canvas_label = QLabel("Canvas: —")
         # Without file stages the canvas size is set here (a file sets it otherwise).
@@ -224,6 +233,13 @@ class MainWindow(QMainWindow):
         self._enable_act = QAction("&Disable Stage", self, shortcut=QKeySequence("X"), triggered=self.toggle_enabled,
                                    toolTip="Disable the selected stage (it passes its first input through), or enable it")
         stage_menu.addAction(self._enable_act)
+        self._pick_act = QAction("&Pick Colour", self, shortcut=QKeySequence("I"), checkable=True,
+                                 toolTip="Pick colours on the viewer for the selected stage (Shift-click adds)")
+        self._pick_act.toggled.connect(self.set_picking)
+        stage_menu.addAction(self._pick_act)
+        stop_pick = QAction("Stop Picking", self, shortcut=QKeySequence(Qt.Key.Key_Escape),
+                            triggered=lambda: self.set_picking(False))
+        self.addAction(stop_pick)
 
     # --- settings ---
 
@@ -330,6 +346,7 @@ class MainWindow(QMainWindow):
 
     def _set_pipeline(self, pipeline: Pipeline, path: Path | None, notes_level: int = logging.INFO) -> None:
         """Replace the pipeline (new, opened or from a template) and show it."""
+        self.set_picking(False, request=False)
         self.pipeline = pipeline
         for note in pipeline.update_algorithms(self.algorithms):
             log.log(notes_level, note)
@@ -663,8 +680,91 @@ class MainWindow(QMainWindow):
             self._request(side_run=None if self._feeds_output(sid) else sid)
 
     def _on_selected(self, sid) -> None:
+        if self._picking is not None and sid != self._picking:
+            self.set_picking(False, request=False)
         self._show_panel()
         self._request()
+
+    # --- colour picking ---
+
+    def _pick_input(self) -> int | None:
+        """The stage the picker samples (the picking stage's first input), if it still can."""
+        sid = self._picking
+        if sid is None or sid not in {s.id for s in self.pipeline.stages}:
+            return None
+        stage = self.pipeline.stage(sid)
+        alg = self.algorithms.get(getattr(stage, "algorithm", None))
+        if alg is None or alg.pick is None or not stage.inputs or stage.inputs[0] is None:
+            return None
+        return stage.inputs[0]
+
+    def set_picking(self, on: bool, request: bool = True) -> None:
+        """Turn the colour picker on for the selected stage, or off."""
+        sid = self._selected()
+        if on and (sid is None or not self.stage_panel.can_pick()):
+            on = False
+        if (sid if on else None) == self._picking:
+            on_now = self._picking is not None
+            self.stage_panel.set_picking(on_now)
+            with QSignalBlocker(self._pick_act):
+                self._pick_act.setChecked(on_now)
+            return
+        self._picking = sid if on else None
+        self._pick_view = None
+        self.viewer.set_pick_mode(on)
+        self.stage_panel.set_picking(on)
+        with QSignalBlocker(self._pick_act):
+            self._pick_act.setChecked(on)
+        if on:
+            self.statusBar().showMessage("Click the image to pick a colour; Shift-click adds to the selection; Esc ends.", 8000)
+        if request:
+            self._request()
+
+    def _on_picked(self, fx: float, fy: float, extend: bool) -> None:
+        source = self._pick_input()
+        if source is None:
+            self.set_picking(False)
+            return
+        sid = self._picking
+        stage = self.pipeline.stage(sid)
+        alg = self.algorithms[stage.algorithm]
+        cached = self.evaluator.cached(self.pipeline.snapshot(), source)
+        colour = sample_colour(cached.array, fx, fy) if cached is not None else None
+        if colour is None:
+            self.statusBar().showMessage("No colour to pick there.", 4000)
+            return
+        try:
+            values = apply_pick(alg, colour, stage.values, extend)
+        except AlgorithmError as e:
+            log.error("%s", e)
+            if e.details:
+                log.debug("%s", e.details)
+            return
+        lab = color.rgb_to_oklab(np.maximum(np.array(colour, np.float32), 0))
+        hue = float(np.degrees(np.arctan2(lab[2], lab[1]))) % 360
+        sat = 100 * float(color.okhsv_saturation(lab))
+        log.info("%s lightness %.2f · saturation %.0f %% · hue %.0f°",
+                 "Added to the selection:" if extend else "Picked:", lab[0], sat, hue)
+        for name, value in values.items():
+            if value != stage.values.get(name):
+                self.pipeline.set_value(sid, name, value)
+        self._show_panel()
+        self._changed()
+
+    def _show_pick_input(self) -> None:
+        """While picking: the viewer shows the picking stage's first input."""
+        source = self._pick_input()
+        entry = self.evaluator.cached_entry(self.pipeline.snapshot(), source) if source is not None else None
+        if entry is None:
+            return
+        key, result = entry
+        if self._pick_view is None or self._pick_view[0] != key:
+            image, hist = display_image(result.array)
+            self._pick_view = (key, image, hist)
+        _, image, hist = self._pick_view
+        self.histogram.setVisible(hist is not None)
+        self.histogram.set_histogram(hist)
+        self.viewer.set_image(image, keep_view=True)
 
     def _changed(self, structure: bool = False, select: int | None = None, edit: bool = True) -> None:
         """After any edit: autosave, redraw the list (if stages or wiring changed), re-render.
@@ -699,7 +799,12 @@ class MainWindow(QMainWindow):
     # --- rendering ---
 
     def _viewed(self) -> int | None:
-        """The viewer always shows the output stage (★); selecting a stage only edits it."""
+        """The stage evaluated for the viewer: the output stage (★), since selecting a stage
+        only edits it; while picking, the picking stage (the viewer shows its first input)."""
+        if self._picking is not None:
+            if self._pick_input() is not None:
+                return self._picking
+            self.set_picking(False, request=False)
         return self.pipeline.output_id()
 
     def _feeds_output(self, stage_id: int) -> bool:
@@ -729,7 +834,11 @@ class MainWindow(QMainWindow):
             self.canvas_label.setText("Canvas: —")
             return
         n = self.pipeline.index(viewed) + 1
-        self.viewing_label.setText(f"· stage {n}" + (" (output)" if viewed == self.pipeline.output_id() else ""))
+        if self._picking is not None:
+            m = self.pipeline.index(self._pick_input()) + 1
+            self.viewing_label.setText(f"· stage {m}, picking for stage {n}")
+        else:
+            self.viewing_label.setText(f"· stage {n}" + (" (output)" if viewed == self.pipeline.output_id() else ""))
         self.preview.request(self.pipeline.snapshot(), viewed, frozenset(self._run_ids))
 
     def _on_rendered(self, rendered: Rendered, thumbs: dict) -> None:
@@ -738,8 +847,11 @@ class MainWindow(QMainWindow):
         self._notes = {k: v for k, v in self._notes.items() if k not in thumbs}
         self._update_thumbs(thumbs)
         self.stage_panel.clear_error()
-        if rendered.stage_id != self.pipeline.output_id():
+        if rendered.stage_id != self._viewed():
             return  # a side run (see _request): the viewer keeps showing the output
+        if self._picking is not None:
+            self._show_pick_input()
+            return
         self.histogram.setVisible(rendered.histogram is not None)
         self.histogram.set_histogram(rendered.histogram)
         c = rendered.canvas

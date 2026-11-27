@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from imgfx import fields
@@ -18,6 +18,7 @@ class StagePanel(QWidget):
     input_changed = Signal(int, object)        # input index, source stage id or None
     run_requested = Signal()
     replace_file_requested = Signal()
+    pick_toggled = Signal(bool)                # the eyedropper turned on or off
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -39,6 +40,11 @@ class StagePanel(QWidget):
         self._run.clicked.connect(self.run_requested)
         self._replace = QPushButton("Replace File…")
         self._replace.clicked.connect(self.replace_file_requested)
+        self._pick = QPushButton("Pick Colour")
+        self._pick.setCheckable(True)
+        self._pick.setToolTip("Click the viewer to select colours like the one clicked; Shift-click adds to the "
+                              "selection. The viewer shows this stage's first input meanwhile. (I; Esc ends)")
+        self._pick.toggled.connect(self.pick_toggled)
 
         self._error = QLabel()
         self._error.setWordWrap(True)
@@ -53,6 +59,7 @@ class StagePanel(QWidget):
         layout.addSpacing(6)
         layout.addWidget(self._inputs_box)
         layout.addSpacing(6)
+        layout.addWidget(self._pick)
         layout.addWidget(self._params)
         layout.addWidget(self._run)
         layout.addWidget(self._replace)
@@ -73,6 +80,7 @@ class StagePanel(QWidget):
         self._clear_inputs()
         self._run.hide()
         self._replace.hide()
+        self._pick.hide()
         if pipeline is None or stage_id is None:
             self._title.setText("No stage selected")
             self._description.setText("Add an image file with + File…, then algorithms with + Algorithm.")
@@ -101,6 +109,20 @@ class StagePanel(QWidget):
         self._fill_inputs(pipeline, stage, alg, algorithms)
         self._params.build(alg, stage.values, defaults)
         self._run.setVisible(not alg.live)
+        if alg.pick is not None:
+            self._pick.show()
+            connected = bool(stage.inputs) and stage.inputs[0] is not None
+            self._pick.setEnabled(connected)
+            if not connected:
+                self.set_picking(False)
+
+    def set_picking(self, on: bool) -> None:
+        """Show the eyedropper as on or off without emitting `pick_toggled`."""
+        with QSignalBlocker(self._pick):
+            self._pick.setChecked(on)
+
+    def can_pick(self) -> bool:
+        return not self._pick.isHidden() and self._pick.isEnabled()
 
     def _clear_inputs(self) -> None:
         """Remove the input rows. The widgets are deleted later, not now: this runs from a
