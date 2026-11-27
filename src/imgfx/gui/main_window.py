@@ -3,7 +3,7 @@
 import logging
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QSignalBlocker, Qt, QUrl
+from PySide6.QtCore import QSettings, QSignalBlocker, QStandardPaths, Qt, QUrl
 from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QSpinBox, QSplitter, QVBoxLayout, QWidget,
@@ -50,7 +50,6 @@ def _heading(text: str) -> QLabel:
 class MainWindow(QMainWindow):
     def __init__(self, max_long_side: int = DEFAULT_MAX_LONG_SIDE):
         super().__init__()
-        self._last_dir = ""
         self.algorithms: dict[str, Algorithm] = {}
         self.pipeline = self._restore_pipeline()
         # The open .imgfx file (None: untitled) and whether the pipeline changed since it was saved.
@@ -359,8 +358,25 @@ class MainWindow(QMainWindow):
         self._update_title()
         self._changed(structure=True, select=empty[0] if empty else pipeline.output_id(), edit=False)
 
+    # --- remembered folders: images and pipelines each have their own ---
+
+    @staticmethod
+    def _folder(kind: str) -> str:
+        """The last folder images ("images") or pipelines ("pipelines") were chosen in;
+        for pipelines, the Documents folder until one has been saved or opened."""
+        saved = QSettings().value(f"dirs/{kind}") or ""
+        if saved and Path(saved).is_dir():
+            return saved
+        if kind == "pipelines":
+            return QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
+        return ""
+
+    @staticmethod
+    def _remember_folder(kind: str, path: str | Path) -> None:
+        QSettings().setValue(f"dirs/{kind}", str(Path(path).absolute().parent))
+
     def open_dialog(self) -> None:
-        start = str(self._doc_path.parent) if self._doc_path else self._last_dir
+        start = str(self._doc_path.parent) if self._doc_path else self._folder("pipelines")
         path, _ = QFileDialog.getOpenFileName(self, "Open pipeline", start, PIPELINE_FILTER)
         if path:
             self.open_document(path)
@@ -376,6 +392,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Open", f"Could not open {path.name}:\n{e}")
             self._forget_recent(path)
             return
+        self._remember_folder("pipelines", path)
         if doc.kind == "template":
             self._apply_template(doc)
             return
@@ -398,7 +415,7 @@ class MainWindow(QMainWindow):
         return self._write(self._doc_path)
 
     def save_as(self) -> bool:
-        start = str(self._doc_path) if self._doc_path else str(Path(self._last_dir) / f"Untitled{document.EXTENSION}")
+        start = str(self._doc_path) if self._doc_path else str(Path(self._folder("pipelines")) / f"Untitled{document.EXTENSION}")
         path, _ = QFileDialog.getSaveFileName(self, "Save pipeline", start, PIPELINE_FILTER)
         if not path:
             return False
@@ -415,6 +432,7 @@ class MainWindow(QMainWindow):
             return False
         log.info("Saved %s", path)
         self._doc_path = path.absolute()
+        self._remember_folder("pipelines", self._doc_path)
         self._modified = False
         self._add_recent(self._doc_path)
         self._update_title()
@@ -531,7 +549,7 @@ class MainWindow(QMainWindow):
         return self.stage_list.current_id()
 
     def add_file_dialog(self) -> None:
-        paths, _ = QFileDialog.getOpenFileNames(self, "Add image file", self._last_dir, IMAGE_FILTER)
+        paths, _ = QFileDialog.getOpenFileNames(self, "Add image file", self._folder("images"), IMAGE_FILTER)
         for path in paths:
             self.add_file(path)
 
@@ -541,7 +559,7 @@ class MainWindow(QMainWindow):
         if Path(path).suffix.lower() in (document.EXTENSION, ".json"):
             self.open_document(path)
             return
-        self._last_dir = str(Path(path).parent)
+        self._remember_folder("images", path)
         empty = self.pipeline.empty_slots()
         if empty:
             log.info("%s: %s", self.pipeline.stage(empty[0]).slot or "File", path)
@@ -577,9 +595,9 @@ class MainWindow(QMainWindow):
             return
         stage = self.pipeline.stage(sid)
         title = f"Choose a file for {stage.slot}" if stage.path is None and stage.slot else "Replace image file"
-        path, _ = QFileDialog.getOpenFileName(self, title, self._last_dir, IMAGE_FILTER)
+        path, _ = QFileDialog.getOpenFileName(self, title, self._folder("images"), IMAGE_FILTER)
         if path:
-            self._last_dir = str(Path(path).parent)
+            self._remember_folder("images", path)
             self.pipeline.set_path(sid, path)
             if not self.pipeline.empty_slots():
                 self.statusBar().clearMessage()
@@ -909,7 +927,7 @@ class MainWindow(QMainWindow):
             stem = first.path.stem
         else:
             stem = "render"
-        folder = QSettings().value("render/dir") or (str(self._doc_path.parent) if self._doc_path else self._last_dir)
+        folder = QSettings().value("render/dir") or (str(self._doc_path.parent) if self._doc_path else self._folder("pipelines"))
         return Path(folder or Path.home()) / f"{stem}.exr"
 
     def render_dialog(self) -> None:

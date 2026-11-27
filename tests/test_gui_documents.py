@@ -161,3 +161,36 @@ def test_x_disables_and_enables_the_selected_stage(window, photo):
     assert w.stage_list.current_id() == sid
     w._enable_act.trigger()
     assert w.pipeline.stage(sid).enabled and w.stage_list._rows[sid].graphicsEffect() is None
+
+
+def test_pipelines_and_images_remember_their_own_folders(window, tmp_path, write_img, monkeypatch):
+    from imgfx.gui import main_window
+    images, projects = tmp_path / "images", tmp_path / "projects"
+    images.mkdir()
+    projects.mkdir()
+    photo = str(write_img(images / "photo.png", np.full((20, 30, 3), 100, np.uint8)))
+    starts = {}
+
+    def save_dialog(parent, title, start, filters):
+        starts["save"] = start
+        return str(projects / "mine.imgfx"), ""
+
+    def open_dialog(parent, title, start, filters):
+        starts["open_images"] = start
+        return [], ""
+    monkeypatch.setattr(main_window.QFileDialog, "getSaveFileName", save_dialog)
+    monkeypatch.setattr(main_window.QFileDialog, "getOpenFileNames", open_dialog)
+
+    w = window()
+    w.add_file(photo)
+    assert w.save()
+    assert not starts["save"].startswith(str(images))      # not where the image came from
+    w.new_pipeline()
+    w.save_as()
+    assert starts["save"] == str(projects / "Untitled.imgfx")   # where the last pipeline was saved
+    w.add_file_dialog()
+    assert starts["open_images"] == str(images)                 # images keep their own folder
+    w2 = window()                                                # and both survive a restart
+    w2.add_file_dialog()
+    assert starts["open_images"] == str(images)
+    assert w2._folder("pipelines") == str(projects)
