@@ -1,0 +1,98 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Echoes",
+ "description": "Lines that echo the photo's edges outwards like ripples on a map (Edges, Distance, Contours), drawn over the photo.",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "simple shapes against plain backgrounds"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "edges",
+   "name": "Edges",
+   "values": {
+    "blur": 3.0,
+    "strength": 3.0,
+    "threshold": 0.35
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "distance",
+   "name": "Distance",
+   "values": {
+    "threshold": 0.5,
+    "range": 400.0,
+    "measure": "outside"
+   },
+   "inputs": [
+    2
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "contours",
+   "name": "Contours",
+   "values": {
+    "mode": "lines",
+    "count": 14,
+    "offset": 0.5,
+    "width": 3.0,
+    "softness": 1.5,
+    "smooth": 4.0
+   },
+   "inputs": [
+    3
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "light",
+   "name": "Light",
+   "values": {
+    "exposure": 0.6,
+    "contrast": -30,
+    "highlights": 0,
+    "shadows": 0,
+    "whites": 0,
+    "blacks": 0,
+    "tone_curve": "none"
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 6,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    4,
+    5
+   ]
+  }
+ ]
+}

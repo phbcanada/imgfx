@@ -1,0 +1,150 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Melting",
+ "description": "Bright areas drip downwards (a downward field from a Gradient, masked by highlights and noise, carried by Advect).",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "night scenes, lights, high-contrast subjects"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "gradient",
+   "name": "Gradient",
+   "values": {
+    "shape": "linear",
+    "angle": 90.0,
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "size": 1.0,
+    "repeat": "clamp",
+    "falloff": "linear",
+    "invert": false
+   },
+   "inputs": []
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "gradient_field",
+   "name": "Gradient Field",
+   "values": {
+    "amount": 6.0,
+    "direction": "downhill",
+    "smooth": 0.0
+   },
+   "inputs": [
+    2
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "range_mask",
+   "name": "Range Mask",
+   "values": {
+    "lightness_min": 0.65,
+    "lightness_max": 1.0,
+    "lightness_soft": 0.15,
+    "chroma_min": 0.0,
+    "chroma_max": 0.4,
+    "chroma_soft": 0.02,
+    "hue": 30.0,
+    "hue_width": 360.0,
+    "hue_soft": 20.0,
+    "smooth": 4.0,
+    "invert": false
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "noise",
+   "name": "Noise",
+   "values": {
+    "scale": 60.0,
+    "octaves": 2,
+    "roughness": 0.5,
+    "style": "ridged",
+    "contrast": 1.5,
+    "seed": 3
+   },
+   "inputs": []
+  },
+  {
+   "id": 6,
+   "kind": "algorithm",
+   "algorithm": "mask_combine",
+   "name": "Mask Combine",
+   "values": {
+    "operation": "multiply",
+    "invert_b": false,
+    "clip": true
+   },
+   "inputs": [
+    4,
+    5
+   ]
+  },
+  {
+   "id": 7,
+   "kind": "algorithm",
+   "algorithm": "mask_shape",
+   "name": "Mask Shape",
+   "values": {
+    "low": 0.0,
+    "high": 0.6,
+    "grow": 0.0,
+    "feather": 6.0,
+    "invert": false
+   },
+   "inputs": [
+    6
+   ]
+  },
+  {
+   "id": 8,
+   "kind": "algorithm",
+   "algorithm": "field_mask",
+   "name": "Field Mask",
+   "values": {
+    "amount": 1.0,
+    "rotate": 0.0,
+    "invert": false
+   },
+   "inputs": [
+    3,
+    7
+   ]
+  },
+  {
+   "id": 9,
+   "kind": "algorithm",
+   "algorithm": "advect",
+   "name": "Advect",
+   "values": {
+    "amount": 1.0,
+    "steps": 32,
+    "edges": "clamp"
+   },
+   "inputs": [
+    1,
+    8
+   ]
+  }
+ ]
+}

@@ -1,0 +1,172 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Engraving",
+ "description": "Parallel engraved lines that swell in the shadows (soft Contours of a Gradient plus darkness, thresholded), with Line Drawing outlines.",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "portraits and strongly lit subjects"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "range_mask",
+   "name": "Range Mask",
+   "values": {
+    "lightness_min": 0.0,
+    "lightness_max": 0.25,
+    "lightness_soft": 0.5,
+    "chroma_min": 0.0,
+    "chroma_max": 0.4,
+    "chroma_soft": 0.02,
+    "hue": 30.0,
+    "hue_width": 360.0,
+    "hue_soft": 20.0,
+    "smooth": 3.0,
+    "invert": false
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "gradient",
+   "name": "Gradient",
+   "values": {
+    "shape": "linear",
+    "angle": 30.0,
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "size": 1.5,
+    "repeat": "clamp",
+    "falloff": "linear",
+    "invert": false
+   },
+   "inputs": []
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "contours",
+   "name": "Contours",
+   "values": {
+    "mode": "lines",
+    "count": 200,
+    "offset": 0.5,
+    "width": 15.0,
+    "softness": 15.0,
+    "smooth": 0.0
+   },
+   "inputs": [
+    3
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "mask_combine",
+   "name": "Mask Combine",
+   "values": {
+    "operation": "add",
+    "invert_b": false,
+    "clip": false
+   },
+   "inputs": [
+    4,
+    2
+   ]
+  },
+  {
+   "id": 6,
+   "kind": "algorithm",
+   "algorithm": "mask_shape",
+   "name": "Mask Shape",
+   "values": {
+    "low": 0.94,
+    "high": 1.0,
+    "grow": 0.0,
+    "feather": 0.0,
+    "invert": false
+   },
+   "inputs": [
+    5
+   ]
+  },
+  {
+   "id": 7,
+   "kind": "algorithm",
+   "algorithm": "line_drawing",
+   "name": "Line Drawing",
+   "values": {
+    "width": 2.5,
+    "length": 12.0,
+    "smooth": 12.0,
+    "threshold": 0.05,
+    "sharpness": 25.0,
+    "color": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 8,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     0.97,
+     0.95,
+     0.9
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 9,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    6,
+    8
+   ]
+  },
+  {
+   "id": 10,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    7,
+    9
+   ]
+  }
+ ]
+}

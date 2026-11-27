@@ -1,0 +1,144 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Glass Tiles",
+ "description": "The photo seen through bevelled glass tiles (Voronoi cells, their borders as a Distance height field, through Refract with dispersion).",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "colourful scenes"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     1,
+     1,
+     1
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "voronoi",
+   "name": "Voronoi",
+   "values": {
+    "mode": "scatter",
+    "spacing": 400.0,
+    "threshold": 0.1,
+    "smooth": 4.0,
+    "seed": 2
+   },
+   "inputs": [
+    2
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "segment_mask",
+   "name": "Segment Mask",
+   "values": {
+    "mode": "borders",
+    "fraction": 0.5,
+    "width": 8.0,
+    "feather": 0.0,
+    "invert": false,
+    "seed": 1
+   },
+   "inputs": [
+    3
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "distance",
+   "name": "Distance",
+   "values": {
+    "threshold": 0.5,
+    "range": 140.0,
+    "measure": "outside"
+   },
+   "inputs": [
+    4
+   ]
+  },
+  {
+   "id": 6,
+   "kind": "algorithm",
+   "algorithm": "refract",
+   "name": "Refract",
+   "values": {
+    "height": 80.0,
+    "depth": 200.0,
+    "ior": 1.5,
+    "dispersion": 0.03,
+    "smooth": 3.0,
+    "edges": "clamp"
+   },
+   "inputs": [
+    1,
+    5
+   ]
+  },
+  {
+   "id": 7,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     0.08,
+     0.08,
+     0.08
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 8,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "inside",
+    "align": "fill"
+   },
+   "inputs": [
+    7,
+    4
+   ]
+  },
+  {
+   "id": 9,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    8,
+    6
+   ]
+  }
+ ]
+}

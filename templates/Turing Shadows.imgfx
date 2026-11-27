@@ -1,0 +1,139 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Turing Shadows",
+ "description": "Shadows grown into a reaction-diffusion maze, printed on paper with outlines (Range Mask, Reaction-Diffusion confined to it, Line Drawing).",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "portraits, animals, strong shapes"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "range_mask",
+   "name": "Range Mask",
+   "values": {
+    "lightness_min": 0.0,
+    "lightness_max": 0.35,
+    "lightness_soft": 0.15,
+    "chroma_min": 0.0,
+    "chroma_max": 0.4,
+    "chroma_soft": 0.02,
+    "hue": 30.0,
+    "hue_width": 360.0,
+    "hue_soft": 20.0,
+    "smooth": 6.0,
+    "invert": false
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "reaction_diffusion",
+   "name": "Reaction-Diffusion",
+   "values": {
+    "pattern": "maze",
+    "size": 30.0,
+    "iterations": 4000,
+    "confine": true,
+    "seed": 1
+   },
+   "inputs": [
+    2
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "mask_shape",
+   "name": "Mask Shape",
+   "values": {
+    "low": 0.3,
+    "high": 0.6,
+    "grow": 0.0,
+    "feather": 0.0,
+    "invert": false
+   },
+   "inputs": [
+    3
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "line_drawing",
+   "name": "Line Drawing",
+   "values": {
+    "width": 2.5,
+    "length": 12.0,
+    "smooth": 12.0,
+    "threshold": 0.05,
+    "sharpness": 25.0,
+    "color": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 6,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     0.97,
+     0.95,
+     0.9
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 7,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    4,
+    6
+   ]
+  },
+  {
+   "id": 8,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    5,
+    7
+   ]
+  }
+ ]
+}

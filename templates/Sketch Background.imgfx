@@ -1,0 +1,115 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Sketch Background",
+ "description": "The subject in colour, the rest of the scene as an ink drawing (Subject Matte, Refine Mask, Line Drawing). Needs the ml extra.",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "a clear subject: a person, animal or object"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "subject_matte",
+   "name": "Subject Matte",
+   "values": {
+    "invert": false
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "refine_mask",
+   "name": "Refine Mask",
+   "values": {
+    "radius": 24.0,
+    "edges": 0.05,
+    "guide": "color"
+   },
+   "inputs": [
+    2,
+    1
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "line_drawing",
+   "name": "Line Drawing",
+   "values": {
+    "width": 3.0,
+    "length": 14.0,
+    "smooth": 14.0,
+    "threshold": 0.04,
+    "sharpness": 25.0,
+    "color": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     0.97,
+     0.95,
+     0.9
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 6,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    4,
+    5
+   ]
+  },
+  {
+   "id": 7,
+   "kind": "algorithm",
+   "algorithm": "mask_merge",
+   "name": "Mask Merge",
+   "values": {
+    "opacity": 1.0,
+    "softness": 0.0,
+    "invert": false,
+    "align": "fill"
+   },
+   "inputs": [
+    6,
+    1,
+    3
+   ]
+  }
+ ]
+}

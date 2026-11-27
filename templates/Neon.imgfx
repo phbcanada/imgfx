@@ -1,0 +1,130 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Neon",
+ "description": "The photo's edges in their own colours, glowing on black (Edge Colors, smeared across the edges for the glow, brightened).",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "colourful subjects, city scenes"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "edge_colors",
+   "name": "Edge Colors",
+   "values": {
+    "blur": 3.0,
+    "strength": 4.0,
+    "threshold": 0.12
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "edge_flow",
+   "name": "Edge Flow",
+   "values": {
+    "direction": "across",
+    "amount": 3.0,
+    "blur": 4.0,
+    "smooth": 16.0,
+    "strength": 20.0,
+    "threshold": 0.0
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "smear",
+   "name": "Smear",
+   "values": {
+    "amount": 1.0,
+    "samples": 32,
+    "shape": "both sides",
+    "falloff": "linear",
+    "edges": "clamp"
+   },
+   "inputs": [
+    2,
+    3
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     0,
+     0,
+     0
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 6,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    4,
+    5
+   ]
+  },
+  {
+   "id": 7,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    2,
+    6
+   ]
+  },
+  {
+   "id": 8,
+   "kind": "algorithm",
+   "algorithm": "light",
+   "name": "Light",
+   "values": {
+    "exposure": 1.5,
+    "contrast": 0,
+    "highlights": 0,
+    "shadows": 0,
+    "whites": 0,
+    "blacks": 0,
+    "tone_curve": "none"
+   },
+   "inputs": [
+    7
+   ]
+  }
+ ]
+}
