@@ -1,16 +1,17 @@
-"""Seamless Merge (multiband blending through a mask)."""
+"""Seamless Merge (multiband blending through a mask) and Detail Transfer."""
 
 import numpy as np
 import pytest
 
 from imgfx import algorithms, fields
+from imgfx.color import rgb_to_oklab
 from imgfx.pipeline import evaluate
 
 
 @pytest.fixture(scope="module")
 def algs():
     found = {}
-    for name in ("seamless_merge", "mask_merge"):
+    for name in ("seamless_merge", "mask_merge", "detail_transfer"):
         a = algorithms.load_file(algorithms.default_algorithms_dir() / f"{name}.py")
         assert isinstance(a, algorithms.Algorithm), getattr(a, "message", a)
         found[name] = a
@@ -89,3 +90,62 @@ def test_seamless_merge_looks_the_same_at_proxy_and_full_resolution(algs):
     proxy = run(algs["seamless_merge"], small, 0.25, **values)
     diff = np.abs(fields.resize(full, 100, 100) - proxy)
     assert diff.mean() < 0.01 and np.percentile(diff, 99) < 0.05
+
+
+def oklab_l(img):
+    rgb = img[..., :3] / img[..., 3:] if img.shape[2] == 4 else img
+    return rgb_to_oklab(np.maximum(rgb, 0))[..., 0]
+
+
+def stripes(h, w, period, low=0.1, high=0.4):
+    x = np.arange(w)
+    v = np.where((x // (period // 2)) % 2 == 0, low, high).astype(np.float32)
+    return np.broadcast_to(v[None, :, None], (h, w, 3)).copy()
+
+
+def warm_ramp(h, w):
+    t = np.linspace(0.1, 0.8, w, dtype=np.float32)[None, :].repeat(h, 0)
+    return np.dstack([t, 0.6 * t, 0.3 * t])
+
+
+@pytest.mark.parametrize("smoothing", ["edge-aware", "blur"])
+def test_detail_transfer_of_an_image_onto_itself_changes_nothing(algs, smoothing):
+    img = np.random.default_rng(1).random((80, 90, 3)).astype(np.float32) * 0.8 + 0.05
+    out = run(algs["detail_transfer"], [img, img], smoothing=smoothing)  # replace own detail with own detail
+    np.testing.assert_allclose(out, img, rtol=1e-4, atol=1e-5)
+    np.testing.assert_array_equal(run(algs["detail_transfer"], [img, stripes(80, 90, 8)], mode="add", amount=0.0), img)
+
+
+@pytest.mark.parametrize("smoothing", ["edge-aware", "blur"])
+def test_detail_transfer_puts_texture_on_the_base_and_keeps_its_colour(algs, smoothing):
+    base = warm_ramp(100, 200)
+    out = run(algs["detail_transfer"], [base, stripes(100, 200, 6)], smoothing=smoothing, edges=0.5)
+    lightness_step = np.abs(np.diff(oklab_l(out), axis=1)).mean()
+    assert lightness_step > 5 * np.abs(np.diff(oklab_l(base), axis=1)).mean()
+    # Colour is scaled as a whole: the channels keep their ratios.
+    np.testing.assert_allclose(out[..., 1] / out[..., 0], 0.6, rtol=1e-4)
+    np.testing.assert_allclose(out[..., 2] / out[..., 0], 0.3, rtol=1e-4)
+    # The broad light is the base's: averaged over a stripe period, lightness follows it.
+    k = np.ones(6) / 6
+    smooth_out = np.convolve(oklab_l(out)[50], k, "valid")
+    smooth_base = np.convolve(oklab_l(base)[50], k, "valid")
+    assert np.abs(smooth_out - smooth_base)[10:-10].mean() < 0.03
+
+
+def test_detail_transfer_keeps_alpha_and_ignores_transparent_detail(algs):
+    base = np.concatenate([warm_ramp(60, 60), np.full((60, 60, 1), 0.5, np.float32)], axis=2)
+    base[..., :3] *= base[..., 3:]
+    detail = np.concatenate([stripes(60, 60, 6), np.zeros((60, 60, 1), np.float32)], axis=2)
+    out = run(algs["detail_transfer"], [base, detail], mode="add")
+    np.testing.assert_array_equal(out[..., 3], base[..., 3])
+    np.testing.assert_allclose(out, base, rtol=1e-5)  # fully transparent detail adds nothing
+
+
+@pytest.mark.parametrize("smoothing", ["edge-aware", "blur"])
+def test_detail_transfer_looks_the_same_at_proxy_and_full_resolution(algs, smoothing):
+    base, detail = warm_ramp(400, 400), stripes(400, 400, 40)
+    values = {"radius": 4.0, "smoothing": smoothing}
+    full = run(algs["detail_transfer"], [base, detail], **values)
+    proxy = run(algs["detail_transfer"], [fields.resize(base, 100, 100), fields.resize(detail, 100, 100)], 0.25,
+                **values)
+    assert np.abs(oklab_l(fields.resize(full, 100, 100)) - oklab_l(proxy)).mean() < 0.02
