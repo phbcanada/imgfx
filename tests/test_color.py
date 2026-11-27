@@ -144,3 +144,36 @@ def test_compress_gamut_in_place_and_black():
     color.compress_gamut(rgb, out=rgb)
     np.testing.assert_array_equal(rgb, expected)
     np.testing.assert_array_equal(rgb[0], 0)
+
+
+# --- Okhsl saturation ---------------------------------------------------------------
+
+def _sat(rgb):
+    return color.okhsl_saturation(color.rgb_to_oklab(np.array(rgb, np.float32)))
+
+
+@pytest.mark.parametrize("rgb", [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0), (0, 1, 1), (1, 0, 1),
+                                 (0.1, 0, 0), (0, 0, 0.2), (1, 0.8, 0.8), (0.7, 0.8, 1)])
+def test_okhsl_saturation_is_1_on_the_gamut_edge(rgb):
+    # A channel at 0 or 1 puts a colour on the edge of the sRGB cube, whatever its lightness.
+    # Okhsl draws the edge below the cusp as a straight line from black, so dark blues,
+    # where the real edge bulges outwards, come out at about 0.98.
+    assert _sat(rgb) == pytest.approx(1, abs=0.02)
+
+
+@pytest.mark.parametrize("v", [0.0, 1e-4, 0.02, 0.5, 1.0])
+def test_okhsl_saturation_of_greys_is_0(v):
+    assert _sat((v, v, v)) == 0
+
+
+def test_okhsl_saturation_rises_from_grey_to_the_edge():
+    t = np.linspace(0, 1, 21, dtype=np.float32)[:, None]
+    mix = (1 - t) * np.array([0.3, 0.3, 0.3], np.float32) + t * np.array([0.6, 0.0, 0.0], np.float32)
+    s = color.okhsl_saturation(color.rgb_to_oklab(mix))
+    assert s[0] == 0 and s[-1] == pytest.approx(1, abs=2e-3)
+    assert np.all(np.diff(s) > 0)
+
+
+def test_okhsl_saturation_counts_out_of_gamut_colours_as_1():
+    assert _sat((1.5, -0.1, 0.0)) == 1
+    assert _sat((4.0, 1.0, 1.0)) == 1   # scene-referred: past white
