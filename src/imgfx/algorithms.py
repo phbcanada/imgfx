@@ -31,7 +31,7 @@ MAX_INPUTS = 3
 # several (written as lists in algorithm files): "image|scalar".
 TYPE_SEP = "|"
 DEFAULT_CATEGORY = "Other"
-PARAM_TYPES = ("float", "int", "bool", "enum", "seed", "color")
+PARAM_TYPES = ("float", "int", "bool", "enum", "seed", "color", "range")
 # In the contract but not implemented until an algorithm needs them.
 DEFERRED_PARAM_TYPES: tuple[str, ...] = ()
 # A seed is a whole number in this range (fits NumPy's and OpenCV's seeds).
@@ -80,6 +80,12 @@ class ParamSpec:
             if len(value) != 3:
                 raise ValueError(f"{self.name}: a color needs 3 numbers, got {value!r}")
             return tuple(min(max(float(c), 0.0), 1.0) for c in value)
+        if self.type == "range":
+            # (low, high) floats within min..max, low never above high (a tuple, like color).
+            if isinstance(value, (str, bytes)) or len(value) != 2:
+                raise ValueError(f"{self.name}: a range needs 2 numbers, got {value!r}")
+            lo, hi = sorted(min(max(float(v), float(self.min)), float(self.max)) for v in value)
+            return (lo, hi)
         v = float(value) if self.type == "float" else int(round(value))
         if self.min is not None:
             v = max(v, type(v)(self.min))
@@ -159,7 +165,24 @@ def _parse_param(name: str, spec: Any, errors: list[str]) -> ParamSpec | None:
     spatial = spec.get("spatial", False)
     label = spec.get("label", "")
 
-    if ptype in ("float", "int"):
+    if ptype == "range":
+        if not (isinstance(default, (list, tuple)) and len(default) == 2 and all(_is_number(v) for v in default)):
+            errors.append(f"{where}: default must be 2 numbers [low, high]")
+        for key, v in (("min", lo), ("max", hi), ("step", step)):
+            if v is not None and not _is_number(v):
+                errors.append(f"{where}: {key} must be a number")
+        if lo is None or hi is None:
+            errors.append(f"{where}: a range needs min and max")
+        if len(errors) == n_before:
+            if lo >= hi:
+                errors.append(f"{where}: min must be less than max")
+            elif not lo <= default[0] <= default[1] <= hi:
+                errors.append(f"{where}: default {list(default)} must be low <= high within [{lo}, {hi}]")
+            if step is not None and step <= 0:
+                errors.append(f"{where}: step must be positive")
+        if len(errors) == n_before:
+            default = (float(default[0]), float(default[1]))
+    elif ptype in ("float", "int"):
         if ptype == "float" and not _is_number(default):
             errors.append(f"{where}: default must be a number")
         if ptype == "int" and not (isinstance(default, int) and not isinstance(default, bool)):
@@ -177,9 +200,9 @@ def _parse_param(name: str, spec: Any, errors: list[str]) -> ParamSpec | None:
     else:
         for key in ("min", "max", "step"):
             if key in spec:
-                errors.append(f"{where}: {key} only applies to float and int")
+                errors.append(f"{where}: {key} only applies to float, int and range")
         if spatial:
-            errors.append(f"{where}: spatial only applies to float and int")
+            errors.append(f"{where}: spatial only applies to float, int and range")
 
     if ptype == "seed" and not (isinstance(default, int) and not isinstance(default, bool) and 0 <= default <= SEED_MAX):
         errors.append(f"{where}: default must be a whole number from 0 to {SEED_MAX}")
@@ -221,7 +244,7 @@ def _parse_param(name: str, spec: Any, errors: list[str]) -> ParamSpec | None:
             sub_errors: list[str] = []
             _parse_param(name, sub, sub_errors)
             errors.extend(e.replace(where, f"{where}.default_for[{kind!r}]", 1) for e in sub_errors)
-        default_for = tuple(sorted((k, tuple(v) if ptype == "color" and isinstance(v, (list, tuple)) else v) for k, v in raw_for.items()))
+        default_for = tuple(sorted((k, tuple(float(x) for x in v) if ptype in ("color", "range") and isinstance(v, (list, tuple)) else v) for k, v in raw_for.items()))
 
     if len(errors) != n_before:
         return None

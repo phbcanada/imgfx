@@ -381,7 +381,18 @@ class Pipeline:
                 notes.append(f"{where}: algorithm {s.algorithm!r} is not loaded")
                 continue
             values = {}
+            merged = set()
             for name, spec in alg.params.items():
+                pair = (f"{name}_min", f"{name}_max")
+                if name not in s.values and spec.type == "range" and all(k in s.values for k in pair):
+                    # A range that replaced a pair of numbers (Range Mask's lightness_min/max).
+                    try:
+                        values[name] = spec.coerce([s.values[k] for k in pair])
+                        merged.update(pair)
+                        notes.append(f"{where}: {pair[0]} and {pair[1]} became the range {name} {list(values[name])}")
+                        continue
+                    except (ValueError, TypeError):
+                        pass
                 if name not in s.values:
                     values[name] = spec.default
                     notes.append(f"{where}: new parameter {name!r} set to its default {spec.default!r}")
@@ -395,7 +406,8 @@ class Pipeline:
                     continue
                 if _jsonable({name: values[name]}) != _jsonable({name: old}):
                     notes.append(f"{where}: {name} = {old!r} changed to {values[name]!r}")
-            notes += [f"{where}: unknown parameter {name!r} dropped" for name in s.values if name not in alg.params]
+            notes += [f"{where}: unknown parameter {name!r} dropped" for name in s.values
+                      if name not in alg.params and name not in merged]
             n = len(alg.inputs)
             if len(s.inputs) != n:
                 notes.append(f"{where}: had {len(s.inputs)} input(s), now takes {n}")

@@ -242,6 +242,15 @@ def test_color_params_reach_run_as_linear():
     assert resolve_params(alg, {"tint": [0, 0, 2]}, scale=1.0)["tint"] == pytest.approx((0, 0, 1))
 
 
+def test_range_params_reach_run_as_tuples_and_scale_when_spatial():
+    alg = make_alg(lambda **k: None, params={
+        "band": {"type": "range", "default": [0.25, 0.75], "min": 0, "max": 1},
+        "sizes": {"type": "range", "default": [10, 40], "min": 0, "max": 100, "spatial": True}})
+    r = resolve_params(alg, {"band": [0.9, 0.1]}, scale=0.5)
+    assert r["band"] == (0.1, 0.9)
+    assert r["sizes"] == (5.0, 20.0)
+
+
 def test_output_may_be_one_of_a_list():
     def run(image, ctx):
         return image[..., 0].copy() if image.shape[2] == 3 else image.copy()

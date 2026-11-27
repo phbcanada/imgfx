@@ -257,6 +257,36 @@ def test_bad_color_params(tmp_path, spec):
     assert isinstance(result, LoadError)
 
 
+def test_range_params(tmp_path):
+    src = GOOD.replace('"type": "bool",  "default": True',
+                       '"type": "range", "default": [0.2, 0.8], "min": 0, "max": 1, "step": 0.01')
+    a = load(tmp_path, src)
+    assert isinstance(a, Algorithm), a
+    spec = a.params["enabled"]
+    assert spec.type == "range" and spec.default == (0.2, 0.8)
+    # JSON brings values back as lists; coerce makes them tuples, clamps and orders them.
+    assert spec.coerce([0.3, 0.6]) == (0.3, 0.6)
+    assert spec.coerce([1.5, -1]) == (0.0, 1.0)
+    assert spec.coerce((0.7, 0.4)) == (0.4, 0.7)
+    with pytest.raises(ValueError):
+        spec.coerce([0.5])
+    hash(spec)
+
+
+@pytest.mark.parametrize("spec", [
+    '"type": "range", "default": [0, 1]',                              # no min/max
+    '"type": "range", "default": [0.5], "min": 0, "max": 1',
+    '"type": "range", "default": [0.8, 0.2], "min": 0, "max": 1',      # low above high
+    '"type": "range", "default": [0, 2], "min": 0, "max": 1',          # outside min..max
+    '"type": "range", "default": 0.5, "min": 0, "max": 1',
+    '"type": "range", "default": [0, 1], "min": 1, "max": 0',
+    '"type": "range", "default": [0, 1], "min": 0, "max": 1, "options": ["a"]',
+])
+def test_bad_range_params(tmp_path, spec):
+    result = load(tmp_path, GOOD.replace('"type": "bool",  "default": True', spec))
+    assert isinstance(result, LoadError)
+
+
 TYPED = 'NAME = "T"\nINPUTS = {{"a": {inputs}}}\nOUTPUT = {output}\ndef run(a, ctx):\n    pass\n'
 
 
