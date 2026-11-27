@@ -128,7 +128,7 @@ The **working space is linear sRGB / Rec.709 primaries (D65 white)**, chosen so 
 - Export: EXR is linear Rec.709; 16-bit TIFF and 8-bit PNG/JPEG are encoded with the sRGB curve and tagged sRGB.
 - Colour-handling rules learned the hard way: judge brightness by perceptual lightness, not luminance (saturated blue has luminance 0.07); never multiply RGB and clip per channel; compress chroma smoothly rather than clipping it at the gamut edge.
 - Algorithms must not hard-code Rec.709 luminance weights; use `ctx.luminance(rgb)`.
-- **Saturation** means Okhsl saturation (`color.okhsl_saturation`, a reimplementation of Björn Ottosson's MIT code): 0 for greys, 1 on the edge of the sRGB gamut at that lightness and hue, so a dark colour can be fully saturated. Range Mask selects by lightness, saturation (0–100 %) and hue; raw OKLab chroma (at most about 0.32 in sRGB, and lower for dark colours) proved too hard to set.
+- **Saturation** means Okhsv saturation (`color.okhsv_saturation`, a reimplementation of Björn Ottosson's MIT code), the perceptual counterpart of HSV/HSB saturation: 0 for greys, 1 on the gamut edge between black and each hue's purest colour (so a dark red or navy can be fully saturated), and low for faint tints near white however bright. Okhsl's saturation was tried first and dropped: it counts any tint near white (255,250,240) as fully saturated, so highlights were selected as the most colourful pixels. Range Mask selects by lightness, saturation (0–100 %) and hue; raw OKLab chroma (at most about 0.32 in sRGB, and lower for dark colours) proved too hard to set.
 
 ### Finishing operators (Lighting and Light)
 Tone tools from the project's first direction, kept as finishing stages. They appear under a "Finishing" group in the operator menu.

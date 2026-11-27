@@ -200,11 +200,16 @@ def oklab_to_rgb(lab: np.ndarray) -> np.ndarray:
     return apply_in_strips(lambda block: ((block @ m1) ** 3) @ m2, lab)
 
 
-# --- Okhsl saturation --------------------------------------------------------------
-# Björn Ottosson's Okhsl (https://bottosson.github.io/posts/colorpicker/, MIT licence),
-# reimplemented here, vectorised: saturation 0 for greys and 1 on the edge of the sRGB
-# gamut at that lightness and hue, spaced so equal steps look roughly equally different.
-# The gamut-edge approximations (polynomial fits plus one Halley step) are his.
+# --- Okhsv saturation --------------------------------------------------------------
+# Björn Ottosson's Okhsv (https://bottosson.github.io/posts/colorpicker/, MIT licence),
+# reimplemented here, vectorised. Its saturation works like HSV's: 0 for greys, 1 on the
+# gamut edge from black to each hue's most saturated colour, low for tints near white.
+# (Okhsl's saturation was tried first: it counts any faint tint near white as fully
+# saturated, so highlights were selected as the most colourful pixels.) The cusp
+# approximation (polynomial fit plus one Halley step) is his; near pure blue, where his
+# choice of channel is slightly off and float noise could even pick the wrong one, it
+# is refined here (within 0.5 % of the exact edge everywhere except two slivers of hue,
+# about 0.06° each, just beside pure blue, where it is up to 9 % off).
 
 _K_L = (0.3963377774, 0.2158037573)   # OKLab (a, b) -> l', m', s' (the cube roots of LMS)
 _K_M = (-0.1055613458, -0.0638541728)
@@ -214,86 +219,73 @@ _RGB_ROWS = np.array(dtype=np.float32, object=[[4.0767416621, -3.3077115913, 0.2
                       [-0.0041960863, -0.7034186147, 1.7076147010]])
 
 
-def _ok_max_saturation(a, b):
-    """Largest S = C / L inside the gamut for the unit hue direction (a, b)."""
-    red = -1.88170328 * a - 0.80936493 * b > 1
-    green = ~red & (1.81444104 * a - 1.19445276 * b > 1)
-    pick = lambda r, g, bl: np.where(red, np.float32(r), np.where(green, np.float32(g), np.float32(bl)))
-    k0 = pick(1.19086277, 0.73956515, 1.35733652)
-    k1 = pick(1.76576728, -0.45954404, -0.00915799)
-    k2 = pick(0.59662641, 0.08285427, -1.15130210)
-    k3 = pick(0.75515197, 0.12541070, -0.50559606)
-    k4 = pick(0.56771245, 0.14503204, 0.00692167)
-    w = [pick(*_RGB_ROWS[:, j]) for j in range(3)]   # the row of the channel that hits 0
-    s = k0 + k1 * a + k2 * b + k3 * a * a + k4 * a * b
+def _ok_halley(s, a, b, w):
+    """One Halley step towards the S where the channel with LMS row `w` reaches 0."""
     kl, km, ks = (k[0] * a + k[1] * b for k in (_K_L, _K_M, _K_S))
     l_, m_, s_ = 1 + s * kl, 1 + s * km, 1 + s * ks
     f = w[0] * l_ ** 3 + w[1] * m_ ** 3 + w[2] * s_ ** 3
-    f1 = w[0] * 3 * kl * l_ ** 2 + w[1] * 3 * km * m_ ** 2 + w[2] * 3 * ks * s_ ** 2
-    f2 = w[0] * 6 * kl * kl * l_ + w[1] * 6 * km * km * m_ + w[2] * 6 * ks * ks * s_
+    f1 = 3 * (w[0] * kl * l_ ** 2 + w[1] * km * m_ ** 2 + w[2] * ks * s_ ** 2)
+    f2 = 6 * (w[0] * kl * kl * l_ + w[1] * km * km * m_ + w[2] * ks * ks * s_)
     return s - f * f1 / (f1 * f1 - 0.5 * f * f2)
 
 
-def _ok_max_chroma(L, a, b):
-    """(largest chroma at lightness L and unit hue (a, b), the cusp's L, the cusp's C)."""
+# Polynomial first guesses of S for the red, green and blue channel reaching 0 (Ottosson).
+_OK_K = np.array([[1.19086277, 1.76576728, 0.59662641, 0.75515197, 0.56771245],
+                  [0.73956515, -0.45954404, 0.08285427, 0.12541070, 0.14503204],
+                  [1.35733652, -0.00915799, -1.15130210, -0.50559606, 0.00692167]], np.float32)
+_BLUE_CORNER = 0.005  # how close to pure blue's hue (both tests near 1) counts as its corner
+
+
+def _ok_max_saturation(a, b):
+    """Largest S = C / L inside the gamut for the unit hue direction (a, b)."""
+    def guess(j, steps=1):
+        k0, k1, k2, k3, k4 = _OK_K[j]
+        s = k0 + k1 * a + k2 * b + k3 * a * a + k4 * a * b
+        for _ in range(steps):
+            s = _ok_halley(s, a, b, _RGB_ROWS[j])
+        return s
+
+    er, eg = -1.88170328 * a - 0.80936493 * b, 1.81444104 * a - 1.19445276 * b
+    red, green = er > 1, eg > 1
+    s = np.where(red, guess(0), np.where(green, guess(1), guess(2)))
+    # Around pure blue, where red and green reach 0 together, the tests are a little off
+    # (and float noise can even pick blue, which never applies there): the first of
+    # red and green to reach 0 sets the edge.
+    corner = (er > 1 - _BLUE_CORNER) & (eg > 1 - _BLUE_CORNER)
+    return np.where(corner, np.minimum(guess(0, 3), guess(1, 3)), s)
+
+
+def _ok_cusp(a, b):
+    """(L, C) of the most saturated colour in the gamut along the unit hue (a, b)."""
     s_cusp = _ok_max_saturation(a, b)
     lms = np.stack([(1 + s_cusp * (k[0] * a + k[1] * b)) ** 3 for k in (_K_L, _K_M, _K_S)], axis=-1)
-    rgb_max = (lms @ _RGB_ROWS.T).max(axis=-1)
-    l_cusp = np.cbrt(1 / rgb_max)
-    c_cusp = l_cusp * s_cusp
-    lower = L <= l_cusp
-    t_low = c_cusp * L / l_cusp
-    # Above the cusp: a straight estimate towards white, then one Halley step on each channel.
-    t = c_cusp * (L - 1) / (l_cusp - 1)
-    kl, km, ks = (k[0] * a + k[1] * b for k in (_K_L, _K_M, _K_S))
-    l_, m_, s_ = L + t * kl, L + t * km, L + t * ks
-    lms = np.stack([l_ ** 3, m_ ** 3, s_ ** 3], axis=-1)
-    d1 = np.stack([3 * kl * l_ ** 2, 3 * km * m_ ** 2, 3 * ks * s_ ** 2], axis=-1)
-    d2 = np.stack([6 * kl * kl * l_, 6 * km * km * m_, 6 * ks * ks * s_], axis=-1)
-    step = np.full(np.shape(L), np.inf, np.float32)
-    for row in _RGB_ROWS:
-        r, r1, r2 = lms @ row - 1, d1 @ row, d2 @ row
-        u = r1 / (r1 * r1 - 0.5 * r * r2)
-        step = np.minimum(step, np.where(u >= 0, -r * u, np.inf))
-    t_high = t + np.where(np.isfinite(step), step, 0)
-    return np.where(lower, t_low, t_high), l_cusp, c_cusp
+    l_cusp = np.cbrt(1 / (lms @ _RGB_ROWS.T).max(axis=-1))
+    return l_cusp, l_cusp * s_cusp
 
 
 _GREY_CHROMA = 1e-6  # float32 OKLab gives greys a chroma of up to about 6e-8
 
 
-def okhsl_saturation(lab: np.ndarray) -> np.ndarray:
-    """Okhsl saturation (0..1) of OKLab colours (...×3): 0 for greys, 1 on the edge of the
-    sRGB gamut at the colour's lightness and hue. Colours beyond the gamut (scene-referred
-    or very saturated sources), and anything at L ≤ 0 or ≥ 1 with colour, count as 1.
-    As in HSL, a colour close to white or black can be fully saturated (1, 0.99, 0.99 is
-    on the gamut edge). Okhsl approximates the edge below the cusp by a straight line from
-    black, so dark blues on the edge come out at about 0.98."""
+def okhsv_saturation(lab: np.ndarray) -> np.ndarray:
+    """Okhsv saturation (0..1) of OKLab colours (...×3), the perceptual counterpart of
+    HSV/HSB saturation: 0 for greys, 1 for colours on the gamut edge between black and
+    the hue's most saturated colour (pure primaries, a dark red or a navy at the edge),
+    and low for faint tints near white, however bright. Colours beyond the gamut
+    (negative channels) count as 1; brighter than white is measured like the colour
+    scaled down to white (only the ratio of chroma to lightness matters)."""
     lab = np.asarray(lab, np.float32)
     L, a, b = lab[..., 0], lab[..., 1], lab[..., 2]
     c = np.hypot(a, b)
     with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-        ua = np.where(c > 1e-9, a / c, np.float32(1))
-        ub = np.where(c > 1e-9, b / c, np.float32(0))
-        Lc = np.clip(L, 1e-6, 1 - 1e-6)
-        c_max, l_cusp, c_cusp = _ok_max_chroma(Lc, ua, ub)
-        st_max_s, st_max_t = c_cusp / l_cusp, c_cusp / (1 - l_cusp)
-        k = c_max / np.minimum(Lc * st_max_s, (1 - Lc) * st_max_t)
-        mid_s = 0.11516993 + 1 / (7.44778970 + 4.15901240 * ub + ua * (-2.19557347 + 1.75198401 * ub + ua * (
-            -2.13704948 - 10.02301043 * ub + ua * (-4.24894561 + 5.38770819 * ub + 4.69891013 * ua))))
-        mid_t = 0.11239642 + 1 / (1.61320320 - 0.68124379 * ub + ua * (0.40370612 + 0.90148123 * ub + ua * (
-            -0.27087943 + 0.61223990 * ub + ua * (0.00299215 - 0.45399568 * ub - 0.14661872 * ua))))
-        ca, cb = Lc * mid_s, (1 - Lc) * mid_t
-        c_mid = 0.9 * k * np.sqrt(np.sqrt(1 / (1 / ca ** 4 + 1 / cb ** 4)))
-        ca, cb = Lc * 0.4, (1 - Lc) * 0.8
-        c_0 = np.sqrt(1 / (1 / ca ** 2 + 1 / cb ** 2))
-        mid = 0.8
-        k1 = mid * c_0
-        s_low = mid * c / (k1 + (1 - k1 / c_mid) * c)
-        k1 = (1 - mid) * c_mid ** 2 / (mid * mid * c_0)
-        d = c - c_mid
-        s_high = mid + (1 - mid) * d / (k1 + (1 - k1 / (c_max - c_mid)) * d)
-        s = np.where(c < c_mid, s_low, np.where(c >= c_max, np.float32(1), s_high))
+        ua = np.where(c > _GREY_CHROMA, a / c, np.float32(1))
+        ub = np.where(c > _GREY_CHROMA, b / c, np.float32(0))
+        l_cusp, c_cusp = _ok_cusp(ua, ub)
+        s_max, t_max = c_cusp / l_cusp, c_cusp / (1 - l_cusp)
+        s0 = np.float32(0.5)
+        # The colour moved along its line from black to the triangle black–cusp–white
+        # edge's own scale (Ottosson's C_v), then mapped so the black–cusp edge is 1.
+        c_v = t_max * c / (c + L * t_max)
+        s = (s0 + t_max) * c_v / (t_max * s0 + t_max * (1 - s0 / s_max) * c_v)
     s = np.where(c <= _GREY_CHROMA, np.float32(0), s)
     s = np.where(np.isfinite(s), s, np.float32(1))
     return np.clip(s, 0, 1).astype(np.float32)

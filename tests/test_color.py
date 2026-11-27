@@ -146,34 +146,52 @@ def test_compress_gamut_in_place_and_black():
     np.testing.assert_array_equal(rgb[0], 0)
 
 
-# --- Okhsl saturation ---------------------------------------------------------------
+# --- Okhsv saturation ---------------------------------------------------------------
 
-def _sat(rgb):
-    return color.okhsl_saturation(color.rgb_to_oklab(np.array(rgb, np.float32)))
+def _sat(rgb, srgb=False):
+    rgb = np.array(rgb, np.float32)
+    if srgb:
+        rgb = color.srgb_to_linear(rgb / 255)
+    return color.okhsv_saturation(color.rgb_to_oklab(rgb))
 
 
 @pytest.mark.parametrize("rgb", [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0), (0, 1, 1), (1, 0, 1),
-                                 (0.1, 0, 0), (0, 0, 0.2), (1, 0.8, 0.8), (0.7, 0.8, 1)])
-def test_okhsl_saturation_is_1_on_the_gamut_edge(rgb):
-    # A channel at 0 or 1 puts a colour on the edge of the sRGB cube, whatever its lightness.
-    # Okhsl draws the edge below the cusp as a straight line from black, so dark blues,
-    # where the real edge bulges outwards, come out at about 0.98.
+                                 (0.1, 0, 0), (0, 0, 0.2), (0.5, 0.2, 0)])
+def test_okhsv_saturation_is_1_on_the_gamut_edge_below_the_cusp(rgb):
+    # A channel at 0 puts a colour on the edge between black and its hue's purest colour,
+    # however dark. Ottosson draws that edge as a straight line, so allow a little.
     assert _sat(rgb) == pytest.approx(1, abs=0.02)
 
 
-@pytest.mark.parametrize("v", [0.0, 1e-4, 0.02, 0.5, 1.0])
-def test_okhsl_saturation_of_greys_is_0(v):
+@pytest.mark.parametrize("rgb, most", [((255, 250, 240), 0.08), ((245, 248, 255), 0.08), ((255, 235, 215), 0.2),
+                                       ((255, 200, 200), 0.3), ((20, 16, 14), 0.25)])
+def test_okhsv_saturation_of_tints_near_white_and_black_is_low(rgb, most):
+    # Okhsl, tried first, counted the first four as fully saturated.
+    assert _sat(rgb, srgb=True) < most
+
+
+@pytest.mark.parametrize("v", [0.0, 1e-4, 0.02, 0.5, 1.0, 3.0])
+def test_okhsv_saturation_of_greys_is_0(v):
     assert _sat((v, v, v)) == 0
 
 
-def test_okhsl_saturation_rises_from_grey_to_the_edge():
+def test_okhsv_saturation_rises_from_grey_to_the_edge():
     t = np.linspace(0, 1, 21, dtype=np.float32)[:, None]
     mix = (1 - t) * np.array([0.3, 0.3, 0.3], np.float32) + t * np.array([0.6, 0.0, 0.0], np.float32)
-    s = color.okhsl_saturation(color.rgb_to_oklab(mix))
-    assert s[0] == 0 and s[-1] == pytest.approx(1, abs=2e-3)
+    s = color.okhsv_saturation(color.rgb_to_oklab(mix))
+    assert s[0] == 0 and s[-1] == pytest.approx(1, abs=0.02)
     assert np.all(np.diff(s) > 0)
 
 
-def test_okhsl_saturation_counts_out_of_gamut_colours_as_1():
-    assert _sat((1.5, -0.1, 0.0)) == 1
-    assert _sat((4.0, 1.0, 1.0)) == 1   # scene-referred: past white
+def test_okhsv_saturation_of_colours_beyond_the_gamut():
+    assert _sat((1.5, -0.1, 0.0)) == 1                          # negative channel: past the edge
+    assert _sat((3.0, 2.9, 2.8)) == pytest.approx(_sat((1.0, 2.9 / 3, 2.8 / 3)), abs=1e-3)  # past white
+    assert _sat((3.0, 2.9, 2.8)) < 0.1
+
+
+def test_okhsv_saturation_of_pure_blue_is_1_at_every_brightness():
+    # Pure blue's hue is where two of Ottosson's cases meet; float noise used to send
+    # some brightnesses into the wrong one (0.92).
+    ramp = np.zeros((200, 3), np.float32)
+    ramp[:, 2] = np.linspace(0.001, 1, 200)
+    assert color.okhsv_saturation(color.rgb_to_oklab(ramp)).min() > 0.999

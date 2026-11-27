@@ -1,9 +1,10 @@
 """Range Mask: select pixels by lightness, saturation and hue (a darktable-style parametric mask).
 
 Colour is measured on unpremultiplied values: lightness is OKLab L (0 black, 1 white,
-perceptually even); saturation is Okhsl saturation in percent (0 grey, 100 the most
-saturated colour sRGB has at that hue and lightness, so a deep navy or a dark red at
-the gamut edge counts as 100, as in a colour picker; colours beyond sRGB count as 100);
+perceptually even); saturation is Okhsv saturation in percent, the perceptual
+counterpart of HSV/HSB saturation (0 grey, 100 on the gamut edge between black and
+the hue's purest colour, so a deep navy or a dark red counts as 100; faint tints near
+white stay low however bright; colours with negative channels count as 100);
 hue is the OKLab hue angle (degrees: about 30 red, 110 yellow, 140 green, 200 cyan,
 265 blue, 330 magenta).
 
@@ -11,15 +12,15 @@ Lightness and Saturation are ranges (one slider with two thumbs). Each of the th
 gives 1 inside its range and fades to 0 over its Soft margin outside it; the mask is
 their product. A Hue width of 360 accepts every hue. Hue means little for nearly grey
 pixels, so with a narrower hue range they fade out of the mask as their OKLab chroma
-falls below about 0.04. Near black, saturation is easily high (a little colour noise
-is already a large share of the little colour that fits), so combine a Saturation
-range with a Lightness range when selecting saturated colours. Smooth blurs the mask
+falls below about 0.04. As in HSV, tinted shadows can be fairly saturated (a little
+colour noise is a real share of the little colour there), so combine a Saturation
+range with a Lightness range to leave them out. Smooth blurs the mask
 (alpha-weighted, a spatial parameter); the result is multiplied by the input's alpha.
 """
 
 import numpy as np
 
-from imgfx.color import okhsl_saturation, rgb_to_oklab
+from imgfx.color import okhsv_saturation, rgb_to_oklab
 from imgfx.filters import unpremultiply, weighted_gaussian
 
 NAME = "Range Mask"
@@ -67,7 +68,7 @@ def run(image, lightness, lightness_soft, saturation, saturation_soft, hue, hue_
     chroma = np.hypot(lab[..., 1], lab[..., 2])
     m = _band(lab[..., 0], *lightness, lightness_soft)
     if saturation != (0.0, 100.0):   # the full range accepts everything: skip the work
-        m *= _band(okhsl_saturation(lab) * np.float32(100), *saturation, saturation_soft)
+        m *= _band(okhsv_saturation(lab) * np.float32(100), *saturation, saturation_soft)
     if hue_width < 360:
         h = np.degrees(np.arctan2(lab[..., 2], lab[..., 1]))
         dist = np.abs((h - hue + 180) % 360 - 180)  # 0..180 degrees from the centre hue
