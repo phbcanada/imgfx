@@ -3,7 +3,7 @@
  "version": 2,
  "kind": "template",
  "name": "Ink Drawing",
- "description": "Coherent ink lines along the photo's edges on warm paper (Line Drawing, composited as black over a Constant).",
+ "description": "Coherent ink lines along the photo's edges on warm paper (Line Drawing over a Constant; change the ink colour in Line Drawing).",
  "canvas": [
   2000,
   2000
@@ -27,7 +27,12 @@
     "length": 16.0,
     "smooth": 16.0,
     "threshold": 0.03,
-    "sharpness": 25.0
+    "sharpness": 25.0,
+    "color": [
+     0.0,
+     0.0,
+     0.0
+    ]
    },
    "inputs": [
     1

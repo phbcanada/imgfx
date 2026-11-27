@@ -23,6 +23,11 @@ def run(alg, inputs, scale=1.0, **values):
     return evaluate(alg, inputs, values, scale)
 
 
+def ink(alg, inputs, scale=1.0, **values):
+    """Line Drawing's ink coverage (its alpha)."""
+    return run(alg, inputs, scale, **values)[..., 3]
+
+
 def grey(lightness):
     """Linear rgb of a neutral grey with this OKLab lightness."""
     return oklab_to_rgb(np.array([lightness, 0, 0], np.float32))
@@ -45,7 +50,7 @@ def lightness(img):
 
 def test_line_drawing_inks_the_dark_side_of_edges_only(algs):
     img, r = disc()
-    out = run(algs["line_drawing"], [img], width=1.5, length=4.0, smooth=4.0)
+    out = ink(algs["line_drawing"], [img], width=1.5, length=4.0, smooth=4.0)
     ring = (r > 60 - 4) & (r < 60)   # just inside the dark disc
     assert out[ring].mean() > 0.8
     assert out[r > 70].max() < 1e-3          # flat light area
@@ -55,8 +60,8 @@ def test_line_drawing_inks_the_dark_side_of_edges_only(algs):
 
 def test_line_drawing_threshold_is_a_lightness_contrast(algs):
     img, r = disc(inside=0.75, outside=0.8)   # contrast 0.05
-    weak = run(algs["line_drawing"], [img], width=1.5, threshold=0.07)
-    strong = run(algs["line_drawing"], [img], width=1.5, threshold=0.03)
+    weak = ink(algs["line_drawing"], [img], width=1.5, threshold=0.07)
+    strong = ink(algs["line_drawing"], [img], width=1.5, threshold=0.03)
     assert weak.max() == 0
     assert strong.max() > 0.3
 
@@ -65,17 +70,26 @@ def test_line_drawing_follows_alpha(algs):
     img, r = disc()
     rgba = np.concatenate([img, np.ones((*img.shape[:2], 1), np.float32)], axis=2)
     rgba[:, :100] = 0
-    out = run(algs["line_drawing"], [rgba], width=1.5)
+    out = ink(algs["line_drawing"], [rgba], width=1.5)
     assert out[:, :100].max() == 0
 
 
 def test_line_drawing_looks_the_same_at_proxy_and_full_resolution(algs):
     img, _ = disc(400, inside=0.2)
     values = {"width": 4.0, "length": 12.0, "smooth": 12.0}
-    full = run(algs["line_drawing"], [img], **values)
-    proxy = run(algs["line_drawing"], [fields.resize(img, 200, 200)], 0.5, **values)
+    full = ink(algs["line_drawing"], [img], **values)
+    proxy = ink(algs["line_drawing"], [fields.resize(img, 200, 200)], 0.5, **values)
     assert abs(fields.resize(full, 200, 200).mean() - proxy.mean()) < 0.005
     assert np.abs(fields.resize(full, 200, 200) - proxy).mean() < 0.02
+
+
+def test_line_drawing_ink_is_premultiplied_colour(algs):
+    img, r = disc()
+    out = run(algs["line_drawing"], [img], width=1.5, color=[1.0, 0.5, 0.0])
+    a = out[..., 3]
+    np.testing.assert_allclose(out[..., 0], a, atol=1e-6)
+    np.testing.assert_allclose(out[..., 1], a * 0.21404114, atol=1e-5)  # sRGB 0.5 is linear 0.214
+    np.testing.assert_allclose(out[..., 2], 0, atol=1e-6)
 
 
 # --- Kuwahara -------------------------------------------------------------------------

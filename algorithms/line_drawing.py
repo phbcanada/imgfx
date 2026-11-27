@@ -18,8 +18,9 @@ Threshold a contrast: edges weaker than it get no line. Ink is
 tanh(Sharpness × (contrast beyond the threshold)), from 0 (paper) to 1 (ink): high
 Sharpness gives solid lines, low gives lines that fade with the edge's contrast.
 
-The output is a scalar, 1 where there is ink. Composite it over paper (it counts as
-black coverage), or use it as a mask. Width, Smooth and Length are spatial, so
+The output is rgba ink: Color, with coverage (alpha) 1 where there is ink and 0 on
+the paper. Composite it over an image or paper; connected to a mask (scalar) input,
+it counts as its alpha, so it works as a line mask too. Width, Smooth and Length are spatial, so
 lines are as thick, relative to the image, at every scale; at proxy scale a Width
 below half a pixel can't be shown and the proxy's lines look a little bolder. For
 an rgba image the result is multiplied by alpha, and the outline of the opaque
@@ -35,9 +36,9 @@ from imgfx.filters import structure_tensor, unpremultiply
 
 NAME = "Line Drawing"
 CATEGORY = "Extract"
-DESCRIPTION = "Coherent ink lines along the image's edges (flow-based difference of Gaussians): 1 = ink."
+DESCRIPTION = "Coherent ink lines along the image's edges (flow-based difference of Gaussians), as coloured ink."
 INPUTS = {"image": ["image", "scalar"]}
-OUTPUT = "scalar"
+OUTPUT = "rgba"
 PARAMS = {
     "width":     {"type": "float", "default": 2.0, "min": 0.5, "max": 20.0, "step": 0.1, "spatial": True,
                   "label": "Width (px)"},
@@ -47,6 +48,7 @@ PARAMS = {
                   "label": "Smooth (px)"},
     "threshold": {"type": "float", "default": 0.03, "min": 0.0, "max": 0.5, "step": 0.005},
     "sharpness": {"type": "float", "default": 25.0, "min": 1.0, "max": 200.0, "step": 1.0},
+    "color":     {"type": "color", "default": [0.0, 0.0, 0.0]},
 }
 
 _RATIO = 1.6        # surround sigma / centre sigma, as in the paper
@@ -76,7 +78,7 @@ def _axis_direction(doubled, x, y, px, py):
     return tx * sign, ty * sign
 
 
-def run(image, width, length, smooth, threshold, sharpness, ctx):
+def run(image, width, length, smooth, threshold, sharpness, color, ctx):
     if image.ndim == 2:
         plane, alpha = np.asarray(image, np.float32), None
     else:
@@ -122,4 +124,7 @@ def run(image, width, length, smooth, threshold, sharpness, ctx):
     ink = np.tanh(np.float32(sharpness) * np.maximum(contrast - np.float32(threshold), 0)).astype(np.float32)
     if alpha is not None:
         ink *= alpha
-    return ink
+    out = np.empty((h, w, 4), np.float32)
+    out[..., :3] = ink[..., None] * np.asarray(color, np.float32)  # premultiplied
+    out[..., 3] = ink
+    return out
