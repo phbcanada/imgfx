@@ -1,8 +1,10 @@
 """The stage graph: an ordered list of stages, their evaluation, and a result cache.
 
-A stage is a file or an algorithm whose inputs are earlier stages (see CLAUDE.md,
-"Stages"). Inputs can only come from earlier stages, so the list is always in a
-valid evaluation order and has no cycles.
+A stage is a file or an algorithm whose inputs are other stages (see CLAUDE.md,
+"Stages"). The stages form a graph without cycles; the list keeps them in an
+evaluation order (inputs before the stages that use them), which edits restore
+by re-sorting when a connection needs it (`Pipeline.set_input`). Each stage may
+have a position in the network view (`Pipeline.positions`), which evaluation ignores.
 
 `Pipeline` is the editable list. Stages are frozen dataclasses that edits replace,
 so `Pipeline.snapshot()` is a cheap, immutable copy a worker thread can evaluate
@@ -108,6 +110,7 @@ class Snapshot:
     stages: tuple[Stage, ...]
     output: int | None
     canvas_size: tuple[int, int] = DEFAULT_CANVAS_SIZE  # used only when there is no file stage
+    canvas_id: int | None = None                        # the file stage marked as the canvas, if any
 
     def index(self, stage_id: int) -> int:
         for i, s in enumerate(self.stages):
@@ -119,8 +122,10 @@ class Snapshot:
         return self.stages[self.index(stage_id)]
 
     def canvas_file(self) -> FileStage | None:
-        """The first file stage: it sets the canvas size and the proxy scale."""
-        return next((s for s in self.stages if isinstance(s, FileStage)), None)
+        """The file stage that sets the canvas size and the proxy scale: the one marked
+        as the canvas, or else the first file stage."""
+        files = [s for s in self.stages if isinstance(s, FileStage)]
+        return next((s for s in files if s.id == self.canvas_id), files[0] if files else None)
 
 
 class Pipeline:
@@ -130,12 +135,16 @@ class Pipeline:
         self.stages: list[Stage] = []
         self.output: int | None = None
         self.canvas_size: tuple[int, int] = DEFAULT_CANVAS_SIZE  # full-res size without file stages
+        self.canvas_id: int | None = None  # the canvas file stage; None: the first file stage
+        self.positions: dict[int, tuple[float, float]] = {}  # stage id -> network view position
         self._next_id = 1
 
     # --- reading ---
 
     def snapshot(self) -> Snapshot:
-        return Snapshot(tuple(self.stages), self.output_id(), self.canvas_size)
+        canvas = self.canvas_id if any(s.id == self.canvas_id and isinstance(s, FileStage)
+                                       for s in self.stages) else None
+        return Snapshot(tuple(self.stages), self.output_id(), self.canvas_size, canvas)
 
     def index(self, stage_id: int) -> int:
         return self.snapshot().index(stage_id)
@@ -148,6 +157,19 @@ class Pipeline:
         if self.output is not None and any(s.id == self.output for s in self.stages):
             return self.output
         return self.stages[-1].id if self.stages else None
+
+    def upstream(self, stage_id: int) -> set[int]:
+        """The stage and every stage it depends on, directly or indirectly."""
+        found, todo = set(), [stage_id]
+        while todo:
+            sid = todo.pop()
+            if sid in found:
+                continue
+            found.add(sid)
+            s = self.stage(sid)
+            if isinstance(s, AlgoStage):
+                todo += [i for i in s.inputs if i is not None]
+        return found
 
     def users(self, stage_id: int) -> list[int]:
         """Stages that take `stage_id` as an input."""
@@ -274,6 +296,7 @@ class Pipeline:
         for s in other.stages:
             if s.id == first:
                 continue
+            old_id = s.id
             ids[s.id] = self._new_id()
             if isinstance(s, AlgoStage):
                 s = dataclasses.replace(s, id=ids[s.id], values=dict(s.values),
@@ -282,6 +305,8 @@ class Pipeline:
                 s = dataclasses.replace(s, id=ids[s.id])
             self.stages.append(s)
             added.append(s.id)
+            if old_id in other.positions:
+                self.positions[s.id] = other.positions[old_id]
         if added:
             self.output = ids.get(other.output) if other.output is not None else None
         return added
@@ -306,8 +331,11 @@ class Pipeline:
                 inputs.append(source)
             self._replace(dataclasses.replace(s, inputs=tuple(inputs)))
         del self.stages[self.index(stage_id)]
+        self.positions.pop(stage_id, None)
         if self.output == stage_id:
             self.output = None
+        if self.canvas_id == stage_id:
+            self.canvas_id = None
 
     def can_move(self, stage_id: int, new_index: int) -> bool:
         """Whether the stage can move to `new_index` (inputs stay earlier, users later)."""
@@ -324,13 +352,48 @@ class Pipeline:
         self.stages.remove(stage)
         self.stages.insert(new_index, stage)
 
+    def can_connect(self, stage_id: int, source: int) -> bool:
+        """Whether `source` can feed an input of `stage_id` without making a cycle."""
+        return stage_id not in self.upstream(source)
+
     def set_input(self, stage_id: int, input_index: int, source: int | None) -> None:
+        """Connect an input to any stage that doesn't depend on this one (or disconnect it
+        with None). If the source comes later in the list, the list is re-sorted."""
         s = self._algo(stage_id)
-        if source is not None and self.index(source) >= self.index(stage_id):
-            raise PipelineError("an input must come from an earlier stage")
+        if source is not None and not self.can_connect(stage_id, source):
+            raise PipelineError("the connection would make a cycle")
         inputs = list(s.inputs)
         inputs[input_index] = source
         self._replace(dataclasses.replace(s, inputs=tuple(inputs)))
+        if source is not None and self.index(source) > self.index(stage_id):
+            self._resort()
+
+    def _resort(self) -> None:
+        """Restore inputs-before-users order, moving as little as possible: repeatedly
+        take the earliest stage in the current order whose inputs are all placed."""
+        placed: set[int] = set()
+        todo = list(self.stages)
+        order = []
+        while todo:
+            k = next(k for k, s in enumerate(todo)
+                     if not isinstance(s, AlgoStage) or all(i is None or i in placed for i in s.inputs))
+            placed.add(todo[k].id)
+            order.append(todo.pop(k))
+        self.stages = order
+
+    def set_position(self, stage_id: int, pos: tuple[float, float] | None) -> None:
+        """A stage's position in the network view (None: not placed yet)."""
+        self.index(stage_id)  # must exist
+        if pos is None:
+            self.positions.pop(stage_id, None)
+        else:
+            self.positions[stage_id] = (float(pos[0]), float(pos[1]))
+
+    def set_canvas_file(self, stage_id: int | None) -> None:
+        """Mark a file stage as the canvas (None: the first file stage is)."""
+        if stage_id is not None and not isinstance(self.stage(stage_id), FileStage):
+            raise PipelineError(f"stage {self.index(stage_id) + 1} is not a file")
+        self.canvas_id = stage_id
 
     def set_value(self, stage_id: int, name: str, value: Any) -> None:
         s = self._algo(stage_id)
@@ -430,6 +493,12 @@ class Pipeline:
         """The pipeline document. With `algorithms`, each algorithm stage also records the
         algorithm's NAME and file hash (informational: the id is what is loaded)."""
         def one(s: Stage) -> dict:
+            d = _one(s)
+            if s.id in self.positions:
+                d["pos"] = [round(v, 1) for v in self.positions[s.id]]
+            return d
+
+        def _one(s: Stage) -> dict:
             if isinstance(s, FileStage):
                 d = {"id": s.id, "kind": "file", "path": None if s.path is None else str(s.path)}
                 if s.slot is not None:
@@ -447,8 +516,11 @@ class Pipeline:
             if not s.enabled:
                 d["enabled"] = False
             return d
-        return {"format": PIPELINE_FORMAT, "version": PIPELINE_VERSION, "canvas": list(self.canvas_size),
-                "output": self.output, "stages": [one(s) for s in self.stages]}
+        doc = {"format": PIPELINE_FORMAT, "version": PIPELINE_VERSION, "canvas": list(self.canvas_size),
+               "output": self.output, "stages": [one(s) for s in self.stages]}
+        if self.canvas_id is not None and any(s.id == self.canvas_id for s in self.stages):
+            doc["canvas_file"] = self.canvas_id
+        return doc
 
     @classmethod
     def from_json(cls, data: dict) -> Pipeline:
@@ -479,6 +551,9 @@ class Pipeline:
                                           str(d.get("name", "")), bool(d.get("enabled", True))))
             else:
                 raise PipelineError(f"unknown stage kind {d['kind']!r}")
+            pos = d.get("pos")
+            if isinstance(pos, (list, tuple)) and len(pos) == 2:
+                p.positions[int(d["id"])] = (float(pos[0]), float(pos[1]))
         if len({s.id for s in p.stages}) != len(p.stages):
             raise PipelineError("two stages have the same id")
         if not _valid_order(p.stages):
@@ -487,6 +562,9 @@ class Pipeline:
         p.output = output if any(s.id == output for s in p.stages) else None
         if "canvas" in data:
             p.set_canvas_size(*(int(v) for v in data["canvas"]))
+        canvas_file = data.get("canvas_file")
+        if any(s.id == canvas_file and isinstance(s, FileStage) for s in p.stages):
+            p.canvas_id = canvas_file
         p._next_id = max((s.id for s in p.stages), default=0) + 1
         return p
 
@@ -572,7 +650,7 @@ class Canvas:
 class Evaluator:
     """Evaluates stages of a snapshot at proxy scale, through the cache.
 
-    The first file stage sets the canvas and the scale (its proxy fits `max_long_side`);
+    The canvas file (`Snapshot.canvas_file`) sets the canvas and the scale (its proxy fits `max_long_side`);
     every other file's proxy is made at that same scale. Without file stages the canvas
     is the snapshot's `canvas_size`, at the scale that fits `max_long_side`.
     """

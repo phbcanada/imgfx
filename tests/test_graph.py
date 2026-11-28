@@ -132,12 +132,76 @@ def test_move_keeps_inputs_before_users(photo):
         p.move(f, 3)
 
 
-def test_set_input_only_from_earlier_stages(photo):
+def test_set_input_refuses_cycles(photo):
     p, _, _, (f, e, u) = chain(photo)
-    with pytest.raises(PipelineError, match="earlier"):
+    with pytest.raises(PipelineError, match="cycle"):
         p.set_input(e, 0, u)
+    with pytest.raises(PipelineError, match="cycle"):
+        p.set_input(e, 0, e)
+    assert not p.can_connect(e, u) and p.can_connect(u, f)
     p.set_input(u, 1, None)
     assert p.stage(u).inputs == (f, None)
+
+
+def test_set_input_from_a_later_stage_resorts_the_list(photo):
+    p, found, _, (f, e, u) = chain(photo)
+    g = p.add_algorithm(found["gain"], found)  # f, e, u, g(u)
+    p.set_input(g, 0, f)                        # g now independent of u
+    p.set_input(e, 0, g)                        # e uses g, which comes later
+    assert [s.id for s in p.stages] == [f, g, e, u]
+    assert p.stage(e).inputs == (g,) and p.stage(u).inputs == (f, e)
+    before = [s.id for s in p.stages]
+    p.set_input(u, 0, g)                        # already in order: nothing moves
+    assert [s.id for s in p.stages] == before
+
+
+def test_resort_moves_dependents_along(photo):
+    p, found, _, (f, e, u) = chain(photo)
+    g = p.add_algorithm(found["gain"], found)  # f, e, u, g
+    p.set_input(g, 0, f)
+    p.set_input(e, 0, g)                        # e and u (which uses e) follow g
+    order = [s.id for s in p.stages]
+    assert order.index(g) < order.index(e) < order.index(u)
+
+
+def test_canvas_file_can_be_marked(photo, tmp_path, write_img):
+    other = write_img(tmp_path / "big.png", np.full((60, 80, 3), 10, np.uint8))
+    p = Pipeline()
+    f = p.add_file(photo)
+    g = p.add_file(other)
+    assert p.snapshot().canvas_file().id == f
+    p.set_canvas_file(g)
+    assert p.snapshot().canvas_file().id == g
+    c = Evaluator({}, StageCache(), max_long_side=200, cache_dir=tmp_path).canvas(p.snapshot())
+    assert (c.full_width, c.full_height) == (80, 60)
+    q = Pipeline.loads(p.dumps())
+    assert q.canvas_id == g and q.snapshot().canvas_file().id == g
+    p.remove(g, {})
+    assert p.canvas_id is None and p.snapshot().canvas_file().id == f
+    found, _ = algos()
+    e = p.add_algorithm(found["edges"], found)
+    with pytest.raises(PipelineError, match="not a file"):
+        p.set_canvas_file(e)
+
+
+def test_positions_round_trip_and_are_optional(photo):
+    p, found, _, (f, e, u) = chain(photo)
+    p.set_position(e, (120.04, -30))
+    data = p.to_json()
+    assert [d.get("pos") for d in data["stages"]] == [None, [120.0, -30.0], None]
+    q = Pipeline.from_json(data)
+    assert q.positions == {e: (120.0, -30.0)}
+    p.remove(e, found)
+    assert p.positions == {}
+    assert "canvas_file" not in data
+
+
+def test_append_copies_positions(photo):
+    p, found, _, (f, e, u) = chain(photo)
+    other, ofound, _, (of, oe, ou) = chain(photo)
+    other.set_position(oe, (5, 6))
+    added = p.append(other, found, feed=u)
+    assert [p.positions.get(i) for i in added] == [(5.0, 6.0), None]
 
 
 def test_edits_replace_stages_so_snapshots_stay_unchanged(photo):
