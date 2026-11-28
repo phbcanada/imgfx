@@ -106,16 +106,14 @@ def test_open_reports_missing_files(window, photo, tmp_path):
     assert "Could not open nowhere.imgfx" in w.prompts["warnings"][-1]
 
 
-def test_the_session_comes_back_with_its_file_and_modified_state(window, photo, tmp_path, monkeypatch):
+def test_a_new_window_starts_with_an_empty_untitled_pipeline(window, photo, tmp_path, monkeypatch):
     w = window()
     w.add_file(photo)
     save_to(monkeypatch, tmp_path / "a.imgfx")
     w.save()
     w.add_algorithm("edges")
-    w._save_pipeline()  # what every edit does
-    again = window()
-    assert again._doc_path == tmp_path / "a.imgfx" and again.isWindowModified()
-    assert len(again.pipeline.stages) == 2 and again.windowTitle() == "a.imgfx[*] — imgfx"
+    again = window()  # nothing is kept from the last session
+    assert again.pipeline.stages == [] and again._doc_path is None and not again.isWindowModified()
 
 
 def test_a_template_opens_with_empty_slots_that_dropped_images_fill(window, photo, tmp_path):

@@ -59,11 +59,10 @@ class MainWindow(QMainWindow):
     def __init__(self, max_long_side: int = DEFAULT_MAX_LONG_SIDE):
         super().__init__()
         self.algorithms: dict[str, Algorithm] = {}
-        self.pipeline = self._restore_pipeline()
+        self.pipeline = Pipeline()  # a new, empty pipeline (the command line may open a file)
         # The open .imgfx file (None: untitled) and whether the pipeline changed since it was saved.
-        s = QSettings()
-        self._doc_path: Path | None = Path(s.value("pipeline/path")) if s.value("pipeline/path") else None
-        self._modified = s.value("pipeline/modified", False, type=bool)
+        self._doc_path: Path | None = None
+        self._modified = False
         self._run_ids: set[int] = set()        # LIVE = False stages the user asked to run
         self._notes: dict[int, str] = {}       # per stage: "error", "needs Run"
         self._thumbs: dict = {}
@@ -293,26 +292,7 @@ class MainWindow(QMainWindow):
         s.setValue("console/visible", self._console_act.isChecked())
         s.setValue("console/level", self.console.min_level())
         s.remove("view/output")  # the old "Always Show Output Stage" toggle
-
-    @staticmethod
-    def _restore_pipeline() -> Pipeline:
-        text = QSettings().value("pipeline/json")
-        if not text:
-            return Pipeline()
-        try:
-            p = Pipeline.loads(text)
-        except Exception as e:  # a stale or damaged save must not stop the app starting
-            log.warning("Could not restore the last pipeline: %s", e)
-            return Pipeline()
-        log.info("Restored the last pipeline (%d stage(s))", len(p.stages))
-        return p
-
-    def _save_pipeline(self) -> None:
-        """The autosave: the session as it is, saved or not, restored at the next start."""
-        s = QSettings()
-        s.setValue("pipeline/json", self.pipeline.dumps())
-        s.setValue("pipeline/path", str(self._doc_path) if self._doc_path else "")
-        s.setValue("pipeline/modified", self._modified)
+        s.remove("pipeline")     # the old autosave: the pipeline is no longer kept between sessions
 
     def closeEvent(self, event):
         if self.renderer.running() and QMessageBox.question(
@@ -325,7 +305,6 @@ class MainWindow(QMainWindow):
             return
         self.renderer.wait()
         self._save_settings()
-        self._save_pipeline()
         self.console.detach()
         super().closeEvent(event)
 
@@ -432,7 +411,6 @@ class MainWindow(QMainWindow):
         self._set_pipeline(doc.pipeline, path if doc.kind == "pipeline" else None, logging.WARNING)
         if doc.kind == "render":  # an untitled copy of the rendered pipeline: Save asks where
             self._modified = True
-            self._save_pipeline()
             self._update_title()
         if doc.missing_files:
             shown = "\n".join(str(p) for p in doc.missing_files[:10])
@@ -467,7 +445,6 @@ class MainWindow(QMainWindow):
         self._modified = False
         self._add_recent(self._doc_path)
         self._update_title()
-        self._save_pipeline()
         return True
 
     def _recent(self) -> list[str]:
@@ -695,7 +672,6 @@ class MainWindow(QMainWindow):
         for sid, pos in positions.items():
             self.pipeline.set_position(sid, pos)
         self._mark_edited()
-        self._save_pipeline()
 
     def arrange(self) -> None:
         """Lay out every stage automatically."""
@@ -850,13 +826,12 @@ class MainWindow(QMainWindow):
         self.viewer.set_image(image, keep_view=True)
 
     def _changed(self, structure: bool = False, select: int | None = None, edit: bool = True) -> None:
-        """After any edit: autosave, redraw the list (if stages or wiring changed), re-render.
+        """After any edit: mark it edited, redraw the network (if stages or wiring changed), re-render.
         `edit` False: the pipeline was replaced or reloaded, not changed by the user."""
         if edit:
             self._mark_edited()
         if structure:
             layout.fill_missing(self.pipeline)  # new stages get a spot next to their inputs
-        self._save_pipeline()
         if structure:
             if select is None and self._selected() not in {s.id for s in self.pipeline.stages}:
                 select = self.pipeline.output_id()
