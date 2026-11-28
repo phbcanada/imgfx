@@ -1,5 +1,7 @@
 """Zoomable, pannable image viewer."""
 
+import math
+
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPixmap, QTransform
 from PySide6.QtWidgets import QFrame, QGraphicsPixmapItem, QGraphicsScene, QGraphicsView
@@ -101,6 +103,17 @@ class Viewer(QGraphicsView):
         if not self.has_image():
             return
         self._zoom_by(self.MAX_ZOOM / self.zoom(), at if at is not None else QPointF(self.viewport().rect().center()))
+
+    def zoom_step(self, direction: int) -> None:
+        """Zoom in (+1) or out (-1) to the next multiple of 10 %, within fit and 100 %,
+        around the mouse when it is over the view, else around the centre."""
+        if not self.has_image():
+            return
+        current = self.zoom() * 100
+        target = (math.floor(current / 10 + 1e-6) + 1) * 10 if direction > 0 else (math.ceil(current / 10 - 1e-6) - 1) * 10
+        pos = self.mapFromGlobal(self.cursor().pos())
+        at = QPointF(pos) if self.viewport().rect().contains(pos) else QPointF(self.viewport().rect().center())
+        self._zoom_by(max(target, 1) / current, at)
 
     def _zoom_by(self, factor: float, at: QPointF | None = None) -> None:
         """Zoom by `factor` around view position `at` (default: the mouse), between the

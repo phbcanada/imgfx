@@ -225,6 +225,11 @@ class MainWindow(QMainWindow):
         view_menu.addAction(QAction("&Fit to Window", self, shortcut=QKeySequence("F"), triggered=self.viewer.fit))
         view_menu.addAction(QAction("&Actual Pixels", self, shortcut=QKeySequence("1"),
                                     triggered=lambda: self.viewer.actual_pixels()))
+        zoom_in = QAction("Zoom &In", self, triggered=lambda: self.viewer.zoom_step(1))
+        zoom_in.setShortcuts([QKeySequence("+"), QKeySequence("=")])
+        view_menu.addAction(zoom_in)
+        view_menu.addAction(QAction("Zoom &Out", self, shortcut=QKeySequence("-"),
+                                    triggered=lambda: self.viewer.zoom_step(-1)))
         view_menu.addSeparator()
         view_menu.addAction(QAction("&Network Home", self, shortcut=QKeySequence("Shift+F"),
                                     triggered=self.node_view.fit))

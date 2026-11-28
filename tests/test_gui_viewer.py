@@ -61,3 +61,19 @@ def test_double_click_zooms_to_100_percent_at_the_click_and_back_to_fit(app):
     QTest.mouseDClick(v.viewport(), Qt.MouseButton.LeftButton, pos=click)
     assert v.zoom() == pytest.approx(fitted)
     v.close()
+
+
+def test_zoom_steps_go_to_multiples_of_10_percent_within_the_limits(app):
+    v = viewer(app, 2000, 1000)
+    fitted = v.zoom()  # 400 / 2000 = 20 %, times the device pixel ratio
+    seen = []
+    for _ in range(12):
+        v.zoom_step(1)
+        seen.append(round(v.zoom() * 100, 3))
+    assert seen[-1] == 100 and all(z % 10 == 0 for z in seen) and seen == sorted(seen)
+    v.zoom_step(-1)
+    assert v.zoom() == pytest.approx(0.9)
+    for _ in range(12):
+        v.zoom_step(-1)
+    assert v.zoom() == pytest.approx(fitted) and v._fit_mode
+    v.close()
