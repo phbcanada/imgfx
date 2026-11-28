@@ -48,6 +48,7 @@ SNAP = 12  # how near a port (in view pixels) a press or a drop must be
 BACKGROUND = QColor("#1c1c1c")
 GRID_DOT = QColor("#2c2c2c")
 CARD_FILL = QColor("#303030")
+UNKNOWN_MARK = QColor("#555555")  # the "?" on a card that has not been evaluated
 HEADER_FILL = QColor("#424242")
 OUTPUT_HEADER = QColor("#5a4a1e")
 SELECTED = QColor("#5aa0ff")
@@ -172,6 +173,13 @@ class Card(QGraphicsItem):
             p.setFont(small)
             p.setPen(DIM_TEXT)
             p.drawText(thumb, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, self.note)
+        else:  # not evaluated: the output stage doesn't use it (or it hasn't run yet)
+            big = QFont(p.font())
+            big.setPointSizeF(30)
+            big.setBold(True)
+            p.setFont(big)
+            p.setPen(UNKNOWN_MARK)
+            p.drawText(thumb, Qt.AlignmentFlag.AlignCenter, "?")
         draw_badge(p, _badge_kind(self.out_kind), badge)
 
         # Input names (or, without inputs, a short description) left of the thumbnail.
