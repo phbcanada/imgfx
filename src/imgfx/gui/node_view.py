@@ -42,11 +42,7 @@ BADGE_W = 10
 PORT_R = 5.0
 DISABLED_OPACITY = 0.35
 GRID = 20
-# Zoom never goes above 100 % (cards are drawn for it), nor below the size that fits every
-# card (Fit), which is itself never below MIN_ZOOM.
-MIN_ZOOM, MAX_ZOOM = 0.15, 1.0
-FIT_MARGIN = 40
-ZOOM_STEP = 1.25  # the zoom buttons and keys
+HOME_MARGIN = 40  # around the cards when scrolling to them (Home); the view is never zoomed
 SNAP = 12  # how near a port (in view pixels) a press or a drop must be
 
 BACKGROUND = QColor("#1c1c1c")
@@ -315,8 +311,6 @@ class _View(QGraphicsView):
 
     def drawBackground(self, p: QPainter, rect: QRectF) -> None:
         p.fillRect(rect, BACKGROUND)
-        if self.transform().m11() < 0.4:
-            return
         p.setPen(QPen(GRID_DOT, 1.5))
         left = int(rect.left()) - int(rect.left()) % GRID
         top = int(rect.top()) - int(rect.top()) % GRID
@@ -324,64 +318,15 @@ class _View(QGraphicsView):
                   for y in range(top, int(rect.bottom()) + 1, GRID)]
         p.drawPoints(points)
 
-    def zoom(self) -> float:
-        return self.transform().m11()
-
     def cards_rect(self) -> QRectF:
         rect = QRectF()
         for card in self.owner.cards.values():
             rect = rect.united(card.sceneBoundingRect())
-        return rect.adjusted(-FIT_MARGIN, -FIT_MARGIN, FIT_MARGIN, FIT_MARGIN)
-
-    def fit_zoom(self) -> float:
-        """The zoom that shows every card, within MIN_ZOOM to MAX_ZOOM: the lowest zoom."""
-        rect, port = self.cards_rect(), self.viewport().rect()
-        if not self.owner.cards or rect.width() <= 0 or rect.height() <= 0:
-            return MAX_ZOOM
-        z = min(port.width() / rect.width(), port.height() / rect.height())
-        return min(MAX_ZOOM, max(MIN_ZOOM, z))
-
-    def zoom_by(self, factor: float, centred: bool = False, at: QPointF | None = None) -> None:
-        """Zoom around the mouse (wheel, pinch), the view's centre (buttons, keys) or the
-        view point `at` (a double-click), kept between the fit zoom and MAX_ZOOM."""
-        current = self.zoom()
-        factor = max(self.fit_zoom() / current, min(MAX_ZOOM / current, factor))
-        if abs(factor - 1) < 1e-6:
-            return
-        if at is not None:
-            before = self.mapToScene(at.toPoint())
-            self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
-            self.scale(factor, factor)
-            centre = self.mapToScene(self.viewport().rect().center())
-            self.centerOn(centre + before - self.mapToScene(at.toPoint()))
-        else:
-            if centred:
-                self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
-            self.scale(factor, factor)
-        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
-        self.owner._show_zoom()
-
-    def wheelEvent(self, event):
-        if event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier):
-            self.zoom_by(1.0015 ** event.angleDelta().y())
-        else:
-            super().wheelEvent(event)
-
-    def viewportEvent(self, event):
-        if event.type() == event.Type.NativeGesture and event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture:
-            self.zoom_by(1 + event.value())
-            return True
-        return super().viewportEvent(event)
+        return rect.adjusted(-HOME_MARGIN, -HOME_MARGIN, HOME_MARGIN, HOME_MARGIN)
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self.owner.current_id() is not None:
             self.owner.remove_requested.emit()
-        elif event.key() in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
-            self.zoom_by(ZOOM_STEP, centred=True)
-        elif event.key() == Qt.Key.Key_Minus:
-            self.zoom_by(1 / ZOOM_STEP, centred=True)
-        elif event.key() == Qt.Key.Key_0:
-            self.zoom_by(MAX_ZOOM / self.zoom(), centred=True)
         elif event.key() == Qt.Key.Key_Tab and not event.modifiers():
             pos = self.mapFromGlobal(self.cursor().pos())
             if not self.viewport().rect().contains(pos):
@@ -501,17 +446,6 @@ class _View(QGraphicsView):
                 return
         super().mousePressEvent(event)
 
-    def mouseDoubleClickEvent(self, event):
-        """On the background: zoom to 100 % around the click, or back to Fit from there."""
-        if event.button() == Qt.MouseButton.LeftButton and self.itemAt(event.position().toPoint()) is None:
-            if self.zoom() < MAX_ZOOM - 1e-3:
-                self.zoom_by(MAX_ZOOM / self.zoom(), at=event.position())
-            else:
-                self.owner.fit()
-            event.accept()
-            return
-        super().mouseDoubleClickEvent(event)
-
     def mouseMoveEvent(self, event):
         if self._drag is not None:
             hit = self.port_at(event.position())
@@ -617,13 +551,8 @@ class NodeView(QWidget):
         self._output = tool("★", "Make this the output stage (O)", self.output_requested)
         self._remove = tool("🗑", "Remove the stage (Delete)", self.remove_requested)
         arrange = tool("Arrange", "Lay out all stages automatically (L)", self.arrange_requested)
-        fit = tool("Fit", "Show all stages (Shift+F)", self.fit)
-        zoom_out = tool("−", "Zoom out (−; or pinch, or Ctrl/⌘-scroll)",
-                        lambda: self.view.zoom_by(1 / ZOOM_STEP, centred=True))
-        zoom_in = tool("+", "Zoom in, up to 100 % (+)", lambda: self.view.zoom_by(ZOOM_STEP, centred=True))
-        self._zoom_label = tool("100 %", "Zoom to 100 % (0)",
-                                lambda: self.view.zoom_by(MAX_ZOOM / self.view.zoom(), centred=True))
-        self._zoom_label.setMinimumWidth(48)
+        fit = tool("Home", "Scroll to the stages: centred if they all fit, else from the first ones (Shift+F)",
+                   self.fit)
         bar = QHBoxLayout()
         bar.setContentsMargins(0, 0, 0, 0)
         for w in (add_file, self._add_alg, self._output, self._remove):
@@ -631,9 +560,6 @@ class NodeView(QWidget):
         bar.addStretch(1)
         bar.addWidget(arrange)
         bar.addWidget(fit)
-        bar.addSpacing(8)
-        for w in (zoom_out, self._zoom_label, zoom_in):
-            bar.addWidget(w)
 
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
@@ -813,20 +739,17 @@ class NodeView(QWidget):
         self.cards.clear()
 
     def fit(self) -> None:
-        """Show every card, at most at 100 % (once the view is on screen)."""
+        """Scroll to the cards: centred if they fit in the view, else showing the top-left
+        ones (once the view is on screen)."""
         if not self.cards:
             return
         self._fit_pending = not self.view.isVisible() or self.view.viewport().height() < 50
         if self._fit_pending:
             return
-        z = self.view.fit_zoom()
-        self.view.resetTransform()
-        self.view.scale(z, z)
-        self.view.centerOn(self.view.cards_rect().center())
-        self._show_zoom()
-
-    def _show_zoom(self) -> None:
-        self._zoom_label.setText(f"{self.view.zoom() * 100:.0f} %")
+        rect, port = self.view.cards_rect(), self.view.viewport().rect()
+        x = rect.center().x() if rect.width() <= port.width() else rect.left() + port.width() / 2
+        y = rect.center().y() if rect.height() <= port.height() else rect.top() + port.height() / 2
+        self.view.centerOn(x, y)
 
     def _grow_scene(self) -> None:
         """A scene rect with room around the cards, so they can be dragged anywhere near."""

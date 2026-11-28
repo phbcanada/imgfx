@@ -193,45 +193,18 @@ def test_add_menu_offers_only_algorithms_that_take_the_source(app):
     v.close()
 
 
-def test_zoom_stays_between_the_limits_and_shows_its_percentage(app):
-    from imgfx.gui.node_view import MAX_ZOOM, MIN_ZOOM
+def test_home_scrolls_to_the_cards_without_zooming(app):
     p, found, _ = pipeline()
     v = NodeView()
-    v.resize(800, 400)
+    v.resize(300, 200)
     v.show()
     v.refresh(p, found, {}, {})
     app.processEvents()
+    v.view.centerOn(5000, 5000)
     v.fit()
-    assert MIN_ZOOM <= v.view.zoom() <= MAX_ZOOM
-    for _ in range(20):
-        v.view.zoom_by(2.0, centred=True)
-    assert v.view.zoom() == pytest.approx(MAX_ZOOM) and v._zoom_label.text() == "100 %"
-    for _ in range(20):
-        v.view.zoom_by(0.5, centred=True)
-    fitted = v.view.fit_zoom()  # never below the size that shows every card
-    assert MIN_ZOOM <= fitted < MAX_ZOOM and v.view.zoom() == pytest.approx(fitted)
-    assert v._zoom_label.text() == f"{fitted * 100:.0f} %"
-    v._zoom_label.click()  # back to 100 %
-    assert v.view.zoom() == pytest.approx(1.0)
-    v.close()
-
-
-def test_double_click_on_the_background_toggles_100_percent_and_fit(app):
-    from PySide6.QtCore import QPoint, Qt
-    from PySide6.QtTest import QTest
-    p, found, _ = pipeline()
-    v = NodeView()
-    v.resize(400, 250)
-    v.show()
-    v.refresh(p, found, {}, {})
-    app.processEvents()
-    v.fit()
-    fitted = v.view.zoom()
-    assert fitted < 1.0
-    corner = QPoint(3, 3)  # empty canvas
-    assert v.view.itemAt(corner) is None
-    QTest.mouseDClick(v.view.viewport(), Qt.MouseButton.LeftButton, pos=corner)
-    assert v.view.zoom() == pytest.approx(1.0)
-    QTest.mouseDClick(v.view.viewport(), Qt.MouseButton.LeftButton, pos=corner)
-    assert v.view.zoom() == pytest.approx(fitted)
+    assert v.view.transform().m11() == 1.0
+    port = v.view.viewport().rect()
+    seen = v.view.mapToScene(port).boundingRect()
+    rect = v.view.cards_rect()
+    assert seen.left() <= rect.left() + 1 and seen.top() <= rect.top() + 1  # the first cards show
     v.close()

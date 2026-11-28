@@ -226,7 +226,7 @@ class MainWindow(QMainWindow):
         view_menu.addAction(QAction("&Actual Pixels", self, shortcut=QKeySequence("1"),
                                     triggered=lambda: self.viewer.actual_pixels()))
         view_menu.addSeparator()
-        view_menu.addAction(QAction("Fit &Network", self, shortcut=QKeySequence("Shift+F"),
+        view_menu.addAction(QAction("&Network Home", self, shortcut=QKeySequence("Shift+F"),
                                     triggered=self.node_view.fit))
         view_menu.addAction(QAction("A&rrange Network", self, shortcut=QKeySequence("L"),
                                     toolTip="Lay out all stages automatically", triggered=self.arrange))
