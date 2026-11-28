@@ -191,3 +191,24 @@ def test_add_menu_offers_only_algorithms_that_take_the_source(app):
     next(a for m in menu.actions() if m.menu() for a in m.menu().actions() if a.text() == "Push").trigger()
     assert added[0][:2] == ("push", e) and added[0][2][0] == 100
     v.close()
+
+
+def test_zoom_stays_between_the_limits_and_shows_its_percentage(app):
+    from imgfx.gui.node_view import MAX_ZOOM, MIN_ZOOM
+    p, found, _ = pipeline()
+    v = NodeView()
+    v.resize(800, 400)
+    v.show()
+    v.refresh(p, found, {}, {})
+    app.processEvents()
+    v.fit()
+    assert MIN_ZOOM <= v.view.zoom() <= MAX_ZOOM
+    for _ in range(20):
+        v.view.zoom_by(2.0, centred=True)
+    assert v.view.zoom() == pytest.approx(MAX_ZOOM) and v._zoom_label.text() == "100 %"
+    for _ in range(20):
+        v.view.zoom_by(0.5, centred=True)
+    assert v.view.zoom() == pytest.approx(MIN_ZOOM) and v._zoom_label.text() == "15 %"
+    v._zoom_label.click()  # back to 100 %
+    assert v.view.zoom() == pytest.approx(1.0)
+    v.close()

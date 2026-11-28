@@ -42,7 +42,8 @@ BADGE_W = 10
 PORT_R = 5.0
 DISABLED_OPACITY = 0.35
 GRID = 20
-MIN_ZOOM, MAX_ZOOM = 0.15, 2.5
+MIN_ZOOM, MAX_ZOOM = 0.15, 1.0  # never above 100 %: cards are drawn for it
+ZOOM_STEP = 1.25  # the zoom buttons and keys
 SNAP = 12  # how near a port (in view pixels) a press or a drop must be
 
 BACKGROUND = QColor("#1c1c1c")
@@ -300,8 +301,8 @@ class _View(QGraphicsView):
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
         self.setAcceptDrops(True)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._drag: dict | None = None  # an edge being dragged (see _start_drag)
 
@@ -320,10 +321,21 @@ class _View(QGraphicsView):
                   for y in range(top, int(rect.bottom()) + 1, GRID)]
         p.drawPoints(points)
 
-    def zoom_by(self, factor: float) -> None:
-        current = self.transform().m11()
+    def zoom(self) -> float:
+        return self.transform().m11()
+
+    def zoom_by(self, factor: float, centred: bool = False) -> None:
+        """Zoom around the mouse (wheel, pinch) or the view's centre (buttons, keys),
+        kept within MIN_ZOOM to MAX_ZOOM."""
+        current = self.zoom()
         factor = max(MIN_ZOOM / current, min(MAX_ZOOM / current, factor))
+        if abs(factor - 1) < 1e-6:
+            return
+        if centred:
+            self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.scale(factor, factor)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.owner._show_zoom()
 
     def wheelEvent(self, event):
         if event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier):
@@ -340,6 +352,12 @@ class _View(QGraphicsView):
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self.owner.current_id() is not None:
             self.owner.remove_requested.emit()
+        elif event.key() in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
+            self.zoom_by(ZOOM_STEP, centred=True)
+        elif event.key() == Qt.Key.Key_Minus:
+            self.zoom_by(1 / ZOOM_STEP, centred=True)
+        elif event.key() == Qt.Key.Key_0:
+            self.zoom_by(MAX_ZOOM / self.zoom(), centred=True)
         elif event.key() == Qt.Key.Key_Tab and not event.modifiers():
             pos = self.mapFromGlobal(self.cursor().pos())
             if not self.viewport().rect().contains(pos):
@@ -565,6 +583,12 @@ class NodeView(QWidget):
         self._remove = tool("🗑", "Remove the stage (Delete)", self.remove_requested)
         arrange = tool("Arrange", "Lay out all stages automatically (L)", self.arrange_requested)
         fit = tool("Fit", "Show all stages (Shift+F)", self.fit)
+        zoom_out = tool("−", "Zoom out (−; or pinch, or Ctrl/⌘-scroll)",
+                        lambda: self.view.zoom_by(1 / ZOOM_STEP, centred=True))
+        zoom_in = tool("+", "Zoom in, up to 100 % (+)", lambda: self.view.zoom_by(ZOOM_STEP, centred=True))
+        self._zoom_label = tool("100 %", "Zoom to 100 % (0)",
+                                lambda: self.view.zoom_by(MAX_ZOOM / self.view.zoom(), centred=True))
+        self._zoom_label.setMinimumWidth(48)
         bar = QHBoxLayout()
         bar.setContentsMargins(0, 0, 0, 0)
         for w in (add_file, self._add_alg, self._output, self._remove):
@@ -572,6 +596,9 @@ class NodeView(QWidget):
         bar.addStretch(1)
         bar.addWidget(arrange)
         bar.addWidget(fit)
+        bar.addSpacing(8)
+        for w in (zoom_out, self._zoom_label, zoom_in):
+            bar.addWidget(w)
 
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
@@ -760,9 +787,17 @@ class NodeView(QWidget):
         rect = self.view.scene().itemsBoundingRect().adjusted(-40, -40, 40, 40)
         self.view.resetTransform()
         self.view.fitInView(rect, Qt.AspectRatioMode.KeepAspectRatio)
-        if self.view.transform().m11() > 1.0:
+        if self.view.zoom() > MAX_ZOOM:
             self.view.resetTransform()
             self.view.centerOn(rect.center())
+        elif self.view.zoom() < MIN_ZOOM:
+            self.view.resetTransform()
+            self.view.scale(MIN_ZOOM, MIN_ZOOM)
+            self.view.centerOn(rect.center())
+        self._show_zoom()
+
+    def _show_zoom(self) -> None:
+        self._zoom_label.setText(f"{self.view.zoom() * 100:.0f} %")
 
     def _grow_scene(self) -> None:
         """A scene rect with room around the cards, so they can be dragged anywhere near."""
