@@ -212,3 +212,24 @@ def test_zoom_stays_between_the_limits_and_shows_its_percentage(app):
     v._zoom_label.click()  # back to 100 %
     assert v.view.zoom() == pytest.approx(1.0)
     v.close()
+
+
+def test_double_click_on_the_background_toggles_100_percent_and_fit(app):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    p, found, _ = pipeline()
+    v = NodeView()
+    v.resize(400, 250)
+    v.show()
+    v.refresh(p, found, {}, {})
+    app.processEvents()
+    v.fit()
+    fitted = v.view.zoom()
+    assert fitted < 1.0
+    corner = QPoint(3, 3)  # empty canvas
+    assert v.view.itemAt(corner) is None
+    QTest.mouseDClick(v.view.viewport(), Qt.MouseButton.LeftButton, pos=corner)
+    assert v.view.zoom() == pytest.approx(1.0)
+    QTest.mouseDClick(v.view.viewport(), Qt.MouseButton.LeftButton, pos=corner)
+    assert v.view.zoom() == pytest.approx(fitted)
+    v.close()

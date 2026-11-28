@@ -324,16 +324,23 @@ class _View(QGraphicsView):
     def zoom(self) -> float:
         return self.transform().m11()
 
-    def zoom_by(self, factor: float, centred: bool = False) -> None:
-        """Zoom around the mouse (wheel, pinch) or the view's centre (buttons, keys),
-        kept within MIN_ZOOM to MAX_ZOOM."""
+    def zoom_by(self, factor: float, centred: bool = False, at: QPointF | None = None) -> None:
+        """Zoom around the mouse (wheel, pinch), the view's centre (buttons, keys) or the
+        view point `at` (a double-click), kept within MIN_ZOOM to MAX_ZOOM."""
         current = self.zoom()
         factor = max(MIN_ZOOM / current, min(MAX_ZOOM / current, factor))
         if abs(factor - 1) < 1e-6:
             return
-        if centred:
-            self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
-        self.scale(factor, factor)
+        if at is not None:
+            before = self.mapToScene(at.toPoint())
+            self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
+            self.scale(factor, factor)
+            centre = self.mapToScene(self.viewport().rect().center())
+            self.centerOn(centre + before - self.mapToScene(at.toPoint()))
+        else:
+            if centred:
+                self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
+            self.scale(factor, factor)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.owner._show_zoom()
 
@@ -476,6 +483,17 @@ class _View(QGraphicsView):
                 event.accept()
                 return
         super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        """On the background: zoom to 100 % around the click, or back to Fit from there."""
+        if event.button() == Qt.MouseButton.LeftButton and self.itemAt(event.position().toPoint()) is None:
+            if self.zoom() < MAX_ZOOM - 1e-3:
+                self.zoom_by(MAX_ZOOM / self.zoom(), at=event.position())
+            else:
+                self.owner.fit()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
 
     def mouseMoveEvent(self, event):
         if self._drag is not None:
