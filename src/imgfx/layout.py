@@ -153,17 +153,24 @@ def place_new(pipeline: Pipeline, stage_id: int) -> Pos:
 
 
 def place_block(pipeline: Pipeline, ids: Sequence[int]) -> dict[int, Pos]:
-    """Positions for stages added together: laid out among themselves, to the right of
-    every other placed stage, top-aligned with the highest stage that feeds them."""
+    """Positions for stages added together (an appended template): to the right of every
+    other placed stage, top-aligned with the highest stage that feeds them. If they all
+    have positions already (a template saved with its layout), that arrangement is kept
+    and moved; otherwise they are laid out among themselves."""
     chosen = set(ids)
     stages = [s for s in pipeline.stages if s.id in chosen]
     others = _boxes(pipeline, chosen)
     if not others:
-        return arrange(stages)
-    x = max(p[0] for p, _ in others) + CARD_WIDTH + COLUMN_GAP
-    feeds = [pipeline.positions[i][1] for s in stages if isinstance(s, AlgoStage)
-             for i in s.inputs if i is not None and i not in chosen and i in pipeline.positions]
-    y = min(feeds) if feeds else min(p[1] for p, _ in others)
+        x, y = 0.0, 0.0
+    else:
+        x = max(p[0] for p, _ in others) + CARD_WIDTH + COLUMN_GAP
+        feeds = [pipeline.positions[i][1] for s in stages if isinstance(s, AlgoStage)
+                 for i in s.inputs if i is not None and i not in chosen and i in pipeline.positions]
+        y = min(feeds) if feeds else min(p[1] for p, _ in others)
+    if stages and all(s.id in pipeline.positions for s in stages):
+        own = {s.id: pipeline.positions[s.id] for s in stages}
+        left, top = min(px for px, _ in own.values()), min(py for _, py in own.values())
+        return {sid: (x + px - left, y + py - top) for sid, (px, py) in own.items()}
     return arrange(stages, (x, y))
 
 

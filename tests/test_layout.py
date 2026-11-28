@@ -107,3 +107,26 @@ def test_templates_lay_out_cleanly(info):
     layout.fill_missing(p)
     assert edges_flow_right(p), info.name
     assert boxes_overlap(p) == [], info.name
+
+
+def test_place_block_keeps_a_saved_arrangement():
+    p, found, ids = chain()
+    layout.fill_missing(p)
+    other, _, (of, oe, ou, og, ov) = chain()
+    other.positions = {of: (0, 0), oe: (300, 50), ou: (600, 0), og: (300, 400), ov: (600, 400)}
+    added = p.append(other, found, feed=ids[-1])  # `of` is replaced by the feed
+    block = layout.place_block(p, added)
+    right = max(x for x, _ in (p.positions[i] for i in ids))
+    xs = sorted({x for x, _ in block.values()})
+    assert xs[0] > right and [x - xs[0] for x in xs] == [0, 300]
+    rel = {sid: (x - xs[0], y) for sid, (x, y) in block.items()}
+    assert rel[added[2]][1] - rel[added[0]][1] == 350  # og is 350 below oe, as saved
+
+
+def test_templates_keep_positions():
+    from imgfx import document as doc_mod
+    p, found, ids = chain()
+    layout.fill_missing(p)
+    t = doc_mod.make_template(p, "T", "", {ids[0]: ("Photo", ""), ids[3]: ("Other", "")})
+    q = doc_mod.apply_template(doc_mod.from_json(doc_mod.to_json(t, None), None))
+    assert q.positions == {k: (round(x, 1), round(y, 1)) for k, (x, y) in p.positions.items()}
