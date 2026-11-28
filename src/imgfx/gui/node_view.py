@@ -8,11 +8,21 @@ conversion (an rgba image as a scalar, a scalar as grey) is dashed and marked.
 Like the stage list before it, the view only emits requests; the main window edits the
 pipeline and calls `refresh`. Card positions come from `Pipeline.positions` (stages
 without one are laid out automatically for display), and moving a card emits `moved`.
+
+Editing: drag from an output to an input (or from an empty input to an output) to
+connect; while dragging, inputs that take the type as it is are ringed, those that
+take it through a conversion get a dashed ring, and the rest (wrong type, or a cycle)
+are dimmed. Dragging a connected input's end re-routes that edge, or disconnects it
+when dropped on empty canvas. Dropping a new edge on empty canvas offers the
+algorithms that can take it. Right-click (or Tab) on the canvas adds a stage there;
+right-click on a card offers its commands.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from collections.abc import Callable
+
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QAction, QBrush, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen, QPixmap,
 )
@@ -33,6 +43,7 @@ PORT_R = 5.0
 DISABLED_OPACITY = 0.35
 GRID = 20
 MIN_ZOOM, MAX_ZOOM = 0.15, 2.5
+SNAP = 12  # how near a port (in view pixels) a press or a drop must be
 
 BACKGROUND = QColor("#1c1c1c")
 GRID_DOT = QColor("#2c2c2c")
@@ -67,6 +78,9 @@ class Card(QGraphicsItem):
         self.detail = detail
         self.inputs = inputs          # (name, declared type) per input
         self.out_kind = out_kind
+        self.is_file = False          # a file stage (offers Use as Canvas)
+        self.hints: dict[int, str] = {}   # while dragging an edge: "fit", "convert" or "no" per input
+        self.out_hint: str | None = None  # the same for the output, when dragging from an input
         self.is_output = is_output
         self.enabled = enabled
         self.height = layout.card_height(len(inputs))
@@ -86,7 +100,7 @@ class Card(QGraphicsItem):
     # --- geometry ---
 
     def boundingRect(self) -> QRectF:
-        return QRectF(-PORT_R - 1, -1, CARD_WIDTH + 2 * PORT_R + 2, self.height + 2)
+        return QRectF(-PORT_R - 6, -1, CARD_WIDTH + 2 * PORT_R + 12, self.height + 2)
 
     def in_port_local(self, k: int) -> QPointF:
         return QPointF(0, HEADER_HEIGHT + 5 + PORT_SPACING * (k + 0.5))
@@ -171,25 +185,44 @@ class Card(QGraphicsItem):
         if self.inputs:
             for k, (name, _) in enumerate(self.inputs):
                 y = self.in_port_local(k).y()
-                p.drawText(QRectF(10, y - 8, room, 16), Qt.AlignmentFlag.AlignVCenter,
-                           fm.elidedText(name, Qt.TextElideMode.ElideRight, room))
+                p.drawText(QRectF(14, y - 8, room - 4, 16), Qt.AlignmentFlag.AlignVCenter,
+                           fm.elidedText(name, Qt.TextElideMode.ElideRight, room - 4))
         elif self.detail:
             p.drawText(QRectF(8, top, room + 2, self.height - top - 4),
                        Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, self.detail)
 
         # Ports.
-        p.setPen(QPen(QColor("#151515"), 1.2))
         for k, (_, declared) in enumerate(self.inputs):
-            p.setBrush(type_color(declared))
-            p.drawEllipse(self.in_port_local(k), PORT_R, PORT_R)
-        p.setBrush(type_color(self.out_kind))
-        p.drawEllipse(self.out_port_local(), PORT_R, PORT_R)
+            self._port(p, self.in_port_local(k), type_color(declared), self.hints.get(k))
+        self._port(p, self.out_port_local(), type_color(self.out_kind), self.out_hint)
 
         # Outline: selection, or an error.
         if self.isSelected() or self.note == "error":
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(SELECTED if self.isSelected() else ERROR, 2))
             p.drawRoundedRect(body.adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
+
+    @staticmethod
+    def _port(p: QPainter, c: QPointF, color: QColor, hint: str | None) -> None:
+        p.save()
+        if hint == "no":
+            p.setOpacity(0.25)
+        r = PORT_R + (1.5 if hint in ("fit", "convert") else 0)
+        p.setPen(QPen(QColor("#151515"), 1.2))
+        p.setBrush(color)
+        p.drawEllipse(c, r, r)
+        if hint in ("fit", "convert"):
+            pen = QPen(QColor("white"), 1.5)
+            if hint == "convert":
+                pen.setStyle(Qt.PenStyle.DotLine)
+            p.setPen(pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(c, r + 3, r + 3)
+        p.restore()
+
+    def set_hints(self, hints: dict[int, str], out_hint: str | None) -> None:
+        self.hints, self.out_hint = hints, out_hint
+        self.update()
 
     # --- interaction ---
 
@@ -270,6 +303,7 @@ class _View(QGraphicsView):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self._drag: dict | None = None  # an edge being dragged (see _start_drag)
 
     def cards_moved(self) -> None:
         self.owner.moved.emit({c.stage_id: (c.pos().x(), c.pos().y())
@@ -306,10 +340,153 @@ class _View(QGraphicsView):
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self.owner.current_id() is not None:
             self.owner.remove_requested.emit()
+        elif event.key() == Qt.Key.Key_Tab and not event.modifiers():
+            pos = self.mapFromGlobal(self.cursor().pos())
+            if not self.viewport().rect().contains(pos):
+                pos = self.viewport().rect().center()
+            self.owner.show_add_menu(pos, None)
         else:
             super().keyPressEvent(event)
 
+    def focusNextPrevChild(self, forward: bool) -> bool:
+        return False  # Tab opens the add menu instead of moving the focus
+
+    # --- ports and edges ---
+
+    def port_at(self, vpos) -> tuple[Card, str, int] | None:
+        """The port nearest a view position, within SNAP pixels: (card, "in", k) or (card, "out", -1)."""
+        best, best_d = None, float(SNAP)
+        point = QPointF(vpos)
+        for card in self.owner.cards.values():
+            ports = [("out", -1, card.out_port())] + [("in", k, card.in_port(k)) for k in range(len(card.inputs))]
+            for side, k, sp in ports:
+                d = (QPointF(self.mapFromScene(sp)) - point).manhattanLength()
+                if d < best_d:
+                    best, best_d = (card, side, k), d
+        return best
+
+    def _start_drag(self, hit: tuple[Card, str, int]) -> None:
+        card, side, k = hit
+        line = QGraphicsPathItem()
+        line.setZValue(2)
+        self.scene().addItem(line)
+        drag = {"source": None, "target": None, "rerouted": None, "edge": None, "line": line}
+        if side == "out":
+            drag["source"] = card
+        else:
+            edge = next((e for e in card.edges if e.target is card and e.k == k), None)
+            if edge is not None:  # pick up the edge's end: re-route or disconnect it
+                edge.setVisible(False)
+                drag.update(source=edge.source, rerouted=(card, k), edge=edge)
+            else:
+                drag["target"] = (card, k)
+        self._drag = drag
+        owner = self.owner
+        for c in owner.cards.values():
+            if drag["source"] is not None:
+                src = drag["source"].stage_id
+                c.set_hints({j: owner.link_status(src, c.stage_id, j) for j in range(len(c.inputs))}, None)
+            else:
+                tc, tk = drag["target"]
+                c.set_hints({}, owner.link_status(c.stage_id, tc.stage_id, tk))
+        self._draw_drag(self.mapToScene(self.mapFromGlobal(self.cursor().pos())))
+
+    def _draw_drag(self, end: QPointF) -> None:
+        d = self._drag
+        if d["source"] is not None:
+            a, b = d["source"].out_port(), end
+            color = type_color(d["source"].out_kind)
+        else:
+            tc, tk = d["target"]
+            a, b = end, tc.in_port(tk)
+            color = type_color(tc.inputs[tk][1])
+        dx = max(40.0, abs(b.x() - a.x()) / 2)
+        path = QPainterPath(a)
+        path.cubicTo(a + QPointF(dx, 0), b - QPointF(dx, 0), b)
+        d["line"].setPath(path)
+        d["line"].setPen(QPen(color, 2))
+
+    def _valid(self, hit: tuple[Card, str, int] | None) -> bool:
+        if hit is None or self._drag is None:
+            return False
+        card, side, k = hit
+        if self._drag["source"] is not None:
+            return side == "in" and card.hints.get(k) in ("fit", "convert")
+        return side == "out" and card.out_hint in ("fit", "convert")
+
+    def _finish_drag(self, vpos) -> None:
+        d, self._drag = self._drag, None
+        hit = self.port_at(vpos)
+        valid = self._valid_for(d, hit)
+        self.scene().removeItem(d["line"])
+        for c in self.owner.cards.values():
+            c.set_hints({}, None)
+        if d["edge"] is not None:
+            d["edge"].setVisible(True)
+        changes: list[tuple[int, int, int | None]] = []
+        if d["source"] is not None:
+            src = d["source"].stage_id
+            if valid:
+                card, _, k = hit
+                if d["rerouted"] is not None and (d["rerouted"][0] is card and d["rerouted"][1] == k):
+                    return  # dropped back where it was
+                if d["rerouted"] is not None:
+                    changes.append((d["rerouted"][0].stage_id, d["rerouted"][1], None))
+                changes.append((card.stage_id, k, src))
+            elif hit is None and d["rerouted"] is not None:
+                changes.append((d["rerouted"][0].stage_id, d["rerouted"][1], None))
+            elif hit is None:
+                self.owner.show_add_menu(QPoint(int(vpos.x()), int(vpos.y())), src)
+        elif valid:
+            tc, tk = d["target"]
+            changes.append((tc.stage_id, tk, hit[0].stage_id))
+        if changes:
+            self.owner.connect_requested.emit(changes)
+
+    def _valid_for(self, d: dict, hit) -> bool:
+        saved, self._drag = self._drag, d
+        try:
+            return self._valid(hit)
+        finally:
+            self._drag = saved
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            hit = self.port_at(event.position())
+            if hit is not None:
+                self._start_drag(hit)
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._drag is not None:
+            hit = self.port_at(event.position())
+            if self._valid(hit):  # snap to the port under the cursor
+                card, side, k = hit
+                end = card.out_port() if side == "out" else card.in_port(k)
+            else:
+                end = self.mapToScene(event.position().toPoint())
+            self._draw_drag(end)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def contextMenuEvent(self, event):
+        item = self.itemAt(event.pos())
+        while item is not None and not isinstance(item, Card):
+            item = item.parentItem()
+        if isinstance(item, Card):
+            self.owner.select(item.stage_id)
+            self.owner.card_menu(item).exec(event.globalPos())
+        else:
+            self.owner.show_add_menu(event.pos(), None)
+
     def mouseReleaseEvent(self, event):
+        if self._drag is not None and event.button() == Qt.MouseButton.LeftButton:
+            self._finish_drag(event.position())
+            event.accept()
+            return
         # ScrollHandDrag clears the selection after a click on the background; keep it.
         kept = self.owner.current_id()
         background = self.itemAt(event.position().toPoint()) is None
@@ -335,8 +512,9 @@ class _View(QGraphicsView):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
-        for url in event.mimeData().urls():
-            self.owner.file_dropped.emit(url.toLocalFile())
+        at = self.mapToScene(event.position().toPoint())
+        for n, url in enumerate(event.mimeData().urls()):
+            self.owner.file_dropped.emit(url.toLocalFile(), (at.x(), at.y() + n * 110))
 
 
 class NodeView(QWidget):
@@ -347,13 +525,21 @@ class NodeView(QWidget):
     add_algorithm_requested = Signal(str)  # algorithm id
     remove_requested = Signal()
     output_requested = Signal()
-    file_dropped = Signal(str)
+    file_dropped = Signal(str, object)     # path, scene position (x, y) or None
     moved = Signal(object)                 # {stage id: (x, y)} of the cards just moved
     arrange_requested = Signal()
+    connect_requested = Signal(object)     # [(stage id, input index, source id or None), ...]
+    add_algorithm_at = Signal(str, object, object)  # algorithm id, source stage id or None, (x, y)
+    enable_requested = Signal()            # toggle the selected stage
+    canvas_requested = Signal(int)         # use this file stage as the canvas
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.cards: dict[int, Card] = {}
+        self._results: list[Algorithm | LoadError] = []
+        self._pipeline: Pipeline | None = None
+        self._algorithms: dict[str, Algorithm] = {}
+        self._n_files = 0
         self._fit_pending = False  # fit once the view has its size
         self.view = _View(self)
         self.view.scene().selectionChanged.connect(self._on_selection)
@@ -398,28 +584,77 @@ class NodeView(QWidget):
 
     def set_algorithms(self, results: list[Algorithm | LoadError]) -> None:
         """Fill the add menu, grouped by CATEGORY (broken files listed, disabled)."""
+        self._results = list(results)
         self._menu.clear()
+        self.fill_algorithm_menu(self._menu, lambda i: self.add_algorithm_requested.emit(i))
+
+    def fill_algorithm_menu(self, menu: QMenu, chosen: Callable[[str], None],
+                            accepts: Callable[[Algorithm], bool] | None = None) -> None:
+        """Algorithms by CATEGORY; with `accepts`, only those it accepts (and no broken files)."""
         groups: dict[str, list[Algorithm]] = {}
-        for r in results:
-            if isinstance(r, Algorithm):
+        for r in self._results:
+            if isinstance(r, Algorithm) and (accepts is None or accepts(r)):
                 groups.setdefault(r.category, []).append(r)
         for category in sorted(groups, key=lambda c: (c == "Finishing", c == "Other", c.lower())):
-            sub = self._menu.addMenu(category)
+            sub = menu.addMenu(category)
             for alg in sorted(groups[category], key=lambda a: a.name.lower()):
-                act = QAction(alg.name, self)
+                act = QAction(alg.name, menu)
                 act.setToolTip(alg.description)
-                act.triggered.connect(lambda _=False, i=alg.id: self.add_algorithm_requested.emit(i))
+                act.triggered.connect(lambda _=False, i=alg.id: chosen(i))
                 sub.addAction(act)
             sub.setToolTipsVisible(True)
-        broken = [r for r in results if isinstance(r, LoadError)]
-        if broken:
-            self._menu.addSeparator()
+        broken = [r for r in self._results if isinstance(r, LoadError)]
+        if broken and accepts is None:
+            menu.addSeparator()
             for r in broken:
-                act = QAction(f"⚠ {r.path.name} (failed to load)", self)
+                act = QAction(f"⚠ {r.path.name} (failed to load)", menu)
                 act.setEnabled(False)
                 act.setToolTip(r.message)
-                self._menu.addAction(act)
-        self._menu.setToolTipsVisible(True)
+                menu.addAction(act)
+        menu.setToolTipsVisible(True)
+
+    def add_menu(self, scene_pos: QPointF, source: int | None) -> QMenu:
+        """The menu for adding a stage at `scene_pos`: fed by `source` (only algorithms
+        with an input that takes it), or wired automatically (and + File…)."""
+        menu = QMenu(self)
+        at = (scene_pos.x(), scene_pos.y() - HEADER_HEIGHT - 5 - PORT_SPACING / 2)
+        accepts = None
+        if source is not None and self._pipeline is not None:
+            p, algs = self._pipeline, self._algorithms
+            accepts = lambda alg: any(p.connection(t, source, algs) is not None for t in alg.types)  # noqa: E731
+        else:
+            menu.addAction("+ File…", self.add_file_requested.emit)
+            menu.addSeparator()
+        self.fill_algorithm_menu(menu, lambda i: self.add_algorithm_at.emit(i, source, at), accepts)
+        return menu
+
+    def show_add_menu(self, view_pos: QPoint, source: int | None) -> None:
+        menu = self.add_menu(self.view.mapToScene(view_pos), source)
+        menu.exec(self.view.viewport().mapToGlobal(view_pos))
+
+    def card_menu(self, card: Card) -> QMenu:
+        menu = QMenu(self)
+        menu.addAction("Make Output Stage", self.output_requested.emit).setEnabled(not card.is_output)
+        menu.addAction("Enable Stage" if not card.enabled else "Disable Stage", self.enable_requested.emit)
+        if card.is_file and self._n_files > 1:
+            menu.addAction("Use as Canvas", lambda: self.canvas_requested.emit(card.stage_id))
+        menu.addSeparator()
+        menu.addAction("Remove Stage", self.remove_requested.emit)
+        return menu
+
+    def link_status(self, source: int, target: int, k: int) -> str:
+        """Whether `source` can feed input `k` of `target`: "fit" as it is, "convert"
+        through a conversion, "no" (wrong type, or it would make a cycle)."""
+        p = self._pipeline
+        if p is None or source == target or not p.can_connect(target, source):
+            return "no"
+        stage = p.stage(target)
+        if not isinstance(stage, AlgoStage):
+            return "no"
+        alg = self._algorithms.get(stage.algorithm)
+        declared = alg.types[k] if alg is not None and k < len(alg.types) else "any"
+        how = p.connection(declared, source, self._algorithms)
+        return "no" if how is None else "fit" if how == "" else "convert"
 
     def refresh(
         self,
@@ -432,6 +667,7 @@ class NodeView(QWidget):
         """Rebuild the cards and edges. `notes` holds short markers for stages without a
         picture ("error", "needs Run", ...). Keeps the selection unless `select` is given."""
         current = select if select is not None else self.current_id()
+        self._pipeline, self._algorithms = pipeline, algorithms
         scene = self.view.scene()
         was_empty = not self.cards
         scene.blockSignals(True)
@@ -444,7 +680,7 @@ class NodeView(QWidget):
         output = pipeline.output_id()
         canvas = pipeline.snapshot().canvas_file()
         canvas_id = canvas.id if canvas else None
-        n_files = sum(isinstance(s, FileStage) for s in pipeline.stages)
+        n_files = self._n_files = sum(isinstance(s, FileStage) for s in pipeline.stages)
         for n, stage in enumerate(pipeline.stages, start=1):
             if isinstance(stage, FileStage):
                 title, inputs = stage.title, []
@@ -466,6 +702,7 @@ class NodeView(QWidget):
                        if isinstance(stage, AlgoStage) else "Disabled (X enables it)") + f"\n{tip}"
             card = Card(self.view, stage.id, n, title, detail, inputs, pipeline.produces(stage.id, algorithms),
                         stage.id == output, stage.enabled, tip)
+            card.is_file = isinstance(stage, FileStage)
             card.setPos(*positions[stage.id])
             card.set_thumbnail(thumbs.get(stage.id), notes.get(stage.id, ""))
             scene.addItem(card)

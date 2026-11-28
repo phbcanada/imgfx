@@ -92,3 +92,102 @@ def test_a_click_on_the_background_keeps_the_selection(app):
                      pos=v.view.mapFromScene(card.mapToScene(card.boundingRect().center())))
     assert v.current_id() == u
     v.close()
+
+
+# --- editing ---------------------------------------------------------------------
+
+def shown(p, found, select=None):
+    v = NodeView()
+    v.resize(1200, 500)
+    v.show()
+    v.refresh(p, found, {}, {}, select=select)
+    return v
+
+
+def drag(v, a, b):
+    """Press at scene point `a`, move and release at scene point `b`."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    vp = v.view.viewport()
+    pa, pb = v.view.mapFromScene(a), v.view.mapFromScene(b)
+    QTest.mousePress(vp, Qt.MouseButton.LeftButton, pos=pa)
+    QTest.mouseMove(vp, pb)
+    QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=pb)
+
+
+def test_link_status_checks_types_conversions_and_cycles(app):
+    p, found, (f, e, u, g) = pipeline()
+    v = shown(p, found)
+    assert v.link_status(f, e, 0) == "fit"
+    assert v.link_status(e, g, 0) == "convert"   # scalar into an image input
+    assert v.link_status(f, u, 1) == "convert"   # a file may be rgba: its alpha as the scalar
+    assert v.link_status(u, e, 0) == "no"        # u depends on e: a cycle
+    assert v.link_status(e, e, 0) == "no"
+    v.close()
+
+
+def test_dragging_from_an_output_to_an_input_connects(app):
+    p, found, (f, e, u, g) = pipeline()
+    v = shown(p, found)
+    seen = []
+    v.connect_requested.connect(seen.append)
+    drag(v, v.cards[f].out_port(), v.cards[g].in_port(0))
+    assert seen == [[(g, 0, f)]]
+    # Hints are cleared and the temporary line removed afterwards.
+    assert all(not c.hints and c.out_hint is None for c in v.cards.values())
+    drag(v, v.cards[u].out_port(), v.cards[e].in_port(0))  # a cycle: nothing happens
+    assert len(seen) == 1
+    v.close()
+
+
+def test_dragging_from_an_empty_input_to_an_output_connects(app):
+    p, found, (f, e, u, g) = pipeline()
+    p.set_input(g, 0, None)
+    v = shown(p, found)
+    seen = []
+    v.connect_requested.connect(seen.append)
+    drag(v, v.cards[g].in_port(0), v.cards[u].out_port())
+    assert seen == [[(g, 0, u)]]
+    v.close()
+
+
+def test_dragging_a_connected_input_reroutes_or_disconnects(app):
+    from PySide6.QtCore import QPointF
+    p, found, (f, e, u, g) = pipeline()
+    v = shown(p, found)
+    seen = []
+    v.connect_requested.connect(seen.append)
+    drag(v, v.cards[g].in_port(0), v.cards[u].in_port(0))   # e's edge into g moves to u's image input
+    assert seen[-1] == [(g, 0, None), (u, 0, e)]
+    drag(v, v.cards[g].in_port(0), v.cards[g].in_port(0))   # dropped back: no change
+    assert len(seen) == 1
+    empty = v.cards[g].out_port() + QPointF(300, 300)
+    drag(v, v.cards[g].in_port(0), empty)                    # dropped on the canvas: disconnected
+    assert seen[-1] == [(g, 0, None)]
+    v.close()
+
+
+def test_add_menu_offers_only_algorithms_that_take_the_source(app):
+    from PySide6.QtCore import QPointF
+    p, found, (f, e, u, g) = pipeline()
+    v = shown(p, found)
+    from imgfx.algorithms import LoadError
+    from pathlib import Path
+    found["flow"] = make_alg("flow", lambda field, ctx: field, ["field"], ["vector"])
+    v.set_algorithms(list(found.values()) + [LoadError("bad", Path("bad.py"), "broken")])
+
+    def names(menu):
+        out = []
+        for a in menu.actions():
+            out += names(a.menu()) if a.menu() else [a.text()]
+        return out
+    # A scalar fits every input but a vector one (into an image input it becomes grey).
+    assert set(names(v.add_menu(QPointF(0, 0), e))) == {"Gain", "Edges", "Push", "Over"}
+    everything = names(v.add_menu(QPointF(0, 0), None))
+    assert "+ File…" in everything and "Gain" in everything and any("bad.py" in n for n in everything)
+    added = []
+    v.add_algorithm_at.connect(lambda *a: added.append(a))
+    menu = v.add_menu(QPointF(100, 200), e)
+    next(a for m in menu.actions() if m.menu() for a in m.menu().actions() if a.text() == "Push").trigger()
+    assert added[0][:2] == ("push", e) and added[0][2][0] == 100
+    v.close()

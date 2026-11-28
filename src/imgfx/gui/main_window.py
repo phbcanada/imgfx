@@ -79,6 +79,10 @@ class MainWindow(QMainWindow):
         self.node_view.file_dropped.connect(self.add_file)
         self.node_view.moved.connect(self._on_moved)
         self.node_view.arrange_requested.connect(self.arrange)
+        self.node_view.connect_requested.connect(self.connect_inputs)
+        self.node_view.add_algorithm_at.connect(self.add_algorithm)
+        self.node_view.enable_requested.connect(self.toggle_enabled)
+        self.node_view.canvas_requested.connect(self.set_canvas_file)
         self.setAcceptDrops(True)  # images and .imgfx files dropped anywhere in the window
 
         # Top right: the selected stage
@@ -568,9 +572,9 @@ class MainWindow(QMainWindow):
         for path in paths:
             self.add_file(path)
 
-    def add_file(self, path: str) -> None:
-        """Add an image as a file stage (filling the first empty template slot, if any);
-        a .imgfx file is opened instead."""
+    def add_file(self, path: str, pos: tuple[float, float] | None = None) -> None:
+        """Add an image as a file stage (filling the first empty template slot, if any),
+        at `pos` in the network if given; a .imgfx file is opened instead."""
         if Path(path).suffix.lower() in (document.EXTENSION, ".json"):
             self.open_document(path)
             return
@@ -589,6 +593,8 @@ class MainWindow(QMainWindow):
         sid = self.pipeline.add_file(path, after=after)
         if not any(isinstance(s, FileStage) for s in self.pipeline.stages if s.id != sid) and self.pipeline.index(sid):
             self.pipeline.move(sid, 0)  # the first file sets the canvas
+        if pos is not None:
+            self.pipeline.set_position(sid, pos)
         log.info("Added %s", path)
         self._changed(structure=True, select=sid)
 
@@ -618,10 +624,36 @@ class MainWindow(QMainWindow):
                 self.statusBar().clearMessage()
             self._changed(structure=True)
 
-    def add_algorithm(self, alg_id: str) -> None:
+    def add_algorithm(self, alg_id: str, source: int | None = None, pos: tuple[float, float] | None = None) -> None:
+        """Add an algorithm stage, wired automatically from the selected stage, or with
+        its first input that takes it fed by `source`; at `pos` in the network if given
+        (otherwise next to its inputs)."""
         alg = self.algorithms[alg_id]
-        sid = self.pipeline.add_algorithm(alg, self.algorithms, after=self._selected())
+        after = source if source is not None else self._selected()
+        sid = self.pipeline.add_algorithm(alg, self.algorithms, after=after)
+        if source is not None and source not in self.pipeline.stage(sid).inputs:
+            k = next((k for k, t in enumerate(alg.types)
+                      if self.pipeline.connection(t, source, self.algorithms) is not None), None)
+            if k is not None:
+                self.pipeline.set_input(sid, k, source)
         self.pipeline.set_values(sid, alg.defaults(self._first_input_referred(sid)))
+        if pos is not None:
+            self.pipeline.set_position(sid, pos)
+        self._changed(structure=True, select=sid)
+
+    def connect_inputs(self, changes: list) -> None:
+        """Connections made in the network: [(stage id, input index, source id or None)]."""
+        try:
+            for sid, k, source in changes:
+                self.pipeline.set_input(sid, k, source)
+        except PipelineError as e:
+            self.statusBar().showMessage(str(e), 5000)
+        self._changed(structure=True, select=changes[-1][0] if changes else None)
+
+    def set_canvas_file(self, sid: int) -> None:
+        """Use a file stage as the canvas (its size and scale apply to the whole pipeline)."""
+        self.pipeline.set_canvas_file(sid)
+        log.info("Canvas: %s", self.pipeline.stage(sid).title)
         self._changed(structure=True, select=sid)
 
     def _first_input_referred(self, stage_id: int) -> str | None:

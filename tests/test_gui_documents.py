@@ -194,3 +194,30 @@ def test_pipelines_and_images_remember_their_own_folders(window, tmp_path, write
     w2.add_file_dialog()
     assert starts["open_images"] == str(images)
     assert w2._folder("pipelines") == str(projects)
+
+
+def test_network_edits_in_the_window(window, photo, tmp_path, write_img):
+    w = window()
+    w.add_file(photo)
+    f = w.pipeline.stages[0].id
+    w.add_algorithm("edges", f, (500, 80))
+    e = w.pipeline.stages[-1].id
+    assert w.pipeline.stage(e).inputs == (f,) and w.pipeline.positions[e] == (500, 80)
+    w.add_algorithm("displace")
+    d = w._selected()
+    w.add_algorithm("gradient_field", e)  # a vector field from the edges, wired to them
+    gf = w._selected()
+    assert w.pipeline.stage(gf).inputs[0] == e
+    w.connect_inputs([(d, 1, gf)])         # gf comes after d in the list: re-sorted
+    ids = [s.id for s in w.pipeline.stages]
+    assert ids.index(gf) < ids.index(d) and w.pipeline.stage(d).inputs[1] == gf
+    w.connect_inputs([(e, 0, d)])          # a cycle: refused, nothing changes
+    assert w.pipeline.stage(e).inputs == (f,)
+    other = str(write_img(tmp_path / "big.png", np.full((40, 60, 3), 50, np.uint8)))
+    w.add_file(other, (0, 400))
+    g = w._selected()
+    assert w.pipeline.positions[g] == (0, 400)
+    w.set_canvas_file(g)
+    assert w.pipeline.snapshot().canvas_file().id == g
+    w.node_view.moved.emit({f: (-50.0, 10.0)})
+    assert w.pipeline.positions[f] == (-50.0, 10.0) and w.isWindowModified()
