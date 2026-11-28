@@ -128,7 +128,7 @@ def test_a_template_opens_with_empty_slots_that_dropped_images_fill(window, phot
     assert [x.name for x in document.list_templates() if not x.builtin] == ["Edges"]
     w.open_document(path)
     slot = w.pipeline.stages[0].id
-    assert w.pipeline.empty_slots() == [slot] and w._doc_path is None and w.stage_list.current_id() == slot
+    assert w.pipeline.empty_slots() == [slot] and w._doc_path is None and w.node_view.current_id() == slot
     assert w.windowTitle() == "Untitled[*] — imgfx" and not w.isWindowModified()
     w.add_file(photo)  # fills the slot instead of adding a stage
     assert w.pipeline.empty_slots() == [] and len(w.pipeline.stages) == 2 and w.isWindowModified()
@@ -145,7 +145,7 @@ def test_append_template_adds_its_stages_after_the_output(window, photo):
     w.append_template(path)
     stages = w.pipeline.stages
     assert len(stages) == before + 1 and stages[-1].algorithm == "edges" and stages[-1].inputs == (out,)
-    assert w.pipeline.output_id() == stages[-1].id and w.stage_list.current_id() == stages[-1].id
+    assert w.pipeline.output_id() == stages[-1].id and w.node_view.current_id() == stages[-1].id
     assert not w.prompts["warnings"]
 
 
@@ -153,14 +153,14 @@ def test_x_disables_and_enables_the_selected_stage(window, photo):
     w = window()
     w.add_file(photo)
     w.add_algorithm("edges")
-    sid = w.stage_list.current_id()
+    sid = w.node_view.current_id()
     assert w._enable_act.text() == "&Disable Stage" and w._enable_act.shortcut().toString() == "X"
     w._enable_act.trigger()
     assert not w.pipeline.stage(sid).enabled and w._enable_act.text() == "&Enable Stage"
-    assert w.stage_list._rows[sid].graphicsEffect() is not None  # drawn faded
-    assert w.stage_list.current_id() == sid
+    assert w.node_view.cards[sid].opacity() < 1  # drawn faded
+    assert w.node_view.current_id() == sid
     w._enable_act.trigger()
-    assert w.pipeline.stage(sid).enabled and w.stage_list._rows[sid].graphicsEffect() is None
+    assert w.pipeline.stage(sid).enabled and w.node_view.cards[sid].opacity() == 1
 
 
 def test_pipelines_and_images_remember_their_own_folders(window, tmp_path, write_img, monkeypatch):

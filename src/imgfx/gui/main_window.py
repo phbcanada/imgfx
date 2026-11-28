@@ -6,12 +6,13 @@ from pathlib import Path
 from PySide6.QtCore import QSettings, QSignalBlocker, QStandardPaths, Qt, QUrl
 from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
-    QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QSpinBox, QSplitter, QVBoxLayout, QWidget,
+    QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QScrollArea, QSpinBox, QSplitter, QVBoxLayout,
+    QWidget,
 )
 
 import numpy as np
 
-from imgfx import color, document, fields, render
+from imgfx import color, document, fields, layout, render
 from imgfx.pipeline import AlgorithmError, apply_pick, sample_colour
 from imgfx.algorithms import Algorithm, discover
 from imgfx.document import Document
@@ -21,7 +22,7 @@ from imgfx.gui.histogram import HistogramWidget
 from imgfx.gui.preview import PreviewController, Rendered, display_image
 from imgfx.gui.render_panel import RenderBar, RenderDialog, RenderRunner
 from imgfx.gui.spinner import Spinner
-from imgfx.gui.stage_list import StageList
+from imgfx.gui.node_view import NodeView
 from imgfx.gui.stage_panel import StagePanel
 from imgfx.gui.template_dialog import TemplateDialog
 from imgfx.gui.viewer import Viewer
@@ -68,22 +69,19 @@ class MainWindow(QMainWindow):
         self.spinner = Spinner()
         self.preview.busy.connect(self.spinner.set_busy)
 
-        # Left: stages
-        self.stage_list = StageList()
-        self.stage_list.selected.connect(self._on_selected)
-        self.stage_list.add_file_requested.connect(self.add_file_dialog)
-        self.stage_list.add_algorithm_requested.connect(self.add_algorithm)
-        self.stage_list.remove_requested.connect(self.remove_stage)
-        self.stage_list.move_requested.connect(self.move_stage)
-        self.stage_list.output_requested.connect(self.set_output)
-        self.stage_list.file_dropped.connect(self.add_file)
+        # Bottom: the network of stages, full width
+        self.node_view = NodeView()
+        self.node_view.selected.connect(self._on_selected)
+        self.node_view.add_file_requested.connect(self.add_file_dialog)
+        self.node_view.add_algorithm_requested.connect(self.add_algorithm)
+        self.node_view.remove_requested.connect(self.remove_stage)
+        self.node_view.output_requested.connect(self.set_output)
+        self.node_view.file_dropped.connect(self.add_file)
+        self.node_view.moved.connect(self._on_moved)
+        self.node_view.arrange_requested.connect(self.arrange)
         self.setAcceptDrops(True)  # images and .imgfx files dropped anywhere in the window
-        left = QWidget()
-        left_layout = QVBoxLayout(left)
-        left_layout.addWidget(_heading("Stages"))
-        left_layout.addWidget(self.stage_list, 1)
 
-        # Center: the selected stage
+        # Top right: the selected stage
         self.histogram = HistogramWidget()
         self.stage_panel = StagePanel()
         self.stage_panel.value_changed.connect(self._on_value_changed)
@@ -99,7 +97,12 @@ class MainWindow(QMainWindow):
         center_layout = QVBoxLayout(center)
         center_layout.addWidget(self.histogram)
         center_layout.addSpacing(6)
-        center_layout.addWidget(self.stage_panel, 1)
+        scroll = QScrollArea()
+        scroll.setWidget(self.stage_panel)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        center_layout.addWidget(scroll, 1)
         self.render_bar = RenderBar()
         self.render_bar.render_requested.connect(self.render_dialog)
         self.render_bar.cancel_requested.connect(self.cancel_render)
@@ -108,7 +111,7 @@ class MainWindow(QMainWindow):
         self.renderer.progress.connect(self._on_render_progress)
         self.renderer.finished.connect(self._on_render_finished)
 
-        # Right: result
+        # Top left: result
         self.viewer = Viewer()
         self.viewer.zoom_changed.connect(self._on_zoom)
         self.viewer.picked.connect(self._on_picked)
@@ -140,26 +143,27 @@ class MainWindow(QMainWindow):
         right_layout.addLayout(header)
         right_layout.addWidget(self.viewer, 1)
 
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        splitter.addWidget(left)
-        splitter.addWidget(center)
-        splitter.addWidget(right)
-        splitter.setChildrenCollapsible(False)
-        splitter.setStretchFactor(0, 0)
-        splitter.setStretchFactor(1, 0)
-        splitter.setStretchFactor(2, 1)
-        splitter.setSizes([300, 360, 940])
-        self._columns = splitter
+        top = QSplitter(Qt.Orientation.Horizontal)
+        top.addWidget(right)
+        top.addWidget(center)
+        top.setChildrenCollapsible(False)
+        top.setStretchFactor(0, 1)
+        top.setStretchFactor(1, 0)
+        top.setSizes([1180, 400])
+        self._top = top
 
-        # Bottom: console spanning the full width
+        # Result and settings on top, the network below, the console at the bottom.
         self.console = Console()
         self.console.attach()
         outer = QSplitter(Qt.Orientation.Vertical)
-        outer.addWidget(splitter)
+        outer.addWidget(top)
+        outer.addWidget(self.node_view)
         outer.addWidget(self.console)
-        outer.setStretchFactor(0, 1)
-        outer.setStretchFactor(1, 0)
-        outer.setSizes([760, 160])
+        outer.setChildrenCollapsible(False)
+        outer.setStretchFactor(0, 0)
+        outer.setStretchFactor(1, 1)
+        outer.setStretchFactor(2, 0)
+        outer.setSizes([430, 420, 110])
         self._outer = outer
         self.setCentralWidget(outer)
 
@@ -209,6 +213,11 @@ class MainWindow(QMainWindow):
         view_menu.addAction(QAction("&Actual Pixels", self, shortcut=QKeySequence("1"),
                                     triggered=self.viewer.actual_pixels))
         view_menu.addSeparator()
+        view_menu.addAction(QAction("Fit &Network", self, shortcut=QKeySequence("Shift+F"),
+                                    triggered=self.node_view.fit))
+        view_menu.addAction(QAction("A&rrange Network", self, shortcut=QKeySequence("L"),
+                                    toolTip="Lay out all stages automatically", triggered=self.arrange))
+        view_menu.addSeparator()
         self._console_act = QAction(
             "Show &Console", self, shortcut=QKeySequence("Ctrl+J"), checkable=True, checked=True
         )
@@ -247,7 +256,7 @@ class MainWindow(QMainWindow):
         geometry = s.value("window/geometry")
         if geometry is None or not self.restoreGeometry(geometry):
             self.resize(1600, 950)
-        for key, splitter in (("window/columns", self._columns), ("window/outer", self._outer)):
+        for key, splitter in (("window/top", self._top), ("window/main", self._outer)):
             state = s.value(key)
             if state is not None:
                 splitter.restoreState(state)
@@ -260,8 +269,10 @@ class MainWindow(QMainWindow):
     def _save_settings(self) -> None:
         s = QSettings()
         s.setValue("window/geometry", self.saveGeometry())
-        s.setValue("window/columns", self._columns.saveState())
-        s.setValue("window/outer", self._outer.saveState())
+        s.setValue("window/top", self._top.saveState())
+        s.setValue("window/main", self._outer.saveState())
+        s.remove("window/columns")  # the three-column layout before the network view
+        s.remove("window/outer")
         s.setValue("console/visible", self._console_act.isChecked())
         s.setValue("console/level", self.console.min_level())
         s.remove("view/output")  # the old "Always Show Output Stage" toggle
@@ -311,7 +322,7 @@ class MainWindow(QMainWindow):
         self.evaluator.algorithms = self.algorithms
         for note in self.pipeline.update_algorithms(self.algorithms):
             log.debug(note)
-        self.stage_list.set_algorithms(results)
+        self.node_view.set_algorithms(results)
         self._changed(structure=True, edit=False)
 
     # --- pipeline files ---
@@ -354,9 +365,12 @@ class MainWindow(QMainWindow):
         self._run_ids.clear()
         self._notes.clear()
         self._thumbs = {}
+        layout.fill_missing(pipeline)  # pipelines and templates saved without positions
         empty = pipeline.empty_slots()
         self._update_title()
+        self.node_view.clear()
         self._changed(structure=True, select=empty[0] if empty else pipeline.output_id(), edit=False)
+        self.node_view.fit()
 
     # --- remembered folders: images and pipelines each have their own ---
 
@@ -504,6 +518,7 @@ class MainWindow(QMainWindow):
             return
         for note in self.pipeline.update_algorithms(self.algorithms):
             log.warning(note)
+        self.pipeline.positions.update(layout.place_block(self.pipeline, added))
         log.info("Appended template %r (%d stage(s))", doc.name, len(added))
         empty = [sid for sid in self.pipeline.empty_slots() if sid in added]
         if empty:
@@ -546,7 +561,7 @@ class MainWindow(QMainWindow):
     # --- editing the pipeline ---
 
     def _selected(self) -> int | None:
-        return self.stage_list.current_id()
+        return self.node_view.current_id()
 
     def add_file_dialog(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(self, "Add image file", self._folder("images"), IMAGE_FILTER)
@@ -630,14 +645,19 @@ class MainWindow(QMainWindow):
         rest = self.pipeline.stages
         self._changed(structure=True, select=rest[min(i, len(rest) - 1)].id if rest else None)
 
-    def move_stage(self, delta: int) -> None:
-        sid = self._selected()
-        if sid is None:
-            return
-        i = self.pipeline.index(sid) + delta
-        if self.pipeline.can_move(sid, i):
-            self.pipeline.move(sid, i)
-            self._changed(structure=True, select=sid)
+    def _on_moved(self, positions: dict) -> None:
+        """Cards moved in the network: saved with the pipeline, nothing to re-evaluate."""
+        for sid, pos in positions.items():
+            self.pipeline.set_position(sid, pos)
+        self._mark_edited()
+        self._save_pipeline()
+
+    def arrange(self) -> None:
+        """Lay out every stage automatically."""
+        if self.pipeline.stages:
+            self.pipeline.positions = layout.arrange(self.pipeline.stages)
+            self._changed(structure=True)
+            self.node_view.fit()
 
     def set_output(self) -> None:
         sid = self._selected()
@@ -787,17 +807,23 @@ class MainWindow(QMainWindow):
     def _changed(self, structure: bool = False, select: int | None = None, edit: bool = True) -> None:
         """After any edit: autosave, redraw the list (if stages or wiring changed), re-render.
         `edit` False: the pipeline was replaced or reloaded, not changed by the user."""
-        if edit and not self._modified:
-            self._modified = True
-            self._update_title()
+        if edit:
+            self._mark_edited()
+        if structure:
+            layout.fill_missing(self.pipeline)  # new stages get a spot next to their inputs
         self._save_pipeline()
         if structure:
             if select is None and self._selected() not in {s.id for s in self.pipeline.stages}:
                 select = self.pipeline.output_id()
-            self.stage_list.refresh(self.pipeline, self.algorithms, self._thumbs, self._notes, select)
+            self.node_view.refresh(self.pipeline, self.algorithms, self._thumbs, self._notes, select)
             self._update_types()
             self._show_panel()
         self._request()
+
+    def _mark_edited(self) -> None:
+        if not self._modified:
+            self._modified = True
+            self._update_title()
 
     def _show_panel(self) -> None:
         self._update_enable_action()
@@ -901,7 +927,7 @@ class MainWindow(QMainWindow):
 
     def _update_thumbs(self, thumbs: dict) -> None:
         self._thumbs = thumbs
-        self.stage_list.set_thumbnails(thumbs, self._notes)
+        self.node_view.set_thumbnails(thumbs, self._notes)
         self._update_types()
 
     def _update_types(self) -> None:
@@ -912,7 +938,7 @@ class MainWindow(QMainWindow):
             cached = self.evaluator.cached(snap, s.id)
             if cached is not None:
                 types[s.id] = fields.data_type(cached.array)
-        self.stage_list.set_types(types)
+        self.node_view.set_types(types)
 
     def _on_zoom(self, zoom: float) -> None:
         self._zoom_label.setText(f"Zoom {zoom * 100:.0f}%")

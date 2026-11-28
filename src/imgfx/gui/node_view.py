@@ -247,11 +247,21 @@ class Edge(QGraphicsPathItem):
         self.mark.setPos(mid.x() - r.width() / 2, mid.y() - r.height() - 2)
 
 
+class _Scene(QGraphicsScene):
+    def mousePressEvent(self, event):
+        # A press on the background pans the view and keeps the selection (the settings
+        # stay on screen); only a press on a card changes it.
+        if self.itemAt(event.scenePos(), self.views()[0].transform()) is None:
+            event.ignore()
+            return
+        super().mousePressEvent(event)
+
+
 class _View(QGraphicsView):
     def __init__(self, owner: NodeView):
         super().__init__()
         self.owner = owner
-        self.setScene(QGraphicsScene(self))
+        self.setScene(_Scene(self))
         self.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
@@ -296,10 +306,25 @@ class _View(QGraphicsView):
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self.owner.current_id() is not None:
             self.owner.remove_requested.emit()
-        elif event.key() == Qt.Key.Key_F and not event.modifiers():
-            self.owner.fit()
         else:
             super().keyPressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        # ScrollHandDrag clears the selection after a click on the background; keep it.
+        kept = self.owner.current_id()
+        background = self.itemAt(event.position().toPoint()) is None
+        self.scene().blockSignals(background)
+        try:
+            super().mouseReleaseEvent(event)
+            if background and kept is not None and self.owner.current_id() is None:
+                self.owner.select(kept)
+        finally:
+            self.scene().blockSignals(False)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.owner._fit_pending:
+            self.owner.fit()
 
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls() and all(u.isLocalFile() for u in event.mimeData().urls()):
@@ -329,6 +354,7 @@ class NodeView(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.cards: dict[int, Card] = {}
+        self._fit_pending = False  # fit once the view has its size
         self.view = _View(self)
         self.view.scene().selectionChanged.connect(self._on_selection)
 
@@ -352,7 +378,7 @@ class NodeView(QWidget):
         self._output = tool("★", "Make this the output stage (O)", self.output_requested)
         self._remove = tool("🗑", "Remove the stage (Delete)", self.remove_requested)
         arrange = tool("Arrange", "Lay out all stages automatically (L)", self.arrange_requested)
-        fit = tool("Fit", "Show all stages (F)", self.fit)
+        fit = tool("Fit", "Show all stages (Shift+F)", self.fit)
         bar = QHBoxLayout()
         bar.setContentsMargins(0, 0, 0, 0)
         for w in (add_file, self._add_alg, self._output, self._remove):
@@ -482,9 +508,17 @@ class NodeView(QWidget):
         if stage_id in self.cards:
             self.cards[stage_id].setSelected(True)
 
+    def clear(self) -> None:
+        """Forget the cards (before showing another pipeline, whose ids may repeat)."""
+        self.view.scene().clear()
+        self.cards.clear()
+
     def fit(self) -> None:
-        """Show every card, at most at 100 %."""
+        """Show every card, at most at 100 % (once the view is on screen)."""
         if not self.cards:
+            return
+        self._fit_pending = not self.view.isVisible() or self.view.viewport().height() < 50
+        if self._fit_pending:
             return
         rect = self.view.scene().itemsBoundingRect().adjusted(-40, -40, 40, 40)
         self.view.resetTransform()

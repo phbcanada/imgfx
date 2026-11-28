@@ -95,7 +95,7 @@ def test_o_marks_the_selected_stage_as_output(isolated_settings, tmp_path, write
         w.add_algorithm("edges")
         first, last = w.pipeline.stages[0].id, w.pipeline.stages[-1].id
         assert w.pipeline.output_id() == last
-        w.stage_list.refresh(w.pipeline, w.algorithms, {}, {}, first)
+        w.node_view.refresh(w.pipeline, w.algorithms, {}, {}, first)
         assert w._viewed() == last  # the viewer shows the output, whichever stage is selected
         act = next(a for a in w.findChildren(QAction) if a.text() == "Make &Output Stage")
         assert act.shortcut().toString() == "O"

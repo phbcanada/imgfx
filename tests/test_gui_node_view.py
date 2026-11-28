@@ -74,3 +74,21 @@ def test_selection_signal_and_types(app):
     assert seen[-2:] == [u, None]
     v.set_types({f: "rgba"})
     assert v.cards[f].out_kind == "rgba"
+
+
+def test_a_click_on_the_background_keeps_the_selection(app):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    p, found, (f, e, u, g) = pipeline()
+    v = NodeView()
+    v.resize(800, 400)
+    v.show()
+    v.refresh(p, found, {}, {}, select=e)
+    corner = v.view.mapFromScene(v.view.sceneRect().topLeft()) + QPoint(5, 5)
+    QTest.mouseClick(v.view.viewport(), Qt.MouseButton.LeftButton, pos=corner)
+    assert v.current_id() == e
+    card = v.cards[u]
+    QTest.mouseClick(v.view.viewport(), Qt.MouseButton.LeftButton,
+                     pos=v.view.mapFromScene(card.mapToScene(card.boundingRect().center())))
+    assert v.current_id() == u
+    v.close()

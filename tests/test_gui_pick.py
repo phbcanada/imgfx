@@ -84,7 +84,7 @@ def test_selecting_another_stage_stops_picking(window, red_green):
     w.set_picking(True)
     assert w._picking is not None
     file_id = w.pipeline.stages[0].id
-    w.stage_list.refresh(w.pipeline, w.algorithms, w._thumbs, w._notes, file_id)
+    w.node_view.refresh(w.pipeline, w.algorithms, w._thumbs, w._notes, file_id)
     w._on_selected(file_id)
     assert w._picking is None and not w.viewer.is_picking()
 
