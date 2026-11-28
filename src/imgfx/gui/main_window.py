@@ -73,8 +73,6 @@ class MainWindow(QMainWindow):
         self.preview = PreviewController(self.evaluator, self)
         self.preview.rendered.connect(self._on_rendered)
         self.preview.failed.connect(self._on_failed)
-        self.spinner = Spinner()
-        self.preview.busy.connect(self.spinner.set_busy)
 
         # Bottom: the network of stages, full width
         self.node_view = NodeView()
@@ -126,6 +124,8 @@ class MainWindow(QMainWindow):
         self.viewer = Viewer()
         self.viewer.zoom_changed.connect(self._on_zoom)
         self.viewer.picked.connect(self._on_picked)
+        self.spinner = Spinner(self.viewer)  # over the centre of the result
+        self.preview.busy.connect(self.spinner.set_busy)
         self.viewing_label = QLabel()
         self.canvas_label = QLabel("Canvas: —")
         # Without file stages the canvas size is set here (a file sets it otherwise).
@@ -145,7 +145,6 @@ class MainWindow(QMainWindow):
         header = QHBoxLayout()
         header.addWidget(_heading("Result"))
         header.addWidget(self.viewing_label)
-        header.addWidget(self.spinner)
         header.addStretch(1)
         header.addWidget(self.canvas_label)
         header.addWidget(self.canvas_edit)
