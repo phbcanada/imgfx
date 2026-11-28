@@ -1,6 +1,6 @@
 """Zoomable, pannable image viewer."""
 
-from PySide6.QtCore import QEvent, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPixmap, QTransform
 from PySide6.QtWidgets import QFrame, QGraphicsPixmapItem, QGraphicsScene, QGraphicsView
 
@@ -16,7 +16,10 @@ def _checker_brush(size: int = 8) -> QBrush:
 
 
 class Viewer(QGraphicsView):
-    """Shows one image. Wheel or pinch zooms around the cursor, drag pans.
+    """Shows one image. Scrolling or dragging pans; pinch or Ctrl/⌘-scroll zooms around
+    the cursor. Double-click zooms to 100 % at the click, and again back to fit.
+    Zoom stays between the fit size and 100 % (one proxy pixel per screen pixel); an
+    image smaller than the view is shown at 100 %.
 
     In pick mode (`set_pick_mode`) the cursor is a crosshair and a click emits
     `picked(fx, fy, extend)` instead of panning: the position as fractions of the
@@ -29,8 +32,7 @@ class Viewer(QGraphicsView):
     zoom_changed = Signal(float)
     picked = Signal(float, float, bool)
 
-    MIN_ZOOM = 0.01
-    MAX_ZOOM = 64.0
+    MAX_ZOOM = 1.0
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -74,26 +76,49 @@ class Viewer(QGraphicsView):
     def zoom(self) -> float:
         return self.transform().m11() * self.devicePixelRatioF()
 
+    def fit_zoom(self) -> float:
+        """The zoom that shows the whole image, at most MAX_ZOOM: the lowest zoom."""
+        size = self._item.pixmap().size()
+        if size.isEmpty():
+            return self.MAX_ZOOM
+        port = self.viewport().rect()
+        z = min(port.width() / size.width(), port.height() / size.height()) * self.devicePixelRatioF()
+        return min(self.MAX_ZOOM, z)
+
+    def _set_zoom(self, z: float) -> None:
+        s = z / self.devicePixelRatioF()
+        self.setTransform(QTransform.fromScale(s, s))
+
     def fit(self) -> None:
         self._fit_mode = True
         if self.has_image():
-            self.fitInView(self._item, Qt.AspectRatioMode.KeepAspectRatio)
+            self._set_zoom(self.fit_zoom())
+            self.centerOn(self._item)
             self._update_zoom()
 
-    def actual_pixels(self) -> None:
-        self._fit_mode = False
-        s = 1.0 / self.devicePixelRatioF()
-        self.setTransform(QTransform.fromScale(s, s))
-        self._update_zoom()
+    def actual_pixels(self, at: QPointF | None = None) -> None:
+        """100 %, keeping the image point under view position `at` (else the centre) in place."""
+        if not self.has_image():
+            return
+        self._zoom_by(self.MAX_ZOOM / self.zoom(), at if at is not None else QPointF(self.viewport().rect().center()))
 
-    def _zoom_by(self, factor: float) -> None:
+    def _zoom_by(self, factor: float, at: QPointF | None = None) -> None:
+        """Zoom by `factor` around view position `at` (default: the mouse), between the
+        fit size and MAX_ZOOM. Reaching the fit size returns to fit mode."""
         if not self.has_image() or factor <= 0:
             return
+        current, low = self.zoom(), self.fit_zoom()
+        target = min(max(current * factor, low), self.MAX_ZOOM)
+        if target <= low + 1e-6:
+            self.fit()
+            return
         self._fit_mode = False
-        current = self.zoom()
-        target = min(max(current * factor, self.MIN_ZOOM), self.MAX_ZOOM)
-        f = target / current
-        self.scale(f, f)
+        if at is None:
+            at = QPointF(self.mapFromGlobal(self.cursor().pos()))
+        before = self.mapToScene(at.toPoint())
+        self._set_zoom(target)
+        centre = self.mapToScene(self.viewport().rect().center())
+        self.centerOn(centre + before - self.mapToScene(at.toPoint()))
         self._update_zoom()
 
     def _update_zoom(self) -> None:
@@ -126,6 +151,16 @@ class Viewer(QGraphicsView):
         fx, fy = p.x() / size.width(), p.y() / size.height()
         return (fx, fy) if 0 <= fx < 1 and 0 <= fy < 1 else None
 
+    def mouseDoubleClickEvent(self, event):
+        if event.button() != Qt.MouseButton.LeftButton or self._picking:
+            self.mousePressEvent(event)  # picking: a second click picks again
+            return
+        if self.zoom() < self.MAX_ZOOM - 1e-3:
+            self.actual_pixels(event.position())
+        else:
+            self.fit()
+        event.accept()
+
     def mousePressEvent(self, event):
         if self._picking and event.button() == Qt.MouseButton.LeftButton:
             where = self.image_fraction(event.position().toPoint())
@@ -139,14 +174,17 @@ class Viewer(QGraphicsView):
     # --- events ---
 
     def wheelEvent(self, event):
-        dy = event.angleDelta().y()
-        if dy:
-            self._zoom_by(1.0015 ** dy)  # about 1.2× per mouse-wheel notch
-        event.accept()
+        if event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier):
+            dy = event.angleDelta().y()
+            if dy:
+                self._zoom_by(1.0015 ** dy, event.position())  # about 1.2× per mouse-wheel notch
+            event.accept()
+        else:
+            super().wheelEvent(event)  # pans (a no-op while the whole image fits)
 
     def viewportEvent(self, event):
         if event.type() == QEvent.Type.NativeGesture and event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture:
-            self._zoom_by(1.0 + event.value())
+            self._zoom_by(1.0 + event.value(), event.position())
             return True
         return super().viewportEvent(event)
 

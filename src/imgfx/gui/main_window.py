@@ -224,7 +224,7 @@ class MainWindow(QMainWindow):
         view_menu = self.menuBar().addMenu("&View")
         view_menu.addAction(QAction("&Fit to Window", self, shortcut=QKeySequence("F"), triggered=self.viewer.fit))
         view_menu.addAction(QAction("&Actual Pixels", self, shortcut=QKeySequence("1"),
-                                    triggered=self.viewer.actual_pixels))
+                                    triggered=lambda: self.viewer.actual_pixels()))
         view_menu.addSeparator()
         view_menu.addAction(QAction("Fit &Network", self, shortcut=QKeySequence("Shift+F"),
                                     triggered=self.node_view.fit))
