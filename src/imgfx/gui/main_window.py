@@ -42,6 +42,13 @@ PIPELINE_FILTER = (f"Pipelines and render sidecars (*{document.EXTENSION} *.json
 MAX_RECENT = 10
 
 
+def _grabbable(splitter: QSplitter) -> None:
+    """Splitter bars with a steady grab area: the macOS style makes them 1 px wide and
+    widens the grab area over the neighbouring widgets, so the cursor flickers between
+    theirs and the split cursor."""
+    splitter.setHandleWidth(7)
+
+
 def _heading(text: str) -> QLabel:
     label = QLabel(text)
     label.setStyleSheet("font-weight: bold; font-size: 14px;")
@@ -169,6 +176,8 @@ class MainWindow(QMainWindow):
         outer.setStretchFactor(2, 0)
         outer.setSizes([430, 420, 110])
         self._outer = outer
+        for splitter in (top, outer):
+            _grabbable(splitter)
         self.setCentralWidget(outer)
 
         self._info_label = QLabel()
