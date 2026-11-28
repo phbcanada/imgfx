@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from imgfx.algorithms import SEED_MAX, Algorithm, ParamSpec
+from imgfx.gui import wheel
 
 # Slider resolution for floats without a step.
 _FLOAT_SLIDER_STEPS = 1000
@@ -241,6 +242,7 @@ class _ParamEditor(QWidget):
         else:
             self._spin = self._make_spin()
             layout.addWidget(self._spin)
+        wheel.guard(*(w for w in (self._slider, self._spin, self._combo) if w is not None))
 
     # --- numeric helpers ---
 

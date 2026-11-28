@@ -94,3 +94,39 @@ def test_range_slider_drags_the_nearer_thumb(app):
     QTest.mouseClick(slider, Qt.MouseButton.LeftButton, pos=QPoint(round(slider._x(70)), y))
     assert slider.values() == (10, 70)     # nearer the high thumb
     editor.hide()
+
+
+def _wheel(widget):
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QWheelEvent
+    pos = QPointF(widget.width() / 2, widget.height() / 2)
+    event = QWheelEvent(pos, QPointF(widget.mapToGlobal(pos.toPoint())), QPoint(0, -120), QPoint(0, -120),
+                        Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+    QtWidgets.QApplication.sendEvent(widget, event)
+
+
+def test_the_wheel_scrolls_past_sliders_and_unfocused_spin_boxes(app):
+    box = QtWidgets.QWidget()
+    lay = QtWidgets.QVBoxLayout(box)
+    slider = _ParamEditor(_parse_param("a", {"type": "float", "default": 0.5, "min": 0, "max": 1}, []))
+    spin = _ParamEditor(_parse_param("b", {"type": "float", "default": 0.5}, []))
+    for e in (slider, spin):
+        e.set_value(0.5)
+        lay.addWidget(e)
+    lay.addSpacing(3000)
+    area = QtWidgets.QScrollArea()
+    area.setWidget(box)
+    area.resize(300, 200)
+    area.show()
+    app.processEvents()
+    s, sp = slider.findChild(QtWidgets.QSlider), spin.findChild(QtWidgets.QDoubleSpinBox)
+    before = s.value(), sp.value()
+    for w in (s, sp):
+        _wheel(w)
+    assert (s.value(), sp.value()) == before
+    assert area.verticalScrollBar().value() > 0
+    sp.setFocus()  # a focused spin box takes the wheel
+    if sp.hasFocus():
+        _wheel(sp)
+        assert sp.value() != before[1]
+    area.close()

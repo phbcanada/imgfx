@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel, QPushButton, QVBox
 from imgfx import fields
 from imgfx.algorithms import Algorithm
 from imgfx.graph import AlgoStage, FileStage, Pipeline
+from imgfx.gui import wheel
 from imgfx.gui.param_panel import ParamPanel
 
 
@@ -140,6 +141,7 @@ class StagePanel(QWidget):
         sources = [(n, s) for n, s in enumerate(pipeline.stages, start=1) if pipeline.can_connect(stage.id, s.id)]
         for i, (name, declared, src) in enumerate(zip(alg.inputs, alg.types, stage.inputs)):
             combo = QComboBox()
+            wheel.guard(combo)
             combo.addItem("—", None)
             for n, s in sources:
                 how = pipeline.connection(declared, s.id, algorithms)
