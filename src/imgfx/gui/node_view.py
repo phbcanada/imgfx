@@ -42,7 +42,10 @@ BADGE_W = 10
 PORT_R = 5.0
 DISABLED_OPACITY = 0.35
 GRID = 20
-MIN_ZOOM, MAX_ZOOM = 0.15, 1.0  # never above 100 %: cards are drawn for it
+# Zoom never goes above 100 % (cards are drawn for it), nor below the size that fits every
+# card (Fit), which is itself never below MIN_ZOOM.
+MIN_ZOOM, MAX_ZOOM = 0.15, 1.0
+FIT_MARGIN = 40
 ZOOM_STEP = 1.25  # the zoom buttons and keys
 SNAP = 12  # how near a port (in view pixels) a press or a drop must be
 
@@ -324,11 +327,25 @@ class _View(QGraphicsView):
     def zoom(self) -> float:
         return self.transform().m11()
 
+    def cards_rect(self) -> QRectF:
+        rect = QRectF()
+        for card in self.owner.cards.values():
+            rect = rect.united(card.sceneBoundingRect())
+        return rect.adjusted(-FIT_MARGIN, -FIT_MARGIN, FIT_MARGIN, FIT_MARGIN)
+
+    def fit_zoom(self) -> float:
+        """The zoom that shows every card, within MIN_ZOOM to MAX_ZOOM: the lowest zoom."""
+        rect, port = self.cards_rect(), self.viewport().rect()
+        if not self.owner.cards or rect.width() <= 0 or rect.height() <= 0:
+            return MAX_ZOOM
+        z = min(port.width() / rect.width(), port.height() / rect.height())
+        return min(MAX_ZOOM, max(MIN_ZOOM, z))
+
     def zoom_by(self, factor: float, centred: bool = False, at: QPointF | None = None) -> None:
         """Zoom around the mouse (wheel, pinch), the view's centre (buttons, keys) or the
-        view point `at` (a double-click), kept within MIN_ZOOM to MAX_ZOOM."""
+        view point `at` (a double-click), kept between the fit zoom and MAX_ZOOM."""
         current = self.zoom()
-        factor = max(MIN_ZOOM / current, min(MAX_ZOOM / current, factor))
+        factor = max(self.fit_zoom() / current, min(MAX_ZOOM / current, factor))
         if abs(factor - 1) < 1e-6:
             return
         if at is not None:
@@ -802,16 +819,10 @@ class NodeView(QWidget):
         self._fit_pending = not self.view.isVisible() or self.view.viewport().height() < 50
         if self._fit_pending:
             return
-        rect = self.view.scene().itemsBoundingRect().adjusted(-40, -40, 40, 40)
+        z = self.view.fit_zoom()
         self.view.resetTransform()
-        self.view.fitInView(rect, Qt.AspectRatioMode.KeepAspectRatio)
-        if self.view.zoom() > MAX_ZOOM:
-            self.view.resetTransform()
-            self.view.centerOn(rect.center())
-        elif self.view.zoom() < MIN_ZOOM:
-            self.view.resetTransform()
-            self.view.scale(MIN_ZOOM, MIN_ZOOM)
-            self.view.centerOn(rect.center())
+        self.view.scale(z, z)
+        self.view.centerOn(self.view.cards_rect().center())
         self._show_zoom()
 
     def _show_zoom(self) -> None:

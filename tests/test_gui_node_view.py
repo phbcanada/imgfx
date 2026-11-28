@@ -208,7 +208,9 @@ def test_zoom_stays_between_the_limits_and_shows_its_percentage(app):
     assert v.view.zoom() == pytest.approx(MAX_ZOOM) and v._zoom_label.text() == "100 %"
     for _ in range(20):
         v.view.zoom_by(0.5, centred=True)
-    assert v.view.zoom() == pytest.approx(MIN_ZOOM) and v._zoom_label.text() == "15 %"
+    fitted = v.view.fit_zoom()  # never below the size that shows every card
+    assert MIN_ZOOM <= fitted < MAX_ZOOM and v.view.zoom() == pytest.approx(fitted)
+    assert v._zoom_label.text() == f"{fitted * 100:.0f} %"
     v._zoom_label.click()  # back to 100 %
     assert v.view.zoom() == pytest.approx(1.0)
     v.close()
