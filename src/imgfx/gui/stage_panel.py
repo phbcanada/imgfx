@@ -136,11 +136,12 @@ class StagePanel(QWidget):
                     item.widget().deleteLater()
 
     def _fill_inputs(self, pipeline: Pipeline, stage: AlgoStage, alg: Algorithm, algorithms) -> None:
-        earlier = pipeline.stages[: pipeline.index(stage.id)]
+        # Any stage that doesn't depend on this one (the list is re-sorted if needed).
+        sources = [(n, s) for n, s in enumerate(pipeline.stages, start=1) if pipeline.can_connect(stage.id, s.id)]
         for i, (name, declared, src) in enumerate(zip(alg.inputs, alg.types, stage.inputs)):
             combo = QComboBox()
             combo.addItem("—", None)
-            for n, s in enumerate(earlier, start=1):
+            for n, s in sources:
                 how = pipeline.connection(declared, s.id, algorithms)
                 if how is not None:
                     combo.addItem(f"{n} · {_stage_name(s, algorithms)}{_CONVERSION_NOTE[how]}", s.id)
