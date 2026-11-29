@@ -162,3 +162,36 @@ def test_mappings_and_empty_shape(algs):
         assert np.isfinite(out).all() and out[..., 3].max() == 1
     empty = evaluate(algs["wrap_revolved"], [img], dict(bottom_radius=0.0, top_radius=0.0), 1.0)
     assert empty.max() == 0
+
+
+def test_compiled_distances_match_exact_formulas():
+    from imgfx import raycast
+
+    class Shape:
+        pass
+
+    rng = np.random.default_rng(4)
+    pts = rng.uniform(-2, 2, (5000, 3))
+    sq = Shape()
+    sq.kind, sq.params = raycast.SUPERQUADRIC, np.array([2.0, 2.0])
+    np.testing.assert_allclose(raycast.sdf(sq, pts), np.linalg.norm(pts, axis=1) - 1, atol=1e-6)
+    sq.params = np.array([14.0, 6.0])
+    a = np.abs(pts)
+    ref = ((a[:, 0] ** 14 + a[:, 2] ** 14) ** (6 / 14) + a[:, 1] ** 6) ** (1 / 6) - 1
+    np.testing.assert_allclose(raycast.sdf(sq, pts), ref, rtol=1e-5, atol=1e-6)
+    # A torus: profile a circle of radius 0.3 (a square trapezoid fully rounded) at radius 0.6.
+    tor = Shape()
+    tor.kind, tor.params = raycast.REVOLVED, np.array([0.0, 0.0, 0.0, 0.0, 0.3, 0.6])
+    ref = np.hypot(np.hypot(pts[:, 0], pts[:, 2]) - 0.6, pts[:, 1]) - 0.3
+    np.testing.assert_allclose(raycast.sdf(tor, pts), ref, atol=1e-6)
+
+
+def test_concurrent_renders_agree(algs):
+    from concurrent.futures import ThreadPoolExecutor
+    img = smooth_image(300, 300)
+    vals = dict(square_around=0.6, square_vertical=0.3, yaw=20.0)
+    ref = evaluate(algs["wrap_solid"], [img], vals, 1.0)
+    with ThreadPoolExecutor(3) as ex:
+        outs = list(ex.map(lambda _: evaluate(algs["wrap_solid"], [img], vals, 1.0), range(3)))
+    for o in outs:
+        np.testing.assert_array_equal(o, ref)

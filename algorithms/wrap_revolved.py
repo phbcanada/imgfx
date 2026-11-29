@@ -32,7 +32,7 @@ put it on a background with Composite. The input's alpha carries over. See
 imgfx.raycast for the camera, lighting and resolution independence.
 
 The rounded profile is an inset trapezoid grown by the fillet radius, whose exact
-distance is Inigo Quilez's trapezoid distance (MIT) minus that radius; spun round
+distance (in imgfx.raycast) is Inigo Quilez's trapezoid distance (MIT) minus that radius; spun round
 the axis it stays exact, so sphere tracing never overshoots.
 """
 
@@ -60,22 +60,6 @@ PARAMS = {
 }
 
 _TABLE = 2048
-
-
-def sd_trapezoid(x, y, r1, r2, he):
-    """Signed distance to the trapezoid with half widths r1 at y = -he and r2 at
-    y = he, symmetric about x = 0 (Inigo Quilez, MIT)."""
-    x = np.abs(x)
-    k1x, k1y = r2, he
-    k2x, k2y = r2 - r1, 2 * he
-    k2k2 = max(k2x * k2x + k2y * k2y, 1e-12)
-    cax = x - np.minimum(x, np.where(y < 0, r1, r2))
-    cay = np.abs(y) - he
-    f = np.clip(((k1x - x) * k2x + (k1y - y) * k2y) / k2k2, 0, 1)
-    cbx = x - k1x + k2x * f
-    cby = y - k1y + k2y * f
-    s = np.where((cbx < 0) & (cay < 0), -1, 1)
-    return s * np.sqrt(np.minimum(cax * cax + cay * cay, cbx * cbx + cby * cby))
 
 
 def inset(b, t, h, r):
@@ -109,27 +93,21 @@ def max_fillet(b, t, h):
 
 
 class Revolved:
+    kind = raycast.REVOLVED
+
     def __init__(self, bottom, top, height, ring, fillet):
         h = height / 2
         self.b, self.t, self.h, self.c = bottom, top, h, ring
         self.r = fillet * max_fillet(bottom, top, h)
         x0, y0, x1, y1 = inset(bottom, top, h, self.r)
-        self.x0, self.x1 = x0, x1
-        self.yc, self.he = (y0 + y1) / 2, (y1 - y0) / 2
+        self.yc = (y0 + y1) / 2
+        self.params = np.array([x0, x1, self.yc, (y1 - y0) / 2, self.r, ring], np.float64)
         m = max(bottom, top)
         self.half = np.array([ring + m, h, ring + m])
 
     def profile(self, x, y):
         """Signed distance in the profile plane (x from the profile's centre line)."""
-        return sd_trapezoid(x, y - self.yc, self.x0, self.x1, self.he) - self.r
-
-    def sdf(self, pts):
-        r = np.hypot(pts[:, 0], pts[:, 2])
-        y = pts[:, 1]
-        d = self.profile(r - self.c, y)
-        if self.c > 0:
-            d = np.minimum(d, self.profile(-r - self.c, y))
-        return d.astype(np.float32)
+        return raycast.profile_distance(self.params, x, y).reshape(np.shape(x))
 
     def boundary(self, angles):
         """Profile boundary points in the given directions from (0, yc), by bisection."""

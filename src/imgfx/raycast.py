@@ -1,8 +1,8 @@
 """Ray casting solid shapes with an image wrapped onto them (Wrap Solid, Wrap Revolved).
 
 Coordinates. The world is measured in *units* of `Camera.s` canvas pixels (half of
-Size × the canvas's short side, so Size 1 with unit radii just fits the canvas), with the object's centre at the origin, x right,
-y up and z towards the viewer. A shape is defined in its own *unit space*, where
+Size × the canvas's short side, so Size 1 with unit radii just fits the canvas),
+with the object's centre at the origin, x right, y up and z towards the viewer. A shape is defined in its own *unit space*, where
 its distance function lives; the object is that shape scaled by `Camera.scale` per
 axis (the radii), turned by yaw (about its vertical axis), pitch (top towards the
 viewer) and roll (counter-clockwise on screen), in that order, and placed on the
@@ -15,10 +15,18 @@ side spans the field of view, so the plane through the object's centre is shown
 at the same size as with the orthographic camera, whatever the angle.
 
 Hits are found by sphere tracing a distance function (or a bound that never
-overestimates it), starting where the ray enters the shape's bounding box and
-processing only the rays still running. Normals are central differences of the
-distance function. Pixels on a silhouette or where the depth jumps (the inner edge
-of a torus) are traced again with 4 × 4 rays and averaged, so outlines are smooth.
+overestimates it), one ray at a time in a Numba kernel (`_trace_range`): rays
+start where they enter the shape's bounding box, or just before the depth a
+coarse pass (every 4th pixel) found nearby; a hit within 1/4 pixel is refined by
+one Newton step along the ray, and rays where that step doesn't land on the
+surface (nearly tangent ones at a silhouette) march on with a fine tolerance.
+Normals are tetrahedral differences of the distance function. The shapes the
+kernel knows are listed by `Shape.kind` (an algorithm file can't hand compiled
+code to it, so new kinds of shape are added here). Kernels are compiled with
+`nogil` and run on a thread pool; Numba's own parallel layer is not used, since
+its OpenMP runtime aborts the process next to torch's. Pixels on a silhouette or
+where the depth jumps (the inner edge of a torus) are traced again with 4 × 4
+rays and averaged, so outlines are smooth.
 
 The image is looked up through `warp.Pyramid`, with each pixel's footprint taken
 from how far its image position moves to its neighbours (the smaller of the two
@@ -36,10 +44,14 @@ so a 10k render never holds more than a few full-size arrays.
 
 from __future__ import annotations
 
+import math
+import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Callable, Protocol
 
 import numpy as np
+from numba import njit
 from scipy.ndimage import minimum_filter
 
 from imgfx import warp
@@ -83,11 +95,15 @@ SHADING_PARAMS = {
 }
 
 
-class Shape(Protocol):
-    half: np.ndarray  # (3,) half extent of the bounding box in unit space
+# Shapes the compiled tracer knows, by `Shape.kind`, with their `Shape.params`:
+SUPERQUADRIC = 0  # [p, q]: pnorm_q(pnorm_p(x, z), y) - 1 (a norm minus 1: never overestimates)
+REVOLVED = 1      # [x0, x1, yc, he, r, c]: rounded trapezoid profile at radius c, spun round y
 
-    def sdf(self, p: np.ndarray) -> np.ndarray:
-        """Distance (or a lower bound) from unit-space points (N×3) to the surface, < 0 inside."""
+
+class Shape(Protocol):
+    kind: int            # SUPERQUADRIC or REVOLVED
+    params: np.ndarray   # float64 parameters of that kind (see above)
+    half: np.ndarray     # (3,) half extent of the bounding box in unit space
 
 
 # uv(p, n) -> (u, v, period): image positions as fractions (0–1 across, 0 at the
@@ -142,22 +158,222 @@ def shading(light_azimuth, light_elevation, ambient, diffuse, specular, shinines
     return Shading(light, ambient, diffuse, specular, shininess, rim)
 
 
+# --- compiled distance functions and tracer -----------------------------------
+# Numba with nogil, run from a thread pool (`_parallel`): Numba's own parallel
+# layer would load a second OpenMP runtime next to torch's, which aborts.
+
+_JIT = dict(nogil=True, cache=True, fastmath={"nsz", "arcp", "contract", "afn", "reassoc"})
+
+
+@njit(**_JIT)
+def _pnorm(a, b, p):
+    a, b = abs(a), abs(b)
+    if p == 2.0:
+        return math.sqrt(a * a + b * b)
+    m = max(a, b)
+    if m == 0.0:
+        return 0.0
+    # m (1 + r^p)^(1/p) with r = min / max ≤ 1: two powers, in float32 (twice as fast;
+    # the result only needs ~1e-6 relative precision).
+    r = np.float32(min(a, b) / m)
+    return m * float((np.float32(1.0) + r ** np.float32(p)) ** np.float32(1.0 / p))
+
+
+@njit(**_JIT)
+def _trapezoid(x, y, r1, r2, he):
+    """Signed distance to the trapezoid with half widths r1 at y = -he and r2 at
+    y = he, symmetric about x = 0 (Inigo Quilez, MIT)."""
+    x = abs(x)
+    k2x, k2y = r2 - r1, 2.0 * he
+    k2k2 = max(k2x * k2x + k2y * k2y, 1e-12)
+    cax = x - min(x, r1 if y < 0.0 else r2)
+    cay = abs(y) - he
+    f = min(max(((r2 - x) * k2x + (he - y) * k2y) / k2k2, 0.0), 1.0)
+    cbx = x - r2 + k2x * f
+    cby = y - he + k2y * f
+    s = -1.0 if (cbx < 0.0 and cay < 0.0) else 1.0
+    return s * math.sqrt(min(cax * cax + cay * cay, cbx * cbx + cby * cby))
+
+
+@njit(**_JIT)
+def _profile(prm, x, y):
+    """Revolved profile: signed distance in the (radius - c, y) plane."""
+    return _trapezoid(x, y - prm[2], prm[0], prm[1], prm[3]) - prm[4]
+
+
+@njit(**_JIT)
+def _sdf(kind, prm, x, y, z):
+    if kind == SUPERQUADRIC:
+        return _pnorm(_pnorm(x, z, prm[0]), y, prm[1]) - 1.0
+    r = math.sqrt(x * x + z * z)
+    c = prm[5]
+    d = _profile(prm, r - c, y)
+    if c > 0.0:
+        d = min(d, _profile(prm, -r - c, y))
+    return d
+
+
+@njit(**_JIT)
+def _sdf_points(kind, prm, pts, out):
+    for i in range(pts.shape[0]):
+        out[i] = _sdf(kind, prm, pts[i, 0], pts[i, 1], pts[i, 2])
+
+
+@njit(**_JIT)
+def _profile_points(prm, x, y, out):
+    for i in range(x.shape[0]):
+        out[i] = _profile(prm, x[i], y[i])
+
+
+def sdf(shape: Shape, pts: np.ndarray) -> np.ndarray:
+    """The shape's distance function at unit-space points (N×3)."""
+    pts = np.ascontiguousarray(pts, np.float64).reshape(-1, 3)
+    out = np.empty(len(pts))
+    _sdf_points(shape.kind, np.asarray(shape.params, np.float64), pts, out)
+    return out
+
+
+def profile_distance(params: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """A revolved shape's signed distance in its profile plane (x from the profile's centre line)."""
+    x = np.ascontiguousarray(x, np.float64).ravel()
+    y = np.ascontiguousarray(np.broadcast_to(y, x.shape), np.float64).ravel()
+    out = np.empty(x.size)
+    _profile_points(np.asarray(params, np.float64), x, y, out)
+    return out
+
+
+@njit(**_JIT)
+def _march(kind, prm, o0, o1, o2, d0, d1, d2, speed, t, tlen, eps, steps):
+    """Sphere trace from t until within eps of the surface (found) or past tlen."""
+    f = 1e30
+    for _ in range(steps):
+        f = _sdf(kind, prm, o0 + t * d0, o1 + t * d1, o2 + t * d2)
+        if f < eps:
+            return True, t
+        t += max(f, eps * 0.5) / speed
+        if t > tlen:
+            return False, t
+    # Still running after all the steps: grazing; count it if close.
+    return f < eps * 2.0, t
+
+
+@njit(**_JIT)
+def _trace_range(lo, hi, kind, prm, half, rot, scale, ortho, D, cx, cy, s, px, py, hint, margin,
+                 eps, steps, hit, tout, p, nu, nw, view):
+    """Trace rays lo..hi. See `trace`."""
+    h = 2e-4
+    for i in range(lo, hi):
+        hit[i] = False
+        tout[i] = np.inf
+        X = (px[i] - cx) / s
+        Y = -(py[i] - cy) / s
+        if ortho:
+            ox, oy, oz = X, Y, 0.0
+            dx, dy, dz = 0.0, 0.0, -1.0
+        else:
+            ox, oy, oz = 0.0, 0.0, D
+            n = math.sqrt(X * X + Y * Y + D * D)
+            dx, dy, dz = X / n, Y / n, -D / n
+        # Into unit space: rot.T, then / scale.
+        u0 = (rot[0, 0] * ox + rot[1, 0] * oy + rot[2, 0] * oz) / scale[0]
+        u1 = (rot[0, 1] * ox + rot[1, 1] * oy + rot[2, 1] * oz) / scale[1]
+        u2 = (rot[0, 2] * ox + rot[1, 2] * oy + rot[2, 2] * oz) / scale[2]
+        e0 = (rot[0, 0] * dx + rot[1, 0] * dy + rot[2, 0] * dz) / scale[0]
+        e1 = (rot[0, 1] * dx + rot[1, 1] * dy + rot[2, 1] * dz) / scale[1]
+        e2 = (rot[0, 2] * dx + rot[1, 2] * dy + rot[2, 2] * dz) / scale[2]
+        # Bounding box slab test.
+        tmin, tmax = -1e30, 1e30
+        ok = True
+        for k in range(3):
+            o = u0 if k == 0 else (u1 if k == 1 else u2)
+            d = e0 if k == 0 else (e1 if k == 1 else e2)
+            hk = half[k] * 1.001 + 1e-6
+            if abs(d) < 1e-30:
+                if abs(o) > hk:
+                    ok = False
+            else:
+                a, b = (-hk - o) / d, (hk - o) / d
+                tmin = max(tmin, min(a, b))
+                tmax = min(tmax, max(a, b))
+        if not ortho:
+            tmin = max(tmin, 0.0)
+        if not ok or tmax <= tmin:
+            continue
+        start = tmin
+        hv = hint[i] - margin
+        if hv > start and hv < tmax:
+            if _sdf(kind, prm, u0 + hv * e0, u1 + hv * e1, u2 + hv * e2) > 0.0:
+                start = hv
+        o0, o1, o2 = u0 + start * e0, u1 + start * e1, u2 + start * e2
+        speed = math.sqrt(e0 * e0 + e1 * e1 + e2 * e2)
+        tlen = tmax - start
+        found, t = _march(kind, prm, o0, o1, o2, e0, e1, e2, speed, 0.0, tlen, eps, steps)
+        if not found:
+            continue
+        # One Newton step along the ray takes the hit from within eps to the surface;
+        # where that doesn't land on it (rays nearly tangent at a silhouette), march on
+        # with a fine tolerance, which tells grazing misses from crossings further on.
+        tol = eps * 0.04
+        dt = eps / speed
+        f0 = _sdf(kind, prm, o0 + t * e0, o1 + t * e1, o2 + t * e2)
+        if abs(f0) >= tol:
+            f1 = _sdf(kind, prm, o0 + (t + dt) * e0, o1 + (t + dt) * e1, o2 + (t + dt) * e2)
+            slope = (f1 - f0) / dt
+            good = False
+            if slope < 0.0:
+                step = -f0 / slope
+                if abs(step) <= 16.0 * dt:
+                    tn = t + step
+                    if abs(_sdf(kind, prm, o0 + tn * e0, o1 + tn * e1, o2 + tn * e2)) < tol:
+                        t = tn
+                        good = True
+            if not good:
+                found, t = _march(kind, prm, o0, o1, o2, e0, e1, e2, speed, t, tlen, tol, steps)
+                if not found:
+                    continue
+        if t > tlen * 1.0001:
+            continue
+        x, y, z = o0 + t * e0, o1 + t * e1, o2 + t * e2
+        # Normal: tetrahedral differences of the distance function.
+        a = _sdf(kind, prm, x + h, y - h, z - h)
+        b = _sdf(kind, prm, x - h, y - h, z + h)
+        c = _sdf(kind, prm, x - h, y + h, z - h)
+        d = _sdf(kind, prm, x + h, y + h, z + h)
+        g0, g1, g2 = a - b - c + d, -a - b + c + d, -a + b - c + d
+        gl = max(math.sqrt(g0 * g0 + g1 * g1 + g2 * g2), 1e-30)
+        g0, g1, g2 = g0 / gl, g1 / gl, g2 / gl
+        m0, m1, m2 = g0 / scale[0], g1 / scale[1], g2 / scale[2]
+        w0 = rot[0, 0] * m0 + rot[0, 1] * m1 + rot[0, 2] * m2
+        w1 = rot[1, 0] * m0 + rot[1, 1] * m1 + rot[1, 2] * m2
+        w2 = rot[2, 0] * m0 + rot[2, 1] * m1 + rot[2, 2] * m2
+        wl = max(math.sqrt(w0 * w0 + w1 * w1 + w2 * w2), 1e-30)
+        hit[i] = True
+        tout[i] = start + t
+        p[i, 0], p[i, 1], p[i, 2] = x, y, z
+        nu[i, 0], nu[i, 1], nu[i, 2] = g0, g1, g2
+        nw[i, 0], nw[i, 1], nw[i, 2] = w0 / wl, w1 / wl, w2 / wl
+        view[i, 0], view[i, 1], view[i, 2] = -dx, -dy, -dz
+
+
+_POOL: ThreadPoolExecutor | None = None
+_THREADS = max(1, os.cpu_count() or 1)
+
+
+def _parallel(fn, n: int, *args) -> None:
+    """Run fn(lo, hi, *args) over 0..n in chunks on a thread pool (fn releases the GIL)."""
+    global _POOL
+    if n < 4096 or _THREADS == 1:
+        fn(0, n, *args)
+        return
+    if _POOL is None:
+        _POOL = ThreadPoolExecutor(_THREADS, thread_name_prefix="raycast")
+    edges = np.linspace(0, n, _THREADS * 4 + 1).astype(np.int64)
+    futures = [_POOL.submit(fn, int(a), int(b), *args) for a, b in zip(edges[:-1], edges[1:]) if b > a]
+    for f in futures:
+        f.result()
+
+
 # --- tracing ----------------------------------------------------------------
-
-def _rays(cam: Camera, px: np.ndarray, py: np.ndarray):
-    """World ray origins and unit directions (N×3, float64) through canvas points."""
-    X = (px - cam.cx) / cam.s
-    Y = -(py - cam.cy) / cam.s
-    n = X.size
-    if cam.dist is None:
-        o = np.stack([X, Y, np.zeros(n)], -1)
-        d = np.tile([0.0, 0.0, -1.0], (n, 1))
-    else:
-        o = np.tile([0.0, 0.0, cam.dist], (n, 1))
-        d = np.stack([X, Y, np.full(n, -cam.dist)], -1)
-        d /= np.linalg.norm(d, axis=1, keepdims=True)
-    return o, d
-
 
 @dataclass
 class Hits:
@@ -169,68 +385,6 @@ class Hits:
     view: np.ndarray     # (M,3) unit vectors towards the viewer
 
 
-_TETRA = np.array([[1, -1, -1], [-1, -1, 1], [-1, 1, -1], [1, 1, 1]], np.float32)
-
-
-def _normals(shape: Shape, p: np.ndarray) -> np.ndarray:
-    """Unit gradients of the distance function, from four samples on a tetrahedron."""
-    h = np.float32(2e-4)
-    g = np.zeros_like(p)
-    for k in _TETRA:
-        g += k * shape.sdf(p + h * k)[:, None]
-    g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-12)
-    return g
-
-
-def _screen_rect(shape: Shape, cam: Camera, w: int, h: int) -> tuple[int, int, int, int]:
-    """Canvas pixels (x0, x1, y0, y1) that can show the shape: its bounding box's
-    corners projected, plus a margin; the whole canvas if the box reaches the camera."""
-    corners = np.array(np.meshgrid([-1, 1], [-1, 1], [-1, 1])).reshape(3, -1).T * shape.half * cam.scale
-    P = corners @ cam.rot.T
-    if cam.dist is None:
-        f = np.ones(len(P))
-    else:
-        depth = cam.dist - P[:, 2]
-        if (depth < cam.dist * 1e-3).any():
-            return 0, w, 0, h
-        f = cam.dist / depth
-    sx = cam.cx + P[:, 0] * f * cam.s
-    sy = cam.cy - P[:, 1] * f * cam.s
-    x0 = int(np.clip(np.floor(sx.min()) - 2, 0, w))
-    x1 = int(np.clip(np.ceil(sx.max()) + 2, 0, w))
-    y0 = int(np.clip(np.floor(sy.min()) - 2, 0, h))
-    y1 = int(np.clip(np.ceil(sy.max()) + 2, 0, h))
-    return x0, x1, y0, y1
-
-
-def _march(shape: Shape, o, d, speed, tlen, rays, t, eps, steps):
-    """Sphere trace the given rays (indices) from their current t until within `eps`
-    of the surface or past `tlen`. Returns (found, t) for all rays; others unchanged."""
-    found = np.zeros(len(o), bool)
-    t = t.copy()
-    act = np.asarray(rays)
-    ao, ad, at, asp, alen = o[act], d[act], t[act], speed[act], tlen[act]
-    dist = np.zeros(0, np.float32)
-    for _ in range(steps):
-        dist = shape.sdf(ao + at[:, None] * ad)
-        done = dist < eps
-        if done.any():
-            found[act[done]] = True
-            t[act[done]] = at[done]
-        at = at + np.maximum(dist, eps * 0.5) / asp
-        keep = ~done & (at <= alen)
-        if not keep.all():
-            act, ao, ad, at, asp, alen, dist = (x[keep] for x in (act, ao, ad, at, asp, alen, dist))
-        if act.size == 0:
-            break
-    else:
-        # Rays still running after all the steps graze the surface: count the close ones.
-        close = dist < eps * 2
-        found[act[close]] = True
-        t[act[close]] = at[close]
-    return found, t
-
-
 def trace(shape: Shape, cam: Camera, px: np.ndarray, py: np.ndarray,
           t_hint: np.ndarray | None = None, margin: float = 0.0) -> Hits:
     """Cast rays through canvas points (px, py), flat arrays in pixel units.
@@ -238,85 +392,24 @@ def trace(shape: Shape, cam: Camera, px: np.ndarray, py: np.ndarray,
     `t_hint` (world units along each ray, inf for none) lets marching start `margin`
     before it instead of at the bounding box, unless that point is already inside
     the shape (the hint was too late), when the ray starts at the box as usual."""
-    px, py = np.ravel(px).astype(np.float64), np.ravel(py).astype(np.float64)
+    px = np.ascontiguousarray(np.ravel(px), np.float64)
+    py = np.ascontiguousarray(np.ravel(py), np.float64)
     n = px.size
-    o, d = _rays(cam, px, py)
-    inv_rot = cam.rot.T
-    ou = (o @ inv_rot.T) / cam.scale
-    du = (d @ inv_rot.T) / cam.scale
-    # Bounding box slab test, in unit space.
-    half = np.asarray(shape.half, np.float64) * 1.001 + 1e-6
-    with np.errstate(divide="ignore", invalid="ignore"):
-        inv = 1.0 / du
-        t0 = (-half - ou) * inv
-        t1 = (half - ou) * inv
-    t0 = np.where(np.isnan(t0), -np.inf, t0)
-    t1 = np.where(np.isnan(t1), np.inf, t1)
-    tmin = np.minimum(t0, t1).max(axis=1)
-    tmax = np.maximum(t0, t1).min(axis=1)
-    if cam.dist is not None:
-        tmin = np.maximum(tmin, 0.0)
-    idx = np.flatnonzero(tmax > tmin)
-
-    t_hit = np.full(n, np.inf)
+    hint = (np.full(n, np.inf) if t_hint is None
+            else np.ascontiguousarray(np.ravel(t_hint), np.float64))
     hit = np.zeros(n, bool)
-    if idx.size:
-        # Re-base each ray at the box so float32 marching keeps its precision.
-        start = tmin[idx]
-        if t_hint is not None:
-            hint = np.ravel(t_hint)[idx] - margin
-            use = np.flatnonzero(np.isfinite(hint) & (hint > start) & (hint < tmax[idx]))
-            if use.size:
-                cand = hint[use]
-                pc = (ou[idx[use]] + cand[:, None] * du[idx[use]]).astype(np.float32)
-                ok = shape.sdf(pc) > 0
-                start[use[ok]] = cand[ok]
-        o2 = (ou[idx] + start[:, None] * du[idx]).astype(np.float32)
-        d2 = du[idx].astype(np.float32)
-        speed = np.linalg.norm(d2, axis=1)
-        tlen = (tmax[idx] - start).astype(np.float32)
-        t = np.zeros(idx.size, np.float32)
-        eps = np.float32(0.25 / (cam.s * cam.scale.max()))  # 1/4 pixel, then refined
-        found, t = _march(shape, o2, d2, speed, tlen, np.arange(idx.size), t, eps, MAX_STEPS)
-        # One Newton step along each ray takes hits from within 1/4 pixel to the surface.
-        # Where it doesn't land close by (rays nearly tangent to the surface, at a
-        # silhouette), marching goes on with a fine tolerance, which tells rays that
-        # only pass close by (misses) from those that cross further on.
-        g = np.flatnonzero(found)
-        if g.size:
-            og, dg, tg = o2[g], d2[g], t[g]
-            dt = eps / speed[g]
-            f0 = shape.sdf(og + tg[:, None] * dg)
-            f1 = shape.sdf(og + (tg + dt)[:, None] * dg)
-            slope = (f1 - f0) / dt
-            with np.errstate(divide="ignore", invalid="ignore"):
-                step = np.where(slope < 0, -f0 / slope, np.inf)
-            tol = eps * 0.04
-            on = np.abs(f0) < tol
-            ok = on | (np.abs(step) <= 16 * dt)
-            tn = tg + np.where(ok & ~on, step, 0).astype(np.float32)
-            chk = np.flatnonzero(ok & ~on)
-            if chk.size:  # the step must land on the surface, not beside a grazing ray
-                ok[chk] = np.abs(shape.sdf(og[chk] + tn[chk, None] * dg[chk])) < tol
-            t[g] = np.where(ok, tn, tg)
-            rest = g[~ok]
-            if rest.size:
-                fine, t_fine = _march(shape, o2, d2, speed, tlen, rest, t, eps * 0.04, MAX_STEPS)
-                found[rest] = fine[rest]
-                t[rest] = t_fine[rest]
-        good = found & (t <= tlen * 1.0001)
-        sel = idx[good]
-        hit[sel] = True
-        t_hit[sel] = start[good] + t[good]
-        p_hit = o2[good] + t[good, None] * d2[good]
-    else:
-        p_hit = np.zeros((0, 3), np.float32)
-
-    nu = _normals(shape, p_hit) if len(p_hit) else p_hit
-    nw = (nu / cam.scale.astype(np.float32)) @ cam.rot.T.astype(np.float32)
-    nw /= np.maximum(np.linalg.norm(nw, axis=1, keepdims=True), 1e-12)
-    view = (-d[hit]).astype(np.float32)
-    return Hits(hit, t_hit, p_hit, nu, nw.astype(np.float32), view)
+    t = np.full(n, np.inf)
+    p = np.empty((n, 3))
+    nu = np.empty((n, 3))
+    nw = np.empty((n, 3))
+    view = np.empty((n, 3))
+    eps = 0.25 / (cam.s * cam.scale.max())  # 1/4 pixel in unit space, then refined
+    _parallel(_trace_range, n, shape.kind, np.asarray(shape.params, np.float64), np.asarray(shape.half, np.float64),
+              np.ascontiguousarray(cam.rot, np.float64), cam.scale, cam.dist is None, float(cam.dist or 0.0),
+              float(cam.cx), float(cam.cy), float(cam.s), px, py, hint, float(margin), float(eps), MAX_STEPS,
+              hit, t, p, nu, nw, view)
+    f32 = np.float32
+    return Hits(hit, t, p[hit].astype(f32), nu[hit].astype(f32), nw[hit].astype(f32), view[hit].astype(f32))
 
 
 def shade(rgba: np.ndarray, n: np.ndarray, view: np.ndarray, sh: Shading) -> np.ndarray:
@@ -383,6 +476,27 @@ def _depth_jumps(t: np.ndarray, hit: np.ndarray, axis: int, floor: float) -> np.
     local = np.fmin(before, after)
     local = np.where(np.isfinite(local), local, 0.0)
     return both & (d > floor + 4 * local)
+
+
+def _screen_rect(shape: Shape, cam: Camera, w: int, h: int) -> tuple[int, int, int, int]:
+    """Canvas pixels (x0, x1, y0, y1) that can show the shape: its bounding box's
+    corners projected, plus a margin; the whole canvas if the box reaches the camera."""
+    corners = np.array(np.meshgrid([-1, 1], [-1, 1], [-1, 1])).reshape(3, -1).T * shape.half * cam.scale
+    P = corners @ cam.rot.T
+    if cam.dist is None:
+        f = np.ones(len(P))
+    else:
+        depth = cam.dist - P[:, 2]
+        if (depth < cam.dist * 1e-3).any():
+            return 0, w, 0, h
+        f = cam.dist / depth
+    sx = cam.cx + P[:, 0] * f * cam.s
+    sy = cam.cy - P[:, 1] * f * cam.s
+    x0 = int(np.clip(np.floor(sx.min()) - 2, 0, w))
+    x1 = int(np.clip(np.ceil(sx.max()) + 2, 0, w))
+    y0 = int(np.clip(np.floor(sy.min()) - 2, 0, h))
+    y1 = int(np.clip(np.ceil(sy.max()) + 2, 0, h))
+    return x0, x1, y0, y1
 
 
 def render(image: np.ndarray, shape: Shape, cam: Camera, mapping: Mapping, sh: Shading,

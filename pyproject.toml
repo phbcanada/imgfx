@@ -19,6 +19,7 @@ dependencies = [
 algos = [
     "scikit-image>=0.22",
     "opencv-contrib-python-headless>=4.8",
+    "numba>=0.61",
 ]
 ml = [
     "torch>=2.2",

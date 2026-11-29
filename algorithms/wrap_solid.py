@@ -60,14 +60,12 @@ class Superquadric:
     larger than the Euclidean one for p, q ≥ 2, so N - 1 never overestimates the
     distance to the surface."""
 
+    kind = raycast.SUPERQUADRIC
     half = np.ones(3)
 
     def __init__(self, p: float, q: float):
         self.p, self.q = p, q
-
-    def sdf(self, pts):
-        rh = raycast.pnorm(pts[:, 0], pts[:, 2], self.p)
-        return raycast.pnorm(rh, pts[:, 1], self.q) - 1
+        self.params = np.array([p, q], np.float64)
 
 
 def _mapping(shape: Superquadric, radii, kind: str, wrap: float):
