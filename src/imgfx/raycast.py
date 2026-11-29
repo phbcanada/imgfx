@@ -28,10 +28,15 @@ its OpenMP runtime aborts the process next to torch's. Pixels on a silhouette or
 where the depth jumps (the inner edge of a torus) are traced again with 4 × 4
 rays and averaged, so outlines are smooth.
 
-The image is looked up through `warp.Pyramid`, with each pixel's footprint taken
-from how far its image position moves to its neighbours (the smaller of the two
-sides, so seams and outlines don't blur their neighbours), so strongly shrunk
-regions near a silhouette average instead of shimmering.
+The image is looked up through `warp.Pyramid` with anisotropic filtering: each
+pixel's footprint is the parallelogram spanned by how far its image position moves
+to the next pixel right and down (`_derivatives`: the shorter step of the two sides,
+so seams and outlines don't stretch their neighbours'). On a slanted surface that
+footprint is long and thin; up to MAX_ANISO lookups are spread along its length,
+each filtered only to its width (`Pyramid.sample_aniso`), so the image stays sharp
+across the slant while strongly shrunk regions still average instead of
+shimmering. (A single lookup filtered to the footprint's length blurred the sides
+of every shape.)
 
 Shading works on premultiplied colour: colour × (ambient + diffuse × Lambert),
 plus white Blinn-Phong specular and a Fresnel-like rim, both × alpha. Specular and
@@ -57,6 +62,7 @@ from scipy.ndimage import minimum_filter
 from imgfx import warp
 
 MAX_STEPS = 160
+MAX_ANISO = 8          # most texture lookups spread along a slanted surface's footprint
 SUBSAMPLES = 4          # anti-aliasing rays per side on outline pixels
 COARSE = 4              # spacing of the coarse pass that gives rays a head start
 _BAND_PIXELS = 1 << 20  # pixels per band of rows
@@ -450,23 +456,35 @@ def _wrap_diff(a: np.ndarray, period: float | None) -> np.ndarray:
     return a
 
 
-def _footprint(X: np.ndarray, Y: np.ndarray, period: float | None) -> np.ndarray:
-    """Per-pixel footprint (source pixels) from a grid of image positions (NaN = miss)."""
+def _derivatives(X: np.ndarray, Y: np.ndarray, period: float | None) -> tuple[np.ndarray, np.ndarray]:
+    """How far each pixel's image position moves one pixel right and one pixel down
+    (two h×w×2 arrays, in source pixels), from a grid of positions (NaN = miss). Each
+    is the shorter of the steps to either side, so seams and outlines don't stretch
+    their neighbours' footprints. A direction with no hit neighbour gets the other
+    one's step turned a quarter (an even footprint); with neither, one pixel."""
 
     def along(axis):
         dx = _wrap_diff(np.diff(X, axis=axis), period)
         dy = np.diff(Y, axis=axis)
-        step = np.hypot(dx, dy)
-        pad = [(0, 0), (0, 0)]
+        vec = np.stack([dx, dy], -1)
+        pad = [(0, 0), (0, 0), (0, 0)]
         pad[axis] = (1, 0)
-        back = np.pad(step, pad, constant_values=np.nan)
+        back = np.pad(vec, pad, constant_values=np.nan)
         pad[axis] = (0, 1)
-        fwd = np.pad(step, pad, constant_values=np.nan)
-        return np.fmin(back, fwd)
+        fwd = np.pad(vec, pad, constant_values=np.nan)
+        lb, lf = np.hypot(*np.moveaxis(back, -1, 0)), np.hypot(*np.moveaxis(fwd, -1, 0))
+        use_f = np.isnan(lb) | (lf < lb)
+        return np.where(use_f[..., None], fwd, back)
 
     with np.errstate(invalid="ignore"):
-        fp = np.fmax(along(0), along(1))
-    return np.where(np.isfinite(fp), fp, 1.0).astype(np.float32)
+        du, dv = along(1), along(0)
+    miss_u, miss_v = np.isnan(du[..., 0]), np.isnan(dv[..., 0])
+    du = np.where((miss_u & ~miss_v)[..., None], np.stack([dv[..., 1], -dv[..., 0]], -1), du)
+    dv = np.where((miss_v & ~miss_u)[..., None], np.stack([-du[..., 1], du[..., 0]], -1), dv)
+    both = (miss_u & miss_v)[..., None]
+    du = np.where(both, np.array([1.0, 0.0], np.float32), du)
+    dv = np.where(both, np.array([0.0, 1.0], np.float32), dv)
+    return du.astype(np.float32), dv.astype(np.float32)
 
 
 def _depth_jumps(t: np.ndarray, hit: np.ndarray, axis: int, floor: float) -> np.ndarray:
@@ -561,8 +579,9 @@ def render(image: np.ndarray, shape: Shape, cam: Camera, mapping: Mapping, sh: S
         X = np.full((bh, rw), np.nan, np.float32)
         Y = np.full((bh, rw), np.nan, np.float32)
         X[hit], Y[hit] = x, y
-        fp = _footprint(X, Y, period)
-        col = pyr.sample(x, y, fp[hit])
+        du, dv = _derivatives(X, Y, period)
+        fp = np.maximum(np.hypot(du[..., 0], du[..., 1]), np.hypot(dv[..., 0], dv[..., 1]))
+        col = pyr.sample_aniso(x, y, du[hit], dv[hit], MAX_ANISO)
         lit = shade(col, hits.n, hits.view, sh)
         band = np.zeros((bh, rw, 4), np.float32)
         band[hit] = lit

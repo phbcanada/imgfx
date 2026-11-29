@@ -57,14 +57,23 @@ def _sample_flat(arr: np.ndarray, x: np.ndarray, y: np.ndarray, edges: str) -> n
     return out.reshape(rows * _FLAT_ROW, *out.shape[2:])[:n]
 
 
+_LEVEL_SCALE = 2 ** -0.5  # a footprint f reads levels with pixels f / √2 wide (see Pyramid)
+
+
 class Pyramid:
-    """An array and successively halved copies of it (`cv2.pyrDown`), for lookups that
-    shrink the source a lot: `sample` blends the two levels whose pixel size brackets
-    each position's footprint, so a lookup minifying 16 × averages instead of picking
-    one pixel in 256 (no shimmering). Levels are built as they are first needed.
+    """An array and successively halved copies of it (each pixel the mean of 2 × 2),
+    for lookups that shrink the source a lot: `sample` blends the two levels whose
+    pixel size brackets each position's footprint, so a lookup minifying 16 ×
+    averages instead of picking one pixel in 256 (no shimmering). Levels are built as
+    they are first needed.
 
     The footprint is the size, in pixels of the original array, that one output pixel
-    covers. Footprints of 1 or less read the original array only, exactly as `sample`."""
+    covers. A footprint f reads levels with pixels about f / √2 wide: the bilinear
+    lookup in a level spreads it a little further, and against supersampled
+    references (photos and a zone plate on ray-cast shapes) this is both the
+    closest and free of moiré, where Gaussian levels (`cv2.pyrDown`) at f were
+    clearly blurrier. Footprints up to √2 read the original array only, exactly as
+    `sample`."""
 
     def __init__(self, arr: np.ndarray, edges: str = "clamp"):
         if edges not in _BORDERS:
@@ -77,13 +86,15 @@ class Pyramid:
             prev = self.levels[-1]
             if min(prev.shape[:2]) < 2:
                 return self.levels[-1]
+            h, w = prev.shape[:2]
+            size = ((w + 1) // 2, (h + 1) // 2)
             if prev.ndim == 3 and prev.shape[2] > _MAX_CHANNELS:
-                parts = [cv2.pyrDown(np.ascontiguousarray(prev[..., c:c + _MAX_CHANNELS]), borderType=_BORDERS[self.edges])
-                         for c in range(0, prev.shape[2], _MAX_CHANNELS)]
+                parts = [cv2.resize(np.ascontiguousarray(prev[..., c:c + _MAX_CHANNELS]), size,
+                                    interpolation=cv2.INTER_AREA) for c in range(0, prev.shape[2], _MAX_CHANNELS)]
                 parts = [p if p.ndim == 3 else p[..., None] for p in parts]
                 down = np.concatenate(parts, axis=2)
             else:
-                down = cv2.pyrDown(prev, borderType=_BORDERS[self.edges])
+                down = cv2.resize(prev, size, interpolation=cv2.INTER_AREA)
                 if prev.ndim == 3 and down.ndim == 2:
                     down = down[..., None]
             self.levels.append(down)
@@ -102,7 +113,7 @@ class Pyramid:
         x = np.ravel(x).astype(np.float32, copy=False)
         y = np.ravel(y).astype(np.float32, copy=False)
         fp = np.broadcast_to(np.asarray(footprint, np.float32), shape).ravel()
-        lev = np.log2(np.maximum(fp, 1.0))
+        lev = np.log2(np.maximum(fp * np.float32(_LEVEL_SCALE), 1.0))
         lo = np.floor(lev).astype(np.int32)
         frac = (lev - lo).astype(np.float32)
         base = self.levels[0]
@@ -118,6 +129,42 @@ class Pyramid:
                 a[blend] = a[blend] * (1 - fb) + b * fb
             out[sel] = a
         return out.reshape(*shape, *base.shape[2:])
+
+    def sample_aniso(self, x: np.ndarray, y: np.ndarray, du: np.ndarray, dv: np.ndarray,
+                     max_aniso: int = 8) -> np.ndarray:
+        """The array at positions (x, y) (1-D, n), each averaged over the
+        parallelogram an output pixel covers: `du` and `dv` (n×2) are how far the
+        position moves, in pixels of the original array, one output pixel right and
+        one down. Where the footprint is stretched (a surface seen at a slant), up to
+        `max_aniso` lookups are spread along its long axis, each filtered only to the
+        width of its short axis, so detail across the stretch stays sharp (as GPUs'
+        anisotropic filtering). An unstretched footprint is one `sample` lookup."""
+        x = np.ravel(x).astype(np.float32, copy=False)
+        y = np.ravel(y).astype(np.float32, copy=False)
+        a, c = du[:, 0].astype(np.float32), du[:, 1].astype(np.float32)
+        b, d = dv[:, 0].astype(np.float32), dv[:, 1].astype(np.float32)
+        # Singular values of the Jacobian [[a, b], [c, d]] and the long axis's direction
+        # (the leading eigenvector of J Jᵀ).
+        p, q, r = a * a + b * b, c * c + d * d, a * c + b * d
+        half = (p + q) / 2
+        root = np.sqrt(np.maximum(((p - q) / 2) ** 2 + r * r, 0))
+        s1 = np.sqrt(half + root)
+        s2 = np.sqrt(np.maximum(half - root, 0))
+        ang = 0.5 * np.arctan2(2 * r, p - q)
+        n = np.clip(np.ceil(s1 / np.maximum(s2, 1e-6) - 1e-3), 1, max_aniso).astype(np.int32)
+        fp = np.maximum(s2, s1 / n)  # each lookup's own footprint
+        ex, ey = np.cos(ang) * s1, np.sin(ang) * s1
+        base = self.levels[0]
+        out = np.zeros((x.size, *base.shape[2:]), np.float32)
+        for k in np.unique(n):
+            sel = np.flatnonzero(n == k)
+            xs, ys, f = x[sel], y[sel], fp[sel]
+            acc = 0
+            for i in range(k):
+                t = (i + 0.5) / k - 0.5
+                acc = acc + self.sample(xs + t * ex[sel], ys + t * ey[sel], f)
+            out[sel] = acc / k
+        return out
 
 
 def sample_filtered(arr: np.ndarray, x: np.ndarray, y: np.ndarray, footprint, edges: str = "clamp") -> np.ndarray:

@@ -68,3 +68,33 @@ def test_sample_filtered_long_flat_lookups_and_channels():
     out = warp.sample_filtered(img, x, np.full_like(x, 10.0), np.full_like(x, 1.0))
     assert out.shape == (70000, 3)
     np.testing.assert_allclose(out[0], img[10, 0], atol=1e-6)
+
+
+def test_anisotropic_lookup_averages_only_along_the_stretch():
+    # Fine stripes that vary along x, and others that vary along y.
+    y, x = np.mgrid[0:256, 0:256].astype(np.float32)
+    across = (np.floor(x / 2) % 2).astype(np.float32)   # varies along x: 2 px stripes
+    down = (np.floor(y / 4) % 2).astype(np.float32)     # varies along y: 4 px stripes
+    pyr_a, pyr_d = warp.Pyramid(across), warp.Pyramid(down)
+    n = 64
+    px = np.full(n, 128.0, np.float32)
+    py = np.arange(n, dtype=np.float32) + 96.5
+    du = np.tile([16.0, 0.0], (n, 1))   # one output pixel right covers 16 px of x
+    dv = np.tile([0.0, 1.0], (n, 1))    # one output pixel down covers 1 px of y
+    # Along the stretch the 2 px stripes average out to grey...
+    np.testing.assert_allclose(pyr_a.sample_aniso(px, py, du, dv), 0.5, atol=0.05)
+    # ...while across it the 4 px stripes stay sharp (an isotropic lookup would grey them too).
+    sharp = pyr_d.sample_aniso(px, py, du, dv)
+    assert sharp.max() > 0.9 and sharp.min() < 0.1
+    assert np.ptp(pyr_d.sample(px, py, 16.0)) < 0.2
+
+
+def test_anisotropic_lookup_with_an_even_footprint_is_a_plain_lookup():
+    rng = np.random.default_rng(3)
+    img = rng.random((40, 50, 3)).astype(np.float32)
+    x, y = rng.uniform(0, 49, 300).astype(np.float32), rng.uniform(0, 39, 300).astype(np.float32)
+    ang = rng.uniform(0, np.pi, 300)
+    du = np.stack([np.cos(ang), np.sin(ang)], -1)        # a turned unit square
+    dv = np.stack([-np.sin(ang), np.cos(ang)], -1)
+    np.testing.assert_allclose(warp.Pyramid(img).sample_aniso(x, y, du, dv), warp.sample_filtered(img, x, y, 1.0),
+                               atol=1e-5)
