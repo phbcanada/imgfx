@@ -79,6 +79,16 @@ def test_squareness_one_gives_a_box(algs):
     assert a.sum() == pytest.approx(60.6 ** 2, rel=0.02)
 
 
+def test_top_mapping_faces_the_viewer_upright_when_pitched_over(algs):
+    h, w = 120, 160
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+    img = np.stack([x / w, y / h, np.zeros_like(x)], -1)
+    out = evaluate(algs["wrap_solid"], [img], dict(FLAT, size=0.8, mapping="top", pitch=90.0, radius_y=0.2,
+                                                   square_around=1.0), 1.0)
+    assert out[60, 80, 0] == pytest.approx(0.5, abs=0.02) and out[60, 80, 1] == pytest.approx(0.5, abs=0.02)
+    assert out[30, 80, 1] < 0.4 and out[60, 120, 0] > 0.6  # image top at the top, right at the right
+
+
 def test_input_alpha_is_carried(algs):
     img = np.zeros((100, 100, 4), np.float32)
     img[..., 3] = 0.5
@@ -154,7 +164,7 @@ def test_size_is_relative_to_the_short_side(algs):
 
 def test_mappings_and_empty_shape(algs):
     img = smooth_image(64, 64)
-    for m in ("around", "faces", "front"):
+    for m in ("around", "faces", "front", "top"):
         out = evaluate(algs["wrap_solid"], [img], dict(mapping=m, square_around=1.0, square_vertical=1.0, yaw=30.0), 1.0)
         assert np.isfinite(out).all() and out[..., 3].max() == 1
     for m in ("around", "side + caps", "front"):

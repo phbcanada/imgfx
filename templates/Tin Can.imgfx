@@ -1,0 +1,170 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Tin Can",
+ "description": "The photo as the label round a glossy can (and laid on its lid), standing on grey with a soft shadow (Wrap Revolved, side + caps).",
+ "category": "3D Objects",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "wraps round the can: wide images work best"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "wrap_revolved",
+   "name": "Wrap Revolved",
+   "values": {
+    "bottom_radius": 0.55,
+    "top_radius": 0.55,
+    "height": 1.5,
+    "ring_radius": 0.0,
+    "fillet": 0.08,
+    "depth_scale": 1.0,
+    "mapping": "side + caps",
+    "wrap": 360.0,
+    "repeats_u": 1,
+    "repeats_v": 1,
+    "edges": "clamp",
+    "center_x": 0.5,
+    "center_y": 0.47,
+    "size": 0.62,
+    "yaw": 0.0,
+    "pitch": 18.0,
+    "roll": 0.0,
+    "fov": 30.0,
+    "light_azimuth": 135.0,
+    "light_elevation": 40.0,
+    "ambient": 0.25,
+    "diffuse": 0.75,
+    "specular": 0.6,
+    "shininess": 60.0,
+    "rim": 0.15
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     0.16,
+     0.16,
+     0.17
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "wrap_solid",
+   "name": "Wrap Solid",
+   "values": {
+    "radius_x": 0.56,
+    "radius_y": 0.123,
+    "radius_z": 1.0,
+    "square_around": 0.0,
+    "square_vertical": 0.0,
+    "mapping": "around",
+    "wrap": 360.0,
+    "repeats_u": 1,
+    "repeats_v": 1,
+    "edges": "clamp",
+    "center_x": 0.499,
+    "center_y": 0.705,
+    "size": 0.62,
+    "yaw": 0.0,
+    "pitch": 0.0,
+    "roll": 0.0,
+    "fov": 0.0,
+    "light_azimuth": 135.0,
+    "light_elevation": 40.0,
+    "ambient": 1.0,
+    "diffuse": 0.0,
+    "specular": 0.0,
+    "shininess": 40.0,
+    "rim": 0.0
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "mask_shape",
+   "name": "Mask Shape",
+   "values": {
+    "low": 0.0,
+    "high": 1.0,
+    "grow": 0.0,
+    "feather": 25.0,
+    "invert": false
+   },
+   "inputs": [
+    4
+   ]
+  },
+  {
+   "id": 6,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 7,
+   "kind": "algorithm",
+   "algorithm": "mask_merge",
+   "name": "Mask Merge",
+   "values": {
+    "opacity": 0.7,
+    "softness": 0.0,
+    "invert": false,
+    "align": "fill"
+   },
+   "inputs": [
+    3,
+    6,
+    5
+   ]
+  },
+  {
+   "id": 8,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    2,
+    7
+   ]
+  }
+ ]
+}

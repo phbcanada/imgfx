@@ -20,6 +20,9 @@ Mapping:
           on the top face (dice, boxes). Seams between faces are sharp.
   front   projected straight through the object from the front, stretched to its
           X and Y radii (it shows mirrored on the back).
+  top     projected straight down through the object from the top, stretched to
+          its X and Z radii, its top towards the back (cushions, coins, lids: a
+          flat shape with Pitch near 90 faces the viewer with the image upright).
 Repeats fit the image that many times across and down (use Edges wrap or mirror).
 
 The result is rgba: the lit shape, transparent around it, with smooth outlines;
@@ -42,7 +45,7 @@ PARAMS = {
     "radius_z":        {"type": "float", "default": 1.0, "min": 0.05, "max": 4.0, "step": 0.01, "label": "Radius Z (depth)"},
     "square_around":   {"type": "float", "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.01, "label": "Squareness around"},
     "square_vertical": {"type": "float", "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.01, "label": "Squareness vertical"},
-    "mapping":         {"type": "enum", "default": "around", "options": ["around", "faces", "front"]},
+    "mapping":         {"type": "enum", "default": "around", "options": ["around", "faces", "front", "top"]},
     **raycast.MAPPING_PARAMS,
     **raycast.VIEW_PARAMS,
     **raycast.SHADING_PARAMS,
@@ -112,6 +115,11 @@ def _mapping(shape: Superquadric, radii, kind: str, wrap: float):
             u[m] = (1 + x[m]) / 2
             v[m] = (1 + sgn[m] * z[m]) / 2
             return np.clip(u, 0, 1), np.clip(v, 0, 1), None
+        return uv
+
+    if kind == "top":
+        def uv(pt, n):
+            return (1 + pt[:, 0]) / 2, (1 + pt[:, 2]) / 2, None
         return uv
 
     def uv(pt, n):

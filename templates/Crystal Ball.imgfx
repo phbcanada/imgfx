@@ -1,0 +1,154 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Crystal Ball",
+ "description": "A glass ball resting on the photo shows the whole scene upside down, squeezed towards its rim like a lens (Wrap Solid, around 180°, rolled over).",
+ "category": "3D Objects",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "a landscape or street scene"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "wrap_solid",
+   "name": "Wrap Solid",
+   "values": {
+    "radius_x": 1.0,
+    "radius_y": 1.0,
+    "radius_z": 1.0,
+    "square_around": 0.0,
+    "square_vertical": 0.0,
+    "mapping": "around",
+    "wrap": 180.0,
+    "repeats_u": 1,
+    "repeats_v": 1,
+    "edges": "clamp",
+    "center_x": 0.5,
+    "center_y": 0.55,
+    "size": 0.5,
+    "yaw": 0.0,
+    "pitch": 0.0,
+    "roll": 180.0,
+    "fov": 0.0,
+    "light_azimuth": 135.0,
+    "light_elevation": 55.0,
+    "ambient": 0.85,
+    "diffuse": 0.25,
+    "specular": 1.5,
+    "shininess": 150.0,
+    "rim": 0.6
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "wrap_solid",
+   "name": "Wrap Solid",
+   "values": {
+    "radius_x": 0.796,
+    "radius_y": 0.175,
+    "radius_z": 1.0,
+    "square_around": 0.0,
+    "square_vertical": 0.0,
+    "mapping": "around",
+    "wrap": 360.0,
+    "repeats_u": 1,
+    "repeats_v": 1,
+    "edges": "clamp",
+    "center_x": 0.499,
+    "center_y": 0.757,
+    "size": 0.5,
+    "yaw": 0.0,
+    "pitch": 0.0,
+    "roll": 0.0,
+    "fov": 0.0,
+    "light_azimuth": 135.0,
+    "light_elevation": 40.0,
+    "ambient": 1.0,
+    "diffuse": 0.0,
+    "specular": 0.0,
+    "shininess": 40.0,
+    "rim": 0.0
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "mask_shape",
+   "name": "Mask Shape",
+   "values": {
+    "low": 0.0,
+    "high": 1.0,
+    "grow": 0.0,
+    "feather": 20.0,
+    "invert": false
+   },
+   "inputs": [
+    3
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 6,
+   "kind": "algorithm",
+   "algorithm": "mask_merge",
+   "name": "Mask Merge",
+   "values": {
+    "opacity": 0.6,
+    "softness": 0.0,
+    "invert": false,
+    "align": "fill"
+   },
+   "inputs": [
+    1,
+    5,
+    4
+   ]
+  },
+  {
+   "id": 7,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    2,
+    6
+   ]
+  }
+ ]
+}

@@ -1,0 +1,87 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Photo Donut",
+ "description": "The photo mirrored four times round a glazed torus and twice round its tube, so it joins without seams (Wrap Revolved: ring, full fillet, even Repeats, mirror).",
+ "category": "3D Objects",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": ""
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "wrap_revolved",
+   "name": "Wrap Revolved",
+   "values": {
+    "bottom_radius": 0.36,
+    "top_radius": 0.36,
+    "height": 0.72,
+    "ring_radius": 0.62,
+    "fillet": 1.0,
+    "depth_scale": 1.0,
+    "mapping": "around",
+    "wrap": 360.0,
+    "repeats_u": 4,
+    "repeats_v": 2,
+    "edges": "mirror",
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "size": 0.62,
+    "yaw": 0.0,
+    "pitch": 55.0,
+    "roll": 0.0,
+    "fov": 30.0,
+    "light_azimuth": 135.0,
+    "light_elevation": 40.0,
+    "ambient": 0.25,
+    "diffuse": 0.75,
+    "specular": 0.7,
+    "shininess": 80.0,
+    "rim": 0.0
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     0.16,
+     0.16,
+     0.17
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    2,
+    3
+   ]
+  }
+ ]
+}

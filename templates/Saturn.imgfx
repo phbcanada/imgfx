@@ -1,0 +1,206 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Saturn",
+ "description": "A ringed planet: fractal noise on a sphere, and gradient bands on a thin washer that passes behind it and in front (Wrap Solid, Wrap Revolved, Composite). No files needed.",
+ "category": "3D Objects",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "algorithm",
+   "algorithm": "noise",
+   "name": "Noise",
+   "values": {
+    "scale": 140.0,
+    "octaves": 6,
+    "roughness": 0.5,
+    "style": "billow",
+    "contrast": 1.0,
+    "seed": 1
+   },
+   "inputs": []
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "wrap_solid",
+   "name": "Wrap Solid",
+   "values": {
+    "radius_x": 1.0,
+    "radius_y": 0.92,
+    "radius_z": 1.0,
+    "square_around": 0.0,
+    "square_vertical": 0.0,
+    "mapping": "around",
+    "wrap": 360.0,
+    "repeats_u": 1,
+    "repeats_v": 1,
+    "edges": "clamp",
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "size": 0.34,
+    "yaw": 0.0,
+    "pitch": 18.0,
+    "roll": -14.0,
+    "fov": 20.0,
+    "light_azimuth": 150.0,
+    "light_elevation": 15.0,
+    "ambient": 0.04,
+    "diffuse": 1.1,
+    "specular": 0.05,
+    "shininess": 40.0,
+    "rim": 0.3
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "gradient",
+   "name": "Gradient",
+   "values": {
+    "shape": "linear",
+    "angle": 90.0,
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "size": 0.07,
+    "repeat": "mirror",
+    "falloff": "smooth",
+    "invert": false
+   },
+   "inputs": []
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "wrap_revolved",
+   "name": "Wrap Revolved",
+   "values": {
+    "bottom_radius": 0.5,
+    "top_radius": 0.5,
+    "height": 0.015,
+    "ring_radius": 1.75,
+    "fillet": 0.0,
+    "depth_scale": 1.0,
+    "mapping": "around",
+    "wrap": 360.0,
+    "repeats_u": 1,
+    "repeats_v": 1,
+    "edges": "clamp",
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "size": 0.34,
+    "yaw": 0.0,
+    "pitch": 18.0,
+    "roll": -14.0,
+    "fov": 20.0,
+    "light_azimuth": 150.0,
+    "light_elevation": 15.0,
+    "ambient": 0.15,
+    "diffuse": 0.9,
+    "specular": 0.0,
+    "shininess": 40.0,
+    "rim": 0.0
+   },
+   "inputs": [
+    3
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "gradient",
+   "name": "Gradient",
+   "values": {
+    "shape": "linear",
+    "angle": -104.0,
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "size": 0.01,
+    "repeat": "clamp",
+    "falloff": "linear",
+    "invert": false
+   },
+   "inputs": []
+  },
+  {
+   "id": 6,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "inside",
+    "align": "fill"
+   },
+   "inputs": [
+    4,
+    5
+   ]
+  },
+  {
+   "id": 7,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    2,
+    4
+   ]
+  },
+  {
+   "id": 8,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    6,
+    7
+   ]
+  },
+  {
+   "id": 9,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 10,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    8,
+    9
+   ]
+  }
+ ]
+}
