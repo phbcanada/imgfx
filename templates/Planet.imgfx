@@ -1,0 +1,93 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 2,
+ "kind": "template",
+ "name": "Planet",
+ "description": "Fractal noise wrapped round a sphere lit from the side, with a rim glow, on black. No files needed.",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "algorithm",
+   "algorithm": "noise",
+   "name": "Noise",
+   "values": {
+    "scale": 180.0,
+    "octaves": 7,
+    "roughness": 0.55,
+    "style": "smooth",
+    "contrast": 1.0,
+    "seed": 1
+   },
+   "inputs": []
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "wrap_solid",
+   "name": "Wrap Solid",
+   "values": {
+    "radius_x": 1.0,
+    "radius_y": 1.0,
+    "radius_z": 1.0,
+    "square_around": 0.0,
+    "square_vertical": 0.0,
+    "mapping": "around",
+    "wrap": 360.0,
+    "repeats_u": 1,
+    "repeats_v": 1,
+    "edges": "clamp",
+    "center_x": 0.5,
+    "center_y": 0.5,
+    "size": 0.7,
+    "yaw": 0.0,
+    "pitch": 5.0,
+    "roll": 0.0,
+    "fov": 30.0,
+    "light_azimuth": 160.0,
+    "light_elevation": 10.0,
+    "ambient": 0.03,
+    "diffuse": 1.1,
+    "specular": 0.05,
+    "shininess": 40.0,
+    "rim": 0.35
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    2,
+    3
+   ]
+  }
+ ]
+}
