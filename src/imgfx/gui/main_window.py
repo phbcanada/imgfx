@@ -471,16 +471,20 @@ class MainWindow(QMainWindow):
     # --- templates ---
 
     def _fill_template_menu(self, menu, action) -> None:
-        """Built-in templates, then the user's; choosing one calls `action(path)`."""
+        """One submenu per template category, built-in templates first and then the
+        user's (after a separator); choosing one calls `action(path)`."""
         menu.clear()
         templates = document.list_templates()
-        builtin = True
-        for t in templates:
-            if builtin and not t.builtin and not menu.isEmpty():
-                menu.addSeparator()
-            builtin = t.builtin
-            act = menu.addAction(t.name, lambda path=t.path: action(path))
-            act.setToolTip(t.description)
+        for category, group in document.template_menu(templates):
+            sub = menu.addMenu(category)
+            sub.setToolTipsVisible(True)
+            builtin = True
+            for t in group:
+                if builtin and not t.builtin and not sub.isEmpty():
+                    sub.addSeparator()
+                builtin = t.builtin
+                act = sub.addAction(t.name, lambda path=t.path: action(path))
+                act.setToolTip(t.description)
         if not templates:
             menu.addAction("No Templates").setEnabled(False)
         menu.addSeparator()
@@ -523,11 +527,14 @@ class MainWindow(QMainWindow):
     def save_as_template(self) -> None:
         if not self.pipeline.stages:
             return
+        categories = [c for c, _ in document.template_menu(document.list_templates()) if c != document.OTHER]
         dialog = TemplateDialog(self.pipeline, self._doc_path.name.removesuffix(document.EXTENSION)
-                                if self._doc_path else "", self)
+                                if self._doc_path else "", self,
+                                categories=list(dict.fromkeys([*document.CATEGORIES, *categories])))
         if not dialog.exec():
             return
-        doc = document.make_template(self.pipeline, dialog.name(), dialog.description(), dialog.slots())
+        doc = document.make_template(self.pipeline, dialog.name(), dialog.description(), dialog.slots(),
+                                     dialog.category())
         target = next((t.path for t in document.list_templates([(document.user_templates_dir(), False)])
                        if t.name == doc.name), None)
         if target is not None and QMessageBox.question(

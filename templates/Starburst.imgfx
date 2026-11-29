@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Starburst",
  "description": "A zoom burst broken into rays of light streaking out of the centre (Radial Field \u2192 Smear).",
+ "category": "Warp",
  "canvas": [
   2000,
   2000

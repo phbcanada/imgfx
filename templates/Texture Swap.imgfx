@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Texture Swap",
  "description": "The photo's light and colour with the fine texture of a second image (Detail Transfer: OKLab lightness detail, edge-aware).",
+ "category": "Combine",
  "canvas": [
   2000,
   2000

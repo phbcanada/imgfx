@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Turing Shadows",
  "description": "Shadows grown into a reaction-diffusion maze, printed on paper with outlines (Range Mask, Reaction-Diffusion confined to it, Line Drawing).",
+ "category": "Paint & Draw",
  "canvas": [
   2000,
   2000

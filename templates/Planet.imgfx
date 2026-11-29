@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Planet",
  "description": "Fractal noise wrapped round a sphere lit from the side, with a rim glow, on black. No files needed.",
+ "category": "3D Objects",
  "canvas": [
   2000,
   2000

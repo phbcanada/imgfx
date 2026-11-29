@@ -132,6 +132,20 @@ def test_a_template_opens_with_empty_slots_that_dropped_images_fill(window, phot
     assert w.pipeline.empty_slots() == [] and len(w.pipeline.stages) == 2 and w.isWindowModified()
 
 
+def test_template_menus_have_a_submenu_per_category(window, photo):
+    w = window()
+    w.add_file(photo)
+    document.save_template(document.make_template(w.pipeline, "Mine", category="3D Objects"))
+    for menu in (w._template_menu, w._append_menu):
+        menu.aboutToShow.emit()
+        subs = {a.text(): a.menu() for a in menu.actions() if a.menu() is not None}
+        assert list(subs)[:2] == ["Paint & Draw", "Warp"]
+        names = [a.text() for a in subs["3D Objects"].actions()]
+        assert names[0] == "Photo Sphere" or "Photo Sphere" in names
+        assert names[-1] == "Mine" and names[-2] == ""  # the user's after a separator
+        assert all(a.toolTip() for a in subs["Warp"].actions())
+
+
 def test_append_template_adds_its_stages_after_the_output(window, photo):
     w = window()
     w.add_file(photo)

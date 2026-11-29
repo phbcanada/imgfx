@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Smoke",
  "description": "The image stirred along curl noise like smoke or ink in water (Noise \u2192 Gradient Field along \u2192 Advect).",
+ "category": "Warp",
  "canvas": [
   2000,
   2000

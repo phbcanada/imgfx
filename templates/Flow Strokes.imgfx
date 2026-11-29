@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Flow Strokes",
  "description": "Painterly strokes that follow the image's edges (Edge Flow → Smear, line integral convolution).",
+ "category": "Paint & Draw",
  "canvas": [
   2000,
   2000

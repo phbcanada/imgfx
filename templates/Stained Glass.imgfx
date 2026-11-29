@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Stained Glass",
  "description": "Flat-coloured superpixels with dark lead lines between them (Segments \u2192 Segment Mean, borders composited as black).",
+ "category": "Tiles & Shards",
  "canvas": [
   2000,
   2000

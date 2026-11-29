@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Kaleidoscope",
  "description": "One wedge of the image copied six times around the centre (Polar Remap with Repeats, there and back).",
+ "category": "Warp",
  "canvas": [
   2000,
   2000

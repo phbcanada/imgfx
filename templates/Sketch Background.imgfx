@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Sketch Background",
  "description": "The subject in colour, the rest of the scene as an ink drawing (Subject Matte, Refine Mask, Line Drawing). Needs the ml extra.",
+ "category": "Paint & Draw",
  "canvas": [
   2000,
   2000

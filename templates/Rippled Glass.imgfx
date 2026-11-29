@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Rippled Glass",
  "description": "The photo seen through hammered glass, with colour fringes (Noise \u2192 Refract).",
+ "category": "Warp",
  "canvas": [
   2000,
   2000

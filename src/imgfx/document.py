@@ -32,6 +32,7 @@ class Document:
     kind: str = "pipeline"
     name: str = ""
     description: str = ""
+    category: str = ""  # templates: the submenu of New from Template it is listed in
     missing_files: list[Path] = field(default_factory=list)  # file stages whose file wasn't found
     render: dict = field(default_factory=dict)  # sidecars: what was rendered, when, with what
 
@@ -46,6 +47,8 @@ def to_json(doc: Document, base_dir: Path | None, algorithms: dict[str, Algorith
         head["name"] = doc.name
     if doc.description:
         head["description"] = doc.description
+    if doc.category:
+        head["category"] = doc.category
     for d in data["stages"]:
         if d["kind"] == "file" and d["path"] is not None:
             absolute = Path(d["path"]).absolute()
@@ -68,8 +71,8 @@ def from_json(data: dict, base_dir: Path | None) -> Document:
             if not Path(d["path"]).exists():
                 missing.append(Path(d["path"]))
     pipeline = Pipeline.from_json(data)
-    return Document(pipeline, kind, str(data.get("name", "")), str(data.get("description", "")), missing,
-                    dict(data.get("render") or {}))
+    return Document(pipeline, kind, str(data.get("name", "")), str(data.get("description", "")),
+                    str(data.get("category", "")).strip(), missing, dict(data.get("render") or {}))
 
 
 def save(path: str | Path, doc: Document, algorithms: dict[str, Algorithm] | None = None) -> None:
@@ -120,6 +123,24 @@ class TemplateInfo:
     name: str
     description: str
     builtin: bool
+    category: str = ""
+
+
+# Template categories, in menu order; others (the user's own) follow alphabetically,
+# then OTHER for templates without one.
+CATEGORIES = ("Paint & Draw", "Warp", "Tiles & Shards", "Pixel Sort", "3D Objects", "Combine", "Patterns")
+OTHER = "Other"
+
+
+def template_menu(templates: list[TemplateInfo]) -> list[tuple[str, list[TemplateInfo]]]:
+    """Templates grouped by category in menu order, each group built-ins first (as
+    `list_templates` orders them) then the user's."""
+    groups: dict[str, list[TemplateInfo]] = {}
+    for t in templates:
+        groups.setdefault(t.category or OTHER, []).append(t)
+    extra = sorted((c for c in groups if c not in CATEGORIES and c != OTHER), key=str.lower)
+    order = [c for c in CATEGORIES if c in groups] + extra + ([OTHER] if OTHER in groups else [])
+    return [(c, sorted(groups[c], key=lambda t: not t.builtin)) for c in order]
 
 
 def builtin_templates_dir() -> Path:
@@ -132,7 +153,7 @@ def user_templates_dir() -> Path:
 
 
 def make_template(pipeline: Pipeline, name: str, description: str = "",
-                  slots: dict[int, tuple[str, str]] | None = None) -> Document:
+                  slots: dict[int, tuple[str, str]] | None = None, category: str = "") -> Document:
     """A template of the pipeline: its file stages become empty slots, named by `slots`
     ({stage id: (slot name, hint)}), else by their current slot name, else Image 1, 2, ..."""
     if not name.strip():
@@ -145,7 +166,7 @@ def make_template(pipeline: Pipeline, name: str, description: str = "",
             n += 1
             slot, hint = slots.get(s.id, (s.slot or f"Image {n}", s.hint))
             t.stages[t.index(s.id)] = dataclasses.replace(s, path=None, slot=slot, hint=hint)
-    return Document(t, "template", name.strip(), description.strip())
+    return Document(t, "template", name.strip(), description.strip(), category.strip())
 
 
 def save_template(doc: Document, directory: Path | None = None,
@@ -176,7 +197,8 @@ def list_templates(directories: list[tuple[Path, bool]] | None = None) -> list[T
             if data.get("kind") != "template":
                 continue
             infos.append(TemplateInfo(path, str(data.get("name") or path.stem),
-                                      str(data.get("description", "")), builtin))
+                                      str(data.get("description", "")), builtin,
+                                      str(data.get("category", "")).strip()))
         found += sorted(infos, key=lambda t: t.name.lower())
     return found
 

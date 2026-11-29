@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Maelstrom",
  "description": "One whirlpool drawing the image into a spiral around the centre (Radial Field \u2192 Advect).",
+ "category": "Warp",
  "canvas": [
   2000,
   2000

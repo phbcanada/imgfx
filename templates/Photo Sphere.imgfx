@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Photo Sphere",
  "description": "The photo wrapped round a lit ball (Wrap Solid), on dark grey.",
+ "category": "3D Objects",
  "canvas": [
   2000,
   2000

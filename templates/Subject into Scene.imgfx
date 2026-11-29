@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Subject into Scene",
  "description": "Cut the subject out of one photo and blend it into another (Subject Matte \u2192 Mask Shape \u2192 Seamless Merge). Needs the ml extra; Subject Matte runs on request (Run).",
+ "category": "Combine",
  "canvas": [
   2000,
   2000

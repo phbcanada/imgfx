@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Neon",
  "description": "The photo's edges in their own colours, glowing on black (Edge Colors, smeared across the edges for the glow, brightened).",
+ "category": "Paint & Draw",
  "canvas": [
   2000,
   2000

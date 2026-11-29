@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Whirlpools",
  "description": "A twirl inside every cell of a Voronoi pattern, like marbled paper (Noise \u2192 Voronoi \u2192 Swirl Field \u2192 Displace).",
+ "category": "Warp",
  "canvas": [
   2000,
   2000

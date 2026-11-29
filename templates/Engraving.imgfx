@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Engraving",
  "description": "Parallel engraved lines that swell in the shadows (soft Contours of a Gradient plus darkness, thresholded), with Line Drawing outlines.",
+ "category": "Paint & Draw",
  "canvas": [
   2000,
   2000

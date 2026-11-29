@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Photo Box",
  "description": "The whole photo on every face of a slightly rounded box (Wrap Solid, faces), on dark grey.",
+ "category": "3D Objects",
  "canvas": [
   2000,
   2000

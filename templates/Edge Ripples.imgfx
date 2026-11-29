@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Edge Ripples",
  "description": "Edges push the picture outward like ripples, strongest close to each contour (Edges \u2192 Distance \u2192 Gradient Field \u2192 Displace).",
+ "category": "Warp",
  "canvas": [
   2000,
   2000

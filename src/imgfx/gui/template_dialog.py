@@ -1,14 +1,15 @@
-"""Save as Template: a name, a description, and a slot name and hint for each file stage."""
+"""Save as Template: a name, a category, a description, and a slot name and hint for each file stage."""
 
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QHBoxLayout, QLineEdit, QPlainTextEdit, QVBoxLayout,
+    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QHBoxLayout, QLineEdit, QPlainTextEdit,
+    QVBoxLayout,
 )
 
 from imgfx.graph import FileStage, Pipeline
 
 
 class TemplateDialog(QDialog):
-    def __init__(self, pipeline: Pipeline, name: str = "", parent=None):
+    def __init__(self, pipeline: Pipeline, name: str = "", parent=None, categories: list[str] = ()):
         super().__init__(parent)
         self.setWindowTitle("Save as Template")
         self.setMinimumWidth(460)
@@ -18,7 +19,13 @@ class TemplateDialog(QDialog):
         self._description.setPlaceholderText("What it does and what kind of image it suits")
         self._description.setFixedHeight(70)
         form = QFormLayout()
+        self._category = QComboBox()
+        self._category.setEditable(True)
+        self._category.addItems(list(categories))
+        self._category.setCurrentText("")
+        self._category.lineEdit().setPlaceholderText("Submenu in New from Template (empty: Other)")
         form.addRow("Name:", self._name)
+        form.addRow("Category:", self._category)
         form.addRow("Description:", self._description)
 
         layout = QVBoxLayout(self)
@@ -49,6 +56,9 @@ class TemplateDialog(QDialog):
 
     def name(self) -> str:
         return self._name.text().strip()
+
+    def category(self) -> str:
+        return self._category.currentText().strip()
 
     def description(self) -> str:
         return self._description.toPlainText().strip()

@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Oil Paint",
  "description": "Broad strokes that follow the forms, with brush texture (Kuwahara; fine noise smeared along Edge Flow, added as Detail Transfer).",
+ "category": "Paint & Draw",
  "canvas": [
   2000,
   2000

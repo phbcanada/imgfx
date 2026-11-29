@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Glass Tiles",
  "description": "The photo seen through bevelled glass tiles (Voronoi cells, their borders as a Distance height field, through Refract with dispersion).",
+ "category": "Tiles & Shards",
  "canvas": [
   2000,
   2000

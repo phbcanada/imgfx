@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Mosaic",
  "description": "Flat tiles that get smaller along the edges, with grout (Voronoi scattered by Edges, Segment Mean, Segment Mask borders).",
+ "category": "Tiles & Shards",
  "canvas": [
   2000,
   2000

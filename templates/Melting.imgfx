@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Melting",
  "description": "Bright areas drip downwards (a downward field from a Gradient, masked by highlights and noise, carried by Advect).",
+ "category": "Warp",
  "canvas": [
   2000,
   2000

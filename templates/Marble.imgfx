@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Marble",
  "description": "Stripes warped along the contours of fractal noise (domain warping). No files needed.",
+ "category": "Patterns",
  "canvas": [
   2000,
   2000

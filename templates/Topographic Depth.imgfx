@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Topographic Depth",
  "description": "Contour lines of the estimated depth drawn over the photo (Depth \u2192 Contours \u2192 Composite). Needs the ml extra.",
+ "category": "Paint & Draw",
  "canvas": [
   2000,
   2000

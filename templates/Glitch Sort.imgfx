@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Glitch Sort",
  "description": "Vertical pixel sorting in the mid-tones, broken up by ridged noise (Range Mask \u00d7 Noise \u2192 Pixel Sort).",
+ "category": "Pixel Sort",
  "canvas": [
   2000,
   2000

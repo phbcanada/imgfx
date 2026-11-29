@@ -125,6 +125,31 @@ def test_list_templates(project, tmp_path):
     assert found_templates[0].description == "first"
 
 
+def test_template_categories_round_trip_and_group_the_menu(project, tmp_path):
+    root, p, found = project
+    builtin, mine = tmp_path / "builtin", tmp_path / "mine"
+    document.save_template(document.make_template(p, "Sphere", category="3D Objects"), builtin)
+    document.save_template(document.make_template(p, "Sketch", category=" Paint & Draw "), builtin)
+    document.save_template(document.make_template(p, "Loose"), builtin)
+    document.save_template(document.make_template(p, "My Ball", category="3D Objects"), mine)
+    document.save_template(document.make_template(p, "Odd", category="Experiments"), mine)
+    assert document.load(builtin / "Sketch.imgfx").category == "Paint & Draw"
+    assert "category" not in json.loads((builtin / "Loose.imgfx").read_text())
+    menu = document.template_menu(document.list_templates([(builtin, True), (mine, False)]))
+    # Known categories in their order, then new ones alphabetically, then Other.
+    assert [(c, [(t.name, t.builtin) for t in g]) for c, g in menu] == [
+        ("Paint & Draw", [("Sketch", True)]),
+        ("3D Objects", [("Sphere", True), ("My Ball", False)]),
+        ("Experiments", [("Odd", False)]),
+        ("Other", [("Loose", True)]),
+    ]
+
+
+def test_every_builtin_template_has_a_known_category():
+    for t in document.list_templates([(document.builtin_templates_dir(), True)]):
+        assert t.category in document.CATEGORIES, t.name
+
+
 def test_user_templates_dir(monkeypatch, tmp_path):
     monkeypatch.delenv("IMGFX_TEMPLATES_DIR", raising=False)
     assert document.user_templates_dir() == document.Path.home() / ".imgfx" / "templates"

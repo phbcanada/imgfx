@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Cartoon",
  "description": "Flat painted colour with ink outlines (Kuwahara, twice, with Line Drawing outlines of the result).",
+ "category": "Paint & Draw",
  "canvas": [
   2000,
   2000

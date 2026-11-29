@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Radial Sort",
  "description": "Pixel sorting along rays out of the centre, in the mid-tones (Polar Remap \u2192 Pixel Sort \u2192 Polar Remap back).",
+ "category": "Pixel Sort",
  "canvas": [
   2000,
   2000

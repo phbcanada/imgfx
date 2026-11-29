@@ -4,6 +4,7 @@
  "kind": "template",
  "name": "Coral Ink",
  "description": "Gray-Scott coral grown from a disc in the centre, inked on paper. No files needed; Reaction-Diffusion runs on request (Run).",
+ "category": "Patterns",
  "canvas": [
   2000,
   2000
