@@ -43,7 +43,17 @@
     "fov": 0.0,
     "light_azimuth": 135.0,
     "light_elevation": 55.0,
+    "light_color": [
+     1.0,
+     1.0,
+     1.0
+    ],
     "ambient": 0.85,
+    "ambient_color": [
+     1.0,
+     1.0,
+     1.0
+    ],
     "diffuse": 0.25,
     "specular": 1.5,
     "shininess": 150.0,
@@ -78,7 +88,17 @@
     "fov": 0.0,
     "light_azimuth": 135.0,
     "light_elevation": 40.0,
+    "light_color": [
+     1.0,
+     1.0,
+     1.0
+    ],
     "ambient": 1.0,
+    "ambient_color": [
+     1.0,
+     1.0,
+     1.0
+    ],
     "diffuse": 0.0,
     "specular": 0.0,
     "shininess": 40.0,

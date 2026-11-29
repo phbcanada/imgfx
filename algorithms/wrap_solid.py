@@ -26,7 +26,8 @@ Mapping:
 Repeats fit the image that many times across and down (use Edges wrap or mirror).
 
 The result is rgba: the lit shape, transparent around it, with smooth outlines;
-put it on a background with Composite. The input's alpha carries over. See
+put it on a background with Composite. The input's alpha carries over. Light colour
+tints the diffuse, specular and rim light, Ambient colour the ambient light. See
 imgfx.raycast for the camera, lighting and resolution independence.
 """
 
@@ -130,10 +131,12 @@ def _mapping(shape: Superquadric, radii, kind: str, wrap: float):
 def run(image, radius_x, radius_y, radius_z, square_around, square_vertical, mapping,
         wrap, repeats_u, repeats_v, edges,
         center_x, center_y, size, yaw, pitch, roll, fov,
-        light_azimuth, light_elevation, ambient, diffuse, specular, shininess, rim, ctx):
+        light_azimuth, light_elevation, light_color, ambient, ambient_color, diffuse, specular, shininess,
+        rim, ctx):
     shape = Superquadric(exponent(square_around), exponent(square_vertical))
     radii = (radius_x, radius_y, radius_z)
     cam = raycast.camera(ctx.width, ctx.height, center_x, center_y, size, yaw, pitch, roll, fov, radii)
-    sh = raycast.shading(light_azimuth, light_elevation, ambient, diffuse, specular, shininess, rim)
+    sh = raycast.shading(light_azimuth, light_elevation, ambient, diffuse, specular, shininess, rim,
+                         light_color, ambient_color)
     return raycast.render(image, shape, cam, _mapping(shape, radii, mapping, wrap), sh,
                           (repeats_u, repeats_v), edges, ctx.width, ctx.height)

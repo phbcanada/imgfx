@@ -28,7 +28,8 @@ Mapping:
 Repeats fit the image that many times across and down (use Edges wrap or mirror).
 
 The result is rgba: the lit shape, transparent around it, with smooth outlines;
-put it on a background with Composite. The input's alpha carries over. See
+put it on a background with Composite. The input's alpha carries over. Light colour
+tints the diffuse, specular and rim light, Ambient colour the ambient light. See
 imgfx.raycast for the camera, lighting and resolution independence.
 
 The rounded profile is an inset trapezoid grown by the fillet radius, whose exact
@@ -179,12 +180,14 @@ def _mapping(shape: Revolved, kind: str, wrap: float, depth: float):
 def run(image, bottom_radius, top_radius, height, ring_radius, fillet, depth_scale, mapping,
         wrap, repeats_u, repeats_v, edges,
         center_x, center_y, size, yaw, pitch, roll, fov,
-        light_azimuth, light_elevation, ambient, diffuse, specular, shininess, rim, ctx):
+        light_azimuth, light_elevation, light_color, ambient, ambient_color, diffuse, specular, shininess,
+        rim, ctx):
     if max(bottom_radius, top_radius) <= 0:
         return np.zeros((ctx.height, ctx.width, 4), np.float32)
     shape = Revolved(bottom_radius, top_radius, height, ring_radius, fillet)
     cam = raycast.camera(ctx.width, ctx.height, center_x, center_y, size, yaw, pitch, roll, fov,
                          (1.0, 1.0, depth_scale))
-    sh = raycast.shading(light_azimuth, light_elevation, ambient, diffuse, specular, shininess, rim)
+    sh = raycast.shading(light_azimuth, light_elevation, ambient, diffuse, specular, shininess, rim,
+                         light_color, ambient_color)
     return raycast.render(image, shape, cam, _mapping(shape, mapping, wrap, depth_scale), sh,
                           (repeats_u, repeats_v), edges, ctx.width, ctx.height)

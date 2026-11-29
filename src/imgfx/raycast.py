@@ -87,7 +87,9 @@ SHADING_PARAMS = {
                         "label": "Light direction (°)"},
     "light_elevation": {"type": "float", "default": 40.0, "min": -90.0, "max": 90.0, "step": 1.0,
                         "label": "Light elevation (°)"},
+    "light_color":   {"type": "color", "default": [1.0, 1.0, 1.0], "label": "Light colour"},
     "ambient":   {"type": "float", "default": 0.25, "min": 0.0, "max": 2.0, "step": 0.01},
+    "ambient_color": {"type": "color", "default": [1.0, 1.0, 1.0], "label": "Ambient colour"},
     "diffuse":   {"type": "float", "default": 0.75, "min": 0.0, "max": 2.0, "step": 0.01},
     "specular":  {"type": "float", "default": 0.2, "min": 0.0, "max": 4.0, "step": 0.01},
     "shininess": {"type": "float", "default": 40.0, "min": 1.0, "max": 500.0, "step": 1.0},
@@ -148,14 +150,19 @@ class Shading:
     specular: float
     shininess: float
     rim: float
+    light_color: tuple = (1.0, 1.0, 1.0)    # linear rgb of the light (diffuse, specular, rim)
+    ambient_color: tuple = (1.0, 1.0, 1.0)  # linear rgb of the ambient light
 
 
-def shading(light_azimuth, light_elevation, ambient, diffuse, specular, shininess, rim) -> Shading:
+def shading(light_azimuth, light_elevation, ambient, diffuse, specular, shininess, rim,
+            light_color=(1.0, 1.0, 1.0), ambient_color=(1.0, 1.0, 1.0)) -> Shading:
     """Light direction: azimuth counter-clockwise on screen from the right, elevation
-    from the screen plane towards the viewer."""
+    from the screen plane towards the viewer. Colours are linear rgb: the light's
+    tints the diffuse, specular and rim terms, the ambient colour the ambient term."""
     az, el = np.radians([light_azimuth, light_elevation])
     light = np.array([np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)])
-    return Shading(light, ambient, diffuse, specular, shininess, rim)
+    return Shading(light, ambient, diffuse, specular, shininess, rim,
+                   tuple(light_color), tuple(ambient_color))
 
 
 # --- compiled distance functions and tracer -----------------------------------
@@ -419,7 +426,9 @@ def shade(rgba: np.ndarray, n: np.ndarray, view: np.ndarray, sh: Shading) -> np.
     lam = np.clip(ndl, 0, None)
     out = np.empty_like(rgba)
     out[:, 3] = rgba[:, 3]
-    light = np.float32(sh.ambient) + np.float32(sh.diffuse) * lam
+    key = np.asarray(sh.light_color, np.float32)
+    amb = np.float32(sh.ambient) * np.asarray(sh.ambient_color, np.float32)
+    light = amb[None, :] + (np.float32(sh.diffuse) * lam)[:, None] * key[None, :]
     extra = np.zeros(len(n), np.float32)
     if sh.specular > 0:
         hv = view + L
@@ -429,7 +438,7 @@ def shade(rgba: np.ndarray, n: np.ndarray, view: np.ndarray, sh: Shading) -> np.
     if sh.rim > 0:
         ndv = np.clip(np.einsum("ij,ij->i", n, view), 0, 1)
         extra += np.float32(sh.rim) * (1 - ndv) ** 4
-    out[:, :3] = rgba[:, :3] * light[:, None] + rgba[:, 3:4] * extra[:, None]
+    out[:, :3] = rgba[:, :3] * light + rgba[:, 3:4] * extra[:, None] * key[None, :]
     return out
 
 

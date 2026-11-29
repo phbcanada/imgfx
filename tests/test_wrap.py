@@ -205,3 +205,21 @@ def test_concurrent_renders_agree(algs):
         outs = list(ex.map(lambda _: evaluate(algs["wrap_solid"], [img], vals, 1.0), range(3)))
     for o in outs:
         np.testing.assert_array_equal(o, ref)
+
+
+def test_light_and_ambient_colours_tint_their_terms(algs):
+    img = np.full((100, 100, 3), 0.5, np.float32)
+    base = dict(fov=0.0, size=0.6, light_elevation=90.0, specular=0.0)  # light from the viewer
+    white = evaluate(algs["wrap_solid"], [img], base, 1.0)[50, 50]
+    # Ambient only: the ambient colour (sRGB [1, 0, 0] is linear red) scales the image.
+    amb = evaluate(algs["wrap_solid"], [img], dict(base, ambient=1.0, diffuse=0.0, ambient_color=[1.0, 0.0, 0.0]),
+                   1.0)[50, 50]
+    assert amb[:3] == pytest.approx([0.5, 0, 0], abs=1e-3)
+    # Diffuse only, blue light: the lit front is blue, with the same brightness as in white light.
+    dif = evaluate(algs["wrap_solid"], [img], dict(base, ambient=0.0, light_color=[0.0, 0.0, 1.0]), 1.0)[50, 50]
+    assert dif[0] == pytest.approx(0, abs=1e-3) and dif[2] == pytest.approx(0.5 * 0.75, abs=1e-2)
+    # The specular highlight takes the light's colour, not the image's.
+    spec = evaluate(algs["wrap_revolved"], [img], dict(base, ambient=0.0, diffuse=0.0, specular=1.0, pitch=0.0,
+                                                       light_color=[0.0, 1.0, 0.0]), 1.0)[50, 50]
+    assert spec[1] > 0.5 and spec[0] == pytest.approx(0, abs=1e-3)
+    assert white[3] == 1
