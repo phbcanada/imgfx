@@ -1,8 +1,10 @@
 """Shared filters: weighted_gaussian, structure_tensor, orientation and the label measures."""
 
 import numpy as np
+import pytest
 
-from imgfx.filters import (label_geometry, label_means, orientation, structure_tensor, threshold_edges,
+from imgfx.color import oklab_to_rgb
+from imgfx.filters import (edge_strength, label_geometry, label_means, orientation, structure_tensor, threshold_edges,
                            weighted_gaussian)
 
 
@@ -53,3 +55,17 @@ def test_label_means_are_weighted_and_empty_ids_are_zero():
     np.testing.assert_allclose(label_means(values, ids), [[0, 0], [2, 0], [0, 0], [6, 3]])
     weight = np.array([[1, 3, 0, 0]], np.float32)
     np.testing.assert_allclose(label_means(values[..., 0], ids, weight), [0, 2.5, 0, 0])
+
+
+@pytest.mark.parametrize("blur", [0.5, 0.8, 1.5, 3.0, 8.0])
+@pytest.mark.parametrize("phase", [0.0, 0.3])
+def test_edge_strength_reads_a_step_as_its_height_at_every_blur(blur, phase):
+    # An area-sampled black-to-white step (as a downsampled edge looks); proxies use small
+    # blurs, full renders large ones, so the reading must not depend on the blur.
+    x = np.arange(200, dtype=np.float32) - 100 - phase
+    row = np.clip(x + 0.5, 0, 1)
+    lab = np.zeros((40, 200, 3), np.float32)
+    lab[..., 0] = row  # OKLab lightness 0 to 1
+    rgb = np.maximum(oklab_to_rgb(lab), 0)
+    peak = edge_strength(rgb, None, blur, 0.1).max() / 0.1
+    assert 0.9 < peak < 1.05

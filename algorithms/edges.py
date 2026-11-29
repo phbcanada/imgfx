@@ -4,7 +4,9 @@ The image's OKLab lightness is blurred by Blur, then the gradient magnitude is t
 A sharp step in lightness of height h, blurred by a Gaussian of sigma s, has a peak
 gradient of h / (sqrt(2 pi) s) per pixel; multiplying by sqrt(2 pi) s turns that back
 into h, so the result means the same at every resolution (sigma is a spatial
-parameter) and a full black-to-white edge reaches 1 at Strength 1.
+parameter) and a full black-to-white edge reaches 1 at Strength 1. The sigma used
+includes the discrete gradient's own smoothing (`imgfx.filters.edge_normaliser`),
+which matters at small blurs, as in proxies of large images.
 
 Threshold removes edges weaker than it (imgfx.filters.threshold_edges): accepted
 edges keep their strength, and the cut-off fades over a narrow band so edges don't

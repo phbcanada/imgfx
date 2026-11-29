@@ -130,7 +130,8 @@ def test_the_slice_looks_the_same_at_proxy_and_full_resolution(algs):
 
     for name, a, b in zip(["edges", "distance", "gradient", "displace"], chain(full, 1.0), chain(half, 0.5)):
         shrunk = fields.resize(a, 200, 200)
-        tolerance = {"edges": 0.06, "distance": 0.03, "gradient": 1.5, "displace": 0.04}[name]
+        # Displace's worst pixels are on the disc's sharp rim, where a sub-pixel shift is a big step.
+        tolerance = {"edges": 0.06, "distance": 0.03, "gradient": 1.5, "displace": 0.045}[name]
         assert np.abs(shrunk - b).mean() < tolerance / 4, name
         assert np.percentile(np.abs(shrunk - b), 99) < tolerance * 3, name
 

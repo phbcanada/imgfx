@@ -26,7 +26,7 @@ offset. For an image the result is multiplied by alpha.
 import numpy as np
 
 from imgfx.color import rgb_to_oklab
-from imgfx.filters import orientation, structure_tensor, threshold_edges, unpremultiply
+from imgfx.filters import edge_normaliser, orientation, structure_tensor, threshold_edges, unpremultiply
 
 NAME = "Edge Flow"
 CATEGORY = "Field"
@@ -55,7 +55,7 @@ def run(image, direction, amount, blur, smooth, strength, threshold, ctx):
     jxx, jxy, jyy = structure_tensor(plane, blur, smooth, alpha)
     angle, coherence, energy = orientation(jxx, jxy, jyy)
     # As in Edges: a blurred step of height h has peak slope h / (sqrt(2 pi) sigma).
-    edge = np.clip(energy * np.float32(np.sqrt(2 * np.pi) * max(blur, 0.5) * strength), 0, 1).astype(np.float32)
+    edge = np.clip(energy * np.float32(edge_normaliser(blur) * strength), 0, 1).astype(np.float32)
     edge = threshold_edges(edge, threshold)
     length = np.float32(amount / 100 * max(ctx.width, ctx.height)) * coherence * edge
     if alpha is not None:
