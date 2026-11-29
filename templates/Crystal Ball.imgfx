@@ -1,6 +1,6 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Crystal Ball",
  "description": "A glass ball resting on the photo shows the whole scene upside down, squeezed towards its rim like a lens (Wrap Solid, around 180°, rolled over).",

@@ -1,6 +1,6 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Flow Strokes",
  "description": "Painterly strokes that follow the image's edges (Edge Flow → Smear, line integral convolution).",

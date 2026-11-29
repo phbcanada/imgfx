@@ -21,6 +21,10 @@ from imgfx.algorithms import Algorithm
 
 log = logging.getLogger(__name__)
 
+# Spatial parameters are measured in pixels of an image this long on its long side; the
+# framework scales them to the actual canvas, so a pipeline looks the same on any image size.
+REFERENCE_LONG_SIDE = 4000
+
 _CHANNELS = {"rgb": 3, "rgba": 4, "scalar": None, "vector": 2, "labels": None}
 
 
@@ -53,8 +57,15 @@ class Context:
         return color.luminance(rgb)
 
 
+def spatial_factor(full_width: int, full_height: int, scale: float) -> float:
+    """What spatial values are multiplied by on a canvas of full_width × full_height
+    evaluated at `scale`: pixels at REFERENCE_LONG_SIDE become pixels at this scale."""
+    return scale * max(full_width, full_height) / REFERENCE_LONG_SIDE
+
+
 def resolve_params(alg: Algorithm, values: dict[str, Any], scale: float) -> dict[str, Any]:
-    """Coerce values (falling back to defaults) and scale spatial parameters."""
+    """Coerce values (falling back to defaults) and multiply spatial parameters by `scale`
+    (see `spatial_factor`)."""
     resolved = {}
     for name, spec in alg.params.items():
         v = spec.coerce(values.get(name, spec.default))
@@ -121,6 +132,7 @@ def evaluate(
     scale: float,
     sources: list[SourceInfo] | None = None,
     canvas: tuple[int, int] | None = None,
+    spatial: float | None = None,
 ) -> np.ndarray:
     """Run `alg` on `inputs` and return a canvas-sized result.
 
@@ -130,6 +142,8 @@ def evaluate(
     unless the algorithm declares ALIGNS = True and lines them up itself.
     With ANALYSIS_SIZE, the inputs are shrunk by one common factor so the canvas fits,
     the algorithm runs at that size, and its result is resized to the canvas.
+    `spatial` multiplies spatial parameters (`spatial_factor`; the stage graph passes it).
+    By default it is `scale`, so spatial values are pixels of the full-resolution array.
     """
     check_inputs(alg, inputs)
     # An rgba image into a scalar input gives its alpha; a scalar into an image input, grey.
@@ -156,7 +170,7 @@ def evaluate(
         view = arr.view()
         view.flags.writeable = False  # inputs may be cached proxies shared with the GUI
         kwargs[name] = view
-    kwargs.update(resolve_params(alg, values, ctx.scale))
+    kwargs.update(resolve_params(alg, values, (scale if spatial is None else spatial) * factor))
     kwargs["ctx"] = ctx
 
     try:

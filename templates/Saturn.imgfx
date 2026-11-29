@@ -1,6 +1,6 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Saturn",
  "description": "A ringed planet: fractal noise on a sphere, and gradient bands on a thin washer that passes behind it and in front (Wrap Solid, Wrap Revolved, Composite). No files needed.",
@@ -17,7 +17,7 @@
    "algorithm": "noise",
    "name": "Noise",
    "values": {
-    "scale": 140.0,
+    "scale": 280.0,
     "octaves": 6,
     "roughness": 0.5,
     "style": "billow",

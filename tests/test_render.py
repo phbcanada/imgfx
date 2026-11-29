@@ -84,7 +84,8 @@ def test_generator_canvas_and_spatial_scale():
     p.set_canvas_size(300, 200)
     p.add_algorithm(found["gen"], found)
     r = render.render_snapshot(p.snapshot(), found)
-    assert r.result.array.shape == (200, 300) and seen == {"scale": 1.0, "size": 10}
+    # Spatial values are pixels at a 4000 px long side: 10 of them on a 300 px canvas.
+    assert r.result.array.shape == (200, 300) and seen == {"scale": 1.0, "size": pytest.approx(0.75)}
 
 
 def test_canvas_file_sets_size_even_when_output_ignores_it(big_photo):

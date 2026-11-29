@@ -1,6 +1,6 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Tin Can",
  "description": "The photo as the label round a glossy can (and laid on its lid), standing on grey with a soft shadow (Wrap Revolved, side + caps).",

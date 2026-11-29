@@ -1,9 +1,9 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Glitch Sort",
- "description": "Vertical pixel sorting in the mid-tones, broken up by ridged noise (Range Mask \u00d7 Noise \u2192 Pixel Sort).",
+ "description": "Vertical pixel sorting in the mid-tones, broken up by ridged noise (Range Mask × Noise → Pixel Sort).",
  "category": "Pixel Sort",
  "canvas": [
   2000,

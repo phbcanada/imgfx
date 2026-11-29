@@ -1,6 +1,6 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Gift Box",
  "description": "One photo on every face of a box standing in front of another (Wrap Solid, faces; two slots).",

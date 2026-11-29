@@ -1,9 +1,9 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Liquid Sort",
- "description": "Pixel sorting that flows with the picture: the mid tones are sorted along streamlines of the image's own edges (Edge Flow \u2192 Flow Sort through a Range Mask).",
+ "description": "Pixel sorting that flows with the picture: the mid tones are sorted along streamlines of the image's own edges (Edge Flow → Flow Sort through a Range Mask).",
  "category": "Pixel Sort",
  "canvas": [
   2000,

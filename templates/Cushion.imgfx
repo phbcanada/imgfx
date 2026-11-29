@@ -1,6 +1,6 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Cushion",
  "description": "The photo printed on a plump cushion, seen from slightly above (Wrap Solid: square around, round edges, top mapping).",

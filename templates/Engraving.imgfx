@@ -1,6 +1,6 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Engraving",
  "description": "Parallel engraved lines that swell in the shadows (soft Contours of a Gradient plus darkness, thresholded), with Line Drawing outlines.",

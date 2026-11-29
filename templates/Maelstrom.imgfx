@@ -1,9 +1,9 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Maelstrom",
- "description": "One whirlpool drawing the image into a spiral around the centre (Radial Field \u2192 Advect).",
+ "description": "One whirlpool drawing the image into a spiral around the centre (Radial Field → Advect).",
  "category": "Warp",
  "canvas": [
   2000,

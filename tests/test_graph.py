@@ -247,10 +247,10 @@ def test_json_rejects_bad_order():
         Pipeline.from_json(data)
 
 
-def test_json_version_2_records_names_hashes_and_slots(photo):
+def test_json_version_3_records_names_hashes_and_slots(photo):
     p, found, _, (f, e, u) = chain(photo)
     data = p.to_json(found)
-    assert data["format"] == "imgfx-pipeline" and data["version"] == 2
+    assert data["format"] == "imgfx-pipeline" and data["version"] == 3
     assert data["stages"][1]["name"] == "Edges" and data["stages"][1]["hash"] == "edges"
     q = Pipeline.loads(Pipeline.from_json(data).dumps())  # ids, values and wiring survive
     assert q.stages == Pipeline.from_json(data).stages
@@ -264,7 +264,7 @@ def test_json_versions_and_formats():
     stages = [{"id": 1, "kind": "file", "path": "x.png"}]
     assert Pipeline.from_json({"version": 1, "output": 1, "stages": stages}).output == 1  # an old autosave
     with pytest.raises(PipelineError, match="newer"):
-        Pipeline.from_json({"format": "imgfx-pipeline", "version": 3, "stages": stages})
+        Pipeline.from_json({"format": "imgfx-pipeline", "version": 4, "stages": stages})
     with pytest.raises(PipelineError, match="not an imgfx pipeline"):
         Pipeline.from_json({"format": "something-else", "version": 2, "stages": stages})
     with pytest.raises(PipelineError, match="same id"):

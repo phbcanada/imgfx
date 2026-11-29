@@ -1,6 +1,6 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Cartoon",
  "description": "Flat painted colour with ink outlines (Kuwahara, twice, with Line Drawing outlines of the result).",

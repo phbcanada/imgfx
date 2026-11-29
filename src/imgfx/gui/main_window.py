@@ -397,12 +397,14 @@ class MainWindow(QMainWindow):
             return
         path = Path(path).absolute()
         try:
-            doc = document.load(path)
+            doc = document.load(path, self.algorithms)
         except (OSError, PipelineError) as e:
             QMessageBox.warning(self, "Open", f"Could not open {path.name}:\n{e}")
             self._forget_recent(path)
             return
         self._remember_folder("pipelines", path)
+        for note in doc.notes:
+            log.info(note)
         if doc.kind == "template":
             self._apply_template(doc)
             return
@@ -507,14 +509,14 @@ class MainWindow(QMainWindow):
     def append_template(self, path: str | Path) -> None:
         """Add a template's stages to the end of the pipeline, fed by the output stage."""
         try:
-            doc = document.load(path)
+            doc = document.load(path, self.algorithms)
             if doc.kind != "template":
                 raise PipelineError(f"{Path(path).name} is not a template")
             added = document.append_template(self.pipeline, doc, self.algorithms)
         except (OSError, PipelineError) as e:
             QMessageBox.warning(self, "Append Template", f"Could not append the template:\n{e}")
             return
-        for note in self.pipeline.update_algorithms(self.algorithms):
+        for note in doc.notes + self.pipeline.update_algorithms(self.algorithms):
             log.warning(note)
         self.pipeline.positions.update(layout.place_block(self.pipeline, added))
         log.info("Appended template %r (%d stage(s))", doc.name, len(added))

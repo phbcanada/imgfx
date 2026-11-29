@@ -1,9 +1,9 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Stained Glass",
- "description": "Flat-coloured superpixels with dark lead lines between them (Segments \u2192 Segment Mean, borders composited as black).",
+ "description": "Flat-coloured superpixels with dark lead lines between them (Segments → Segment Mean, borders composited as black).",
  "category": "Tiles & Shards",
  "canvas": [
   2000,

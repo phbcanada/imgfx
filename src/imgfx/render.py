@@ -329,7 +329,7 @@ def render_job(job: RenderJob, algorithms: dict[str, Algorithm] | None = None,
     t0 = time.perf_counter()
     check_outputs(job.output, job.extra)
     algorithms = load_algorithms(job.algorithms_dir) if algorithms is None else algorithms
-    doc = document.from_json(job.pipeline, None)
+    doc = document.from_json(job.pipeline, None, algorithms)
     warnings = list(job.warnings)
     for d in job.pipeline.get("stages", []):
         alg = algorithms.get(d.get("algorithm", ""))
@@ -440,8 +440,10 @@ def cli(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
-        doc = document.load(args.pipeline)
         algorithms = load_algorithms()
+        doc = document.load(args.pipeline, algorithms)
+        for note in doc.notes:
+            log.info("%s", note)
         job = RenderJob.make(doc.pipeline, algorithms, args.output, args.also, not args.float)
         done = render_job(job, algorithms, progress=lambda d, t, label: print(f"[{d}/{t}] {label}", file=sys.stderr))
     except (StageError, PipelineError, io.ImageSaveError, OSError, ValueError) as e:

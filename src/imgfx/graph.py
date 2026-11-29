@@ -29,7 +29,7 @@ import numpy as np
 
 from imgfx import fields
 from imgfx.algorithms import Algorithm
-from imgfx.pipeline import AlgorithmError, SourceInfo, evaluate
+from imgfx.pipeline import AlgorithmError, SourceInfo, evaluate, spatial_factor
 from imgfx.proxy import DEFAULT_MAX_LONG_SIDE, get_proxy
 
 log = logging.getLogger(__name__)
@@ -37,7 +37,9 @@ log = logging.getLogger(__name__)
 # The pipeline document (see CLAUDE.md, "Pipeline files"): the same JSON is autosaved,
 # written to .imgfx files, used for templates and, later, render sidecars.
 PIPELINE_FORMAT = "imgfx-pipeline"
-PIPELINE_VERSION = 2  # 1: autosaves before pipeline files (no "format", no slots)
+PIPELINE_VERSION = 3  # 1: autosaves before pipeline files (no "format", no slots)
+# 2: spatial values in pixels of the canvas file; 3: in pixels at REFERENCE_LONG_SIDE
+# (imgfx.document converts version 2 on load)
 # Algorithms renamed since pipelines were saved: old id -> (new id, old input index per new input).
 _RENAMED = {
     "over": ("composite", (1, 0)),  # Over(background, foreground) became Composite(foreground, background)
@@ -799,7 +801,8 @@ def run_stage(stage: AlgoStage, alg: Algorithm, inputs: list[StageResult], canva
     sources = [SourceInfo(referred=r.referred) for r in inputs]
     try:
         array = evaluate(alg, [r.array for r in inputs], stage.values, canvas.scale, sources,
-                         (canvas.width, canvas.height))
+                         (canvas.width, canvas.height),
+                         spatial_factor(canvas.full_width, canvas.full_height, canvas.scale))
     except AlgorithmError as e:
         raise StageError(stage.id, str(e), e.details) from e
     return StageResult(array, inputs[0].referred if inputs else "unknown")

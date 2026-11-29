@@ -8,7 +8,7 @@ from imgfx import document
 from imgfx.document import Document
 from imgfx.graph import FileStage, Pipeline, PipelineError
 
-from tests.test_graph import algos
+from tests.test_graph import algos, make_alg
 
 
 @pytest.fixture
@@ -31,7 +31,7 @@ def test_round_trip(project):
     path = root / "pipelines" / "a.imgfx"
     document.save(path, Document(p, name="Mine", description="test"), found)
     data = json.loads(path.read_text())
-    assert data["kind"] == "pipeline" and data["format"] == "imgfx-pipeline" and data["version"] == 2
+    assert data["kind"] == "pipeline" and data["format"] == "imgfx-pipeline" and data["version"] == 3
     assert data["stages"][0]["path"] == "../images/photo.png"
     assert data["stages"][0]["abs_path"] == str(root / "images" / "photo.png")
     doc = document.load(path)
@@ -155,3 +155,53 @@ def test_user_templates_dir(monkeypatch, tmp_path):
     assert document.user_templates_dir() == document.Path.home() / ".imgfx" / "templates"
     monkeypatch.setenv("IMGFX_TEMPLATES_DIR", str(tmp_path))
     assert document.user_templates_dir() == tmp_path
+
+
+def _sized():
+    """blur: a spatial float on an image; dots: a spatial int range generator."""
+    return {
+        "blur": make_alg("blur", lambda image, radius, ctx: image, ["image"], ["image"],
+                         params={"radius": {"type": "float", "default": 2.0, "min": 0, "max": 50, "spatial": True},
+                                 "gain": {"type": "float", "default": 1.0, "min": 0, "max": 10}}),
+        "dots": make_alg("dots", lambda size, ctx: None, output="scalar",
+                         params={"size": {"type": "range", "default": [1, 2], "min": 0, "max": 1000,
+                                          "spatial": True}}),
+    }
+
+
+def _v2(stages, canvas=(2000, 2000)):
+    return {"format": "imgfx-pipeline", "version": 2, "kind": "pipeline", "canvas": list(canvas),
+            "output": None, "stages": stages}
+
+
+def test_version_2_sizes_are_converted_from_the_canvas_file(tmp_path, write_img):
+    found = _sized()
+    photo = write_img(tmp_path / "photo.png", np.zeros((600, 800, 3), np.uint8))  # long side 800: × 5
+    data = _v2([{"id": 1, "kind": "file", "path": str(photo)},
+                {"id": 2, "kind": "algorithm", "algorithm": "blur", "values": {"radius": 3.0, "gain": 2.0},
+                 "inputs": [1]},
+                {"id": 3, "kind": "algorithm", "algorithm": "blur", "values": {"radius": 20.0}, "inputs": [2]}])
+    doc = document.from_json(data, tmp_path, found)
+    assert doc.pipeline.stage(2).values == {"radius": 15.0, "gain": 2.0}  # gain isn't spatial
+    assert doc.pipeline.stage(3).values == {"radius": 50.0}  # 100 clamped to the maximum
+    assert any("800 px canvas" in n for n in doc.notes) and any("clamped" in n for n in doc.notes)
+    # Saved again it is version 3 and loads unchanged.
+    again = document.from_json(document.to_json(doc, tmp_path, found), tmp_path, found)
+    assert again.pipeline.stages == doc.pipeline.stages and again.notes == []
+
+
+def test_version_2_without_files_uses_the_canvas_size(tmp_path):
+    data = _v2([{"id": 1, "kind": "algorithm", "algorithm": "dots", "values": {"size": [10, 30]}, "inputs": []}])
+    doc = document.from_json(data, tmp_path, _sized())
+    assert doc.pipeline.stage(1).values == {"size": (20.0, 60.0)}
+
+
+def test_version_2_templates_and_missing_files_keep_their_sizes(tmp_path):
+    stages = [{"id": 1, "kind": "file", "path": None, "slot": "Photo"},
+              {"id": 2, "kind": "algorithm", "algorithm": "blur", "values": {"radius": 3.0}, "inputs": [1]}]
+    template = document.from_json({**_v2(stages), "kind": "template", "name": "T"}, tmp_path, _sized())
+    assert template.pipeline.stage(2).values == {"radius": 3.0} and template.notes == []
+    stages[0] = {"id": 1, "kind": "file", "path": str(tmp_path / "gone.png")}
+    doc = document.from_json(_v2(stages), tmp_path, _sized())
+    assert doc.pipeline.stage(2).values == {"radius": 3.0}
+    assert doc.notes and "not converted" in doc.notes[0]

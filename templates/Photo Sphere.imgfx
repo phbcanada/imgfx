@@ -1,6 +1,6 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Photo Sphere",
  "description": "The photo wrapped round a lit ball (Wrap Solid), on dark grey.",

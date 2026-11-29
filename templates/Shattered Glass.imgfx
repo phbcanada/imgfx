@@ -1,9 +1,9 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Shattered Glass",
- "description": "The photo as a pane struck at one point: Voronoi shards, densest at the impact, each knocked outward and turned a little (Gradient \u2192 Voronoi \u2192 Segment Field \u2192 Displace), with dark cracks.",
+ "description": "The photo as a pane struck at one point: Voronoi shards, densest at the impact, each knocked outward and turned a little (Gradient → Voronoi → Segment Field → Displace), with dark cracks.",
  "category": "Tiles & Shards",
  "canvas": [
   2000,

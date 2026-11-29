@@ -9,7 +9,7 @@ fills the mask only; otherwise it spreads from the mask over the whole canvas. T
 result is V, scaled so its typical maximum is 1.
 
 The simulation runs on its own grid, whose cell size is set by Size (the pattern's
-period, in full-resolution pixels) and the full canvas size, never by the preview
+period, a spatial size) and the canvas size, never by the preview
 scale, so a proxy and the full render run exactly the same simulation and differ
 only in the final resize. The grid is capped at MAX_GRID cells on its long side
 (Size is raised to fit, with a warning). Slow, so it runs on request (LIVE = False).
@@ -32,7 +32,8 @@ OUTPUT = "scalar"
 LIVE = False
 PARAMS = {
     "pattern":    {"type": "enum", "default": "coral", "options": ["spots", "stripes", "maze", "coral", "holes", "worms"]},
-    "size":       {"type": "float", "default": 40.0, "min": 2.0, "max": 2000.0, "step": 1.0, "label": "Size (px)"},
+    "size":       {"type": "float", "default": 40.0, "min": 2.0, "max": 2000.0, "step": 1.0, "spatial": True,
+                   "label": "Size (px)"},
     "iterations": {"type": "int", "default": 4000, "min": 100, "max": 50000, "step": 100},
     "confine":    {"type": "bool", "default": False},
     "seed":       {"type": "seed", "default": 1},
@@ -56,12 +57,12 @@ MAX_GRID = 1200
 
 def run(mask, pattern, size, iterations, confine, seed, ctx):
     h, w = mask.shape
-    full_w, full_h = w / ctx.scale, h / ctx.scale
-    cell = size / _PERIOD  # full-resolution pixels per grid cell
-    if max(full_w, full_h) / cell > MAX_GRID:
-        cell = max(full_w, full_h) / MAX_GRID
-        log.warning("Reaction-Diffusion: Size raised to %.0f px to keep the grid at %d cells", cell * _PERIOD, MAX_GRID)
-    gw, gh = max(8, round(full_w / cell)), max(8, round(full_h / cell))
+    # Size is spatial (pixels at this scale), so the grid is the same at every scale.
+    cell = size / _PERIOD  # pixels per grid cell
+    if max(w, h) / cell > MAX_GRID:
+        cell = max(w, h) / MAX_GRID
+        log.warning("Reaction-Diffusion: Size raised to keep the grid at %d cells", MAX_GRID)
+    gw, gh = max(8, round(w / cell)), max(8, round(h / cell))
 
     m = fields.resize(np.ascontiguousarray(mask, np.float32), gw, gh)
     inside = (m >= 0.5).astype(np.float32)

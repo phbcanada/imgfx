@@ -1,6 +1,6 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Marble",
  "description": "Stripes warped along the contours of fractal noise (domain warping). No files needed.",
@@ -63,7 +63,7 @@
    "algorithm": "noise",
    "name": "Noise",
    "values": {
-    "scale": 700.0,
+    "scale": 1400.0,
     "octaves": 3,
     "roughness": 0.5,
     "style": "smooth",
@@ -80,7 +80,7 @@
    "values": {
     "amount": 7.5,
     "direction": "along",
-    "smooth": 8.0
+    "smooth": 16.0
    },
    "inputs": [
     4

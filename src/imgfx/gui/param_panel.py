@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from imgfx.algorithms import SEED_MAX, Algorithm, ParamSpec
+from imgfx.pipeline import REFERENCE_LONG_SIDE
 from imgfx.gui import wheel
 
 # Slider resolution for floats without a step.
@@ -368,6 +369,7 @@ class ParamPanel(QWidget):
             editor.set_value(values.get(name, default))
             editor.changed.connect(lambda v, n=name: self.value_changed.emit(n, v))
             if spec.spatial:
-                editor.setToolTip("Measured in full-resolution pixels")
+                editor.setToolTip(f"Pixels on an image {REFERENCE_LONG_SIDE} px on its long side; "
+                                  "scaled to the actual image, so it looks the same at any size")
             self._layout.addWidget(editor)
             self._editors[name] = editor

@@ -1,6 +1,6 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Echoes",
  "description": "Lines that echo the photo's edges outwards like ripples on a map (Edges, Distance, Contours), drawn over the photo.",

@@ -1,6 +1,6 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Coral Ink",
  "description": "Gray-Scott coral grown from a disc in the centre, inked on paper. No files needed; Reaction-Diffusion runs on request (Run).",
@@ -50,7 +50,7 @@
    "name": "Reaction-Diffusion",
    "values": {
     "pattern": "coral",
-    "size": 30.0,
+    "size": 60.0,
     "iterations": 6000,
     "confine": false,
     "seed": 1

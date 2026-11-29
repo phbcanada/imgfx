@@ -1,6 +1,6 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Photo Donut",
  "description": "The photo mirrored four times round a glazed torus and twice round its tube, so it joins without seams (Wrap Revolved: ring, full fillet, even Repeats, mirror).",

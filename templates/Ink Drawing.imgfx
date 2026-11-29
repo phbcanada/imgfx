@@ -1,6 +1,6 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Ink Drawing",
  "description": "Coherent ink lines along the photo's edges on warm paper (Line Drawing over a Constant; change the ink colour in Line Drawing).",

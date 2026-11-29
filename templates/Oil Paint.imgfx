@@ -1,6 +1,6 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Oil Paint",
  "description": "Broad strokes that follow the forms, with brush texture (Kuwahara; fine noise smeared along Edge Flow, added as Detail Transfer).",

@@ -17,8 +17,10 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from imgfx import io
 from imgfx.algorithms import Algorithm
-from imgfx.graph import FileStage, Pipeline, PipelineError
+from imgfx.graph import AlgoStage, FileStage, Pipeline, PipelineError
+from imgfx.pipeline import REFERENCE_LONG_SIDE
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +37,7 @@ class Document:
     category: str = ""  # templates: the submenu of New from Template it is listed in
     missing_files: list[Path] = field(default_factory=list)  # file stages whose file wasn't found
     render: dict = field(default_factory=dict)  # sidecars: what was rendered, when, with what
+    notes: list[str] = field(default_factory=list)  # what loading changed (sizes converted, ...)
 
 
 def to_json(doc: Document, base_dir: Path | None, algorithms: dict[str, Algorithm] | None = None) -> dict:
@@ -58,8 +61,9 @@ def to_json(doc: Document, base_dir: Path | None, algorithms: dict[str, Algorith
     return {**head, **data, **tail}
 
 
-def from_json(data: dict, base_dir: Path | None) -> Document:
-    """A document from JSON; relative paths are resolved against `base_dir`."""
+def from_json(data: dict, base_dir: Path | None, algorithms: dict[str, Algorithm] | None = None) -> Document:
+    """A document from JSON; relative paths are resolved against `base_dir`. A version 2
+    (or 1) document's spatial values are converted with `algorithms` (see `convert_sizes`)."""
     kind = data.get("kind", "pipeline")
     if kind not in KINDS:
         raise PipelineError(f"unknown document kind {kind!r}")
@@ -71,8 +75,71 @@ def from_json(data: dict, base_dir: Path | None) -> Document:
             if not Path(d["path"]).exists():
                 missing.append(Path(d["path"]))
     pipeline = Pipeline.from_json(data)
+    notes = convert_sizes(pipeline, kind, algorithms) if data.get("version", 0) < 3 else []
     return Document(pipeline, kind, str(data.get("name", "")), str(data.get("description", "")),
-                    str(data.get("category", "")).strip(), missing, dict(data.get("render") or {}))
+                    str(data.get("category", "")).strip(), missing, dict(data.get("render") or {}), notes)
+
+
+def convert_sizes(pipeline: Pipeline, kind: str, algorithms: dict[str, Algorithm] | None) -> list[str]:
+    """Convert a version 2 pipeline's spatial values (pixels of its canvas file at full
+    size) to version 3 (pixels at REFERENCE_LONG_SIDE), in place, so it looks as before.
+    The canvas long side comes from the canvas file's header, or the canvas size when
+    there are no files. Templates with file slots were tuned for photos of about the
+    reference size and are left as they are. Returns notes on what was done."""
+    files = [s for s in pipeline.stages if isinstance(s, FileStage)]
+    if not files:
+        long_side = max(pipeline.canvas_size)
+    else:
+        canvas = pipeline.stage(pipeline.canvas_id) if pipeline.canvas_id is not None else files[0]
+        if canvas.path is None:
+            if kind != "template":
+                return ["Sizes not converted to the 4000 px reference: the canvas file is not set"]
+            return []
+        try:
+            long_side = io.image_long_side(canvas.path)
+        except (io.ImageLoadError, OSError) as e:
+            return [f"Sizes not converted to the {REFERENCE_LONG_SIDE} px reference "
+                    f"(canvas file unreadable: {e}); check Blur, Size and other px values"]
+    factor = REFERENCE_LONG_SIDE / long_side
+    if abs(factor - 1) < 1e-6:
+        return []
+    notes = []
+    for i, s in enumerate(pipeline.stages):
+        if not isinstance(s, AlgoStage):
+            continue
+        alg = (algorithms or {}).get(s.algorithm)
+        where = f"Stage {i + 1} · {alg.name if alg else s.name or s.algorithm}"
+        if alg is None:
+            notes.append(f"{where}: algorithm not loaded, its px values were not converted")
+            continue
+        values = dict(s.values)
+        for name, spec in alg.params.items():
+            if not spec.spatial or name not in values:
+                continue
+            old = values[name]
+            try:
+                scaled = [v * factor for v in old] if spec.type == "range" else old * factor
+                if spec.type == "int":
+                    scaled = round(scaled)
+                values[name] = spec.coerce(scaled)
+            except (ValueError, TypeError):
+                continue  # left for update_algorithms to report
+            wanted = list(scaled) if spec.type == "range" else [scaled]
+            got = list(values[name]) if spec.type == "range" else [values[name]]
+            clamped = any(abs(a - b) > 1e-6 for a, b in zip(wanted, got))
+            notes.append(f"{where}: {name} {old!r} → {_short(values[name])}"
+                         + (" (clamped to its range)" if clamped else ""))
+        pipeline.stages[i] = dataclasses.replace(s, values=values)
+    if notes:
+        notes.insert(0, f"Sizes converted from a {long_side} px canvas to the {REFERENCE_LONG_SIDE} px reference "
+                        f"(× {factor:.3g}), so the pipeline looks as before")
+    return notes
+
+
+def _short(value) -> str:
+    if isinstance(value, (tuple, list)):
+        return "[" + ", ".join(_short(v) for v in value) + "]"
+    return f"{value:.4g}" if isinstance(value, float) else repr(value)
 
 
 def save(path: str | Path, doc: Document, algorithms: dict[str, Algorithm] | None = None) -> None:
@@ -87,7 +154,7 @@ def save(path: str | Path, doc: Document, algorithms: dict[str, Algorithm] | Non
         tmp.unlink(missing_ok=True)
 
 
-def load(path: str | Path) -> Document:
+def load(path: str | Path, algorithms: dict[str, Algorithm] | None = None) -> Document:
     """Read a document. Raises PipelineError (or OSError) if it can't be used at all;
     missing image files are only reported (`Document.missing_files`)."""
     path = Path(path).absolute()
@@ -95,7 +162,7 @@ def load(path: str | Path) -> Document:
         data = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as e:
         raise PipelineError(f"{path.name} is not a pipeline file: {e}") from e
-    return from_json(data, path.parent)
+    return from_json(data, path.parent, algorithms)
 
 
 def _relative(path: Path, base_dir: Path) -> str:

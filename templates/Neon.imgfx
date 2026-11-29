@@ -1,6 +1,6 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Neon",
  "description": "The photo's edges in their own colours, glowing on black (Edge Colors, smeared across the edges for the glow, brightened).",

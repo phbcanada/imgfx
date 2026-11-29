@@ -1,6 +1,6 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Planet",
  "description": "Fractal noise wrapped round a sphere lit from the side, with a rim glow, on black. No files needed.",
@@ -17,7 +17,7 @@
    "algorithm": "noise",
    "name": "Noise",
    "values": {
-    "scale": 180.0,
+    "scale": 360.0,
     "octaves": 7,
     "roughness": 0.55,
     "style": "smooth",

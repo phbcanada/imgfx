@@ -1,9 +1,9 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Whirlpools",
- "description": "A twirl inside every cell of a Voronoi pattern, like marbled paper (Noise \u2192 Voronoi \u2192 Swirl Field \u2192 Displace).",
+ "description": "A twirl inside every cell of a Voronoi pattern, like marbled paper (Noise → Voronoi → Swirl Field → Displace).",
  "category": "Warp",
  "canvas": [
   2000,

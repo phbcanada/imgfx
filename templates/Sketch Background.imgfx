@@ -1,6 +1,6 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Sketch Background",
  "description": "The subject in colour, the rest of the scene as an ink drawing (Subject Matte, Refine Mask, Line Drawing). Needs the ml extra.",

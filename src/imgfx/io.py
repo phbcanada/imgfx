@@ -74,6 +74,27 @@ def load_image(path: str | Path) -> tuple[np.ndarray, ImageInfo]:
     return _load_oiio(path)
 
 
+def image_long_side(path: str | Path) -> int:
+    """The long side of an image as `load_image` would return it, read from its header."""
+    path = Path(path)
+    if path.suffix.lower() in RAW_EXTENSIONS:
+        try:
+            with rawpy.imread(str(path)) as raw:
+                sz = raw.sizes
+                w, h = (sz.crop_width, sz.crop_height) if sz.crop_width and sz.crop_height else (sz.width, sz.height)
+        except (rawpy.LibRawError, OSError) as e:
+            raise ImageLoadError(f"Cannot read raw file {path}: {e}") from e
+        return max(w, h)
+    inp = oiio.ImageInput.open(str(path))
+    if inp is None:
+        raise ImageLoadError(f"Cannot open {path}: {oiio.geterror()}")
+    try:
+        spec = inp.spec()
+        return max(spec.width, spec.height)
+    finally:
+        inp.close()
+
+
 def _is_linear_tag(colorspace: str) -> bool:
     cs = colorspace.lower()
     return cs.startswith("lin") or "linear" in cs or cs in ("raw", "data")

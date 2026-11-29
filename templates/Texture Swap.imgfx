@@ -1,6 +1,6 @@
 {
  "format": "imgfx-pipeline",
- "version": 2,
+ "version": 3,
  "kind": "template",
  "name": "Texture Swap",
  "description": "The photo's light and colour with the fine texture of a second image (Detail Transfer: OKLab lightness detail, edge-aware).",
