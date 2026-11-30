@@ -208,3 +208,24 @@ def test_home_scrolls_to_the_cards_without_zooming(app):
     rect = v.view.cards_rect()
     assert seen.left() <= rect.left() + 1 and seen.top() <= rect.top() + 1  # the first cards show
     v.close()
+
+
+def test_bar_has_one_drop_down_per_category(app):
+    from pathlib import Path
+    from imgfx.algorithms import LoadError
+    p, found, _ = pipeline()
+    v = shown(p, found)
+    v.set_algorithms(list(found.values()) + [LoadError("bad", Path("bad.py"), "broken")])
+    titles = [b.property("category") for b in v._category_buttons]
+    assert titles[-1] == "⚠" and len(set(titles)) == len(titles)
+    for b in v._category_buttons:  # one level deep: no submenus
+        assert all(a.menu() is None for a in b.menu().actions())
+    added = []
+    v.add_algorithm_requested.connect(added.append)
+    alg = next(iter(found.values()))
+    b = next(b for b in v._category_buttons if b.property("category") == alg.category)
+    next(a for a in b.menu().actions() if a.text() == alg.name).trigger()
+    assert added == [alg.id]
+    v.set_algorithms(list(found.values()))  # rebuilt, not appended
+    assert "⚠" not in [b.property("category") for b in v._category_buttons]
+    v.close()

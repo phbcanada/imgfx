@@ -84,7 +84,7 @@ class StagePanel(QWidget):
         self._pick.hide()
         if pipeline is None or stage_id is None:
             self._title.setText("No stage selected")
-            self._description.setText("Add an image file with + File…, then algorithms with + Algorithm.")
+            self._description.setText("Add an image file with + File…, then algorithms from the menus above the network.")
             self._params.build(None, {})
             return
         stage = pipeline.stage(stage_id)

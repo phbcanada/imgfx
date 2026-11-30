@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+import shiboken6
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QAction, QBrush, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen, QPixmap,
@@ -542,12 +543,12 @@ class NodeView(QWidget):
         add_file = QPushButton("+ File…")
         add_file.setToolTip("Add an image file as a stage (or drop files on the network)")
         add_file.clicked.connect(self.add_file_requested)
-        self._add_alg = QToolButton()
-        self._add_alg.setText("+ Algorithm")
-        self._add_alg.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self._add_alg.setToolTip("Add an algorithm stage, fed by the selected one")
-        self._menu = QMenu(self)
-        self._add_alg.setMenu(self._menu)
+        # One drop-down per CATEGORY, centred on the bar (filled by set_algorithms).
+        self._categories = QWidget()
+        self._category_bar = QHBoxLayout(self._categories)
+        self._category_bar.setContentsMargins(0, 0, 0, 0)
+        self._category_bar.setSpacing(2)
+        self._category_buttons: list[QToolButton] = []
 
         def tool(text, tip, slot):
             b = QToolButton()
@@ -561,13 +562,29 @@ class NodeView(QWidget):
         arrange = tool("Arrange", "Lay out all stages automatically (L)", self.arrange_requested)
         fit = tool("Home", "Scroll to the stages: centred if they all fit, else from the first ones (Shift+F)",
                    self.fit)
+        # + File…, the category menus, ★ and 🗑 centred on the bar; Arrange and Home
+        # at the right, balanced by an equally wide space at the left.
+        centre = QWidget()
+        row = QHBoxLayout(centre)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(add_file)
+        row.addWidget(self._categories)
+        row.addWidget(self._output)
+        row.addWidget(self._remove)
+        right = QWidget()
+        row = QHBoxLayout(right)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(arrange)
+        row.addWidget(fit)
+        left = QWidget()
+        left.setFixedWidth(right.sizeHint().width())
         bar = QHBoxLayout()
         bar.setContentsMargins(0, 0, 0, 0)
-        for w in (add_file, self._add_alg, self._output, self._remove):
-            bar.addWidget(w)
+        bar.addWidget(left)
         bar.addStretch(1)
-        bar.addWidget(arrange)
-        bar.addWidget(fit)
+        bar.addWidget(centre)
+        bar.addStretch(1)
+        bar.addWidget(right)
 
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
@@ -579,34 +596,72 @@ class NodeView(QWidget):
     # --- contents ---
 
     def set_algorithms(self, results: list[Algorithm | LoadError]) -> None:
-        """Fill the add menu, grouped by CATEGORY (broken files listed, disabled)."""
+        """One drop-down per CATEGORY on the bar (broken files under a ⚠ one, disabled)."""
         self._results = list(results)
-        self._menu.clear()
-        self.fill_algorithm_menu(self._menu, lambda i: self.add_algorithm_requested.emit(i))
+        # Destroy the old buttons (and their menus) now, on this thread. Left to
+        # deleteLater or to Python, their wrappers (in reference cycles through the
+        # actions' lambdas) could be collected on a worker thread, and PySide's deferred
+        # deletion then segfaulted the main thread.
+        for b in self._category_buttons:
+            self._category_bar.removeWidget(b)
+            shiboken6.delete(b)
+        self._category_buttons = []
+        chosen = lambda i: self.add_algorithm_requested.emit(i)  # noqa: E731
+        groups = self._grouped()
+        broken = [r for r in self._results if isinstance(r, LoadError)]
+        for title, algs in groups + ([("⚠", None)] if broken else []):
+            b = QToolButton()
+            b.setText(f"{title} ▾")
+            b.setProperty("category", title)
+            b.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+            b.setStyleSheet("QToolButton::menu-indicator { image: none; width: 0; }")
+            menu = QMenu(b)
+            if algs is None:
+                b.setToolTip("Algorithm files that failed to load")
+                self._add_broken(menu)
+            else:
+                b.setToolTip(f"Add a {title} stage, fed by the selected one")
+                self._category_menu(algs, chosen, menu)
+            b.setMenu(menu)
+            self._category_bar.addWidget(b)
+            self._category_buttons.append(b)
 
-    def fill_algorithm_menu(self, menu: QMenu, chosen: Callable[[str], None],
-                            accepts: Callable[[Algorithm], bool] | None = None) -> None:
-        """Algorithms by CATEGORY; with `accepts`, only those it accepts (and no broken files)."""
+    def _grouped(self, accepts: Callable[[Algorithm], bool] | None = None) -> list[tuple[str, list[Algorithm]]]:
+        """Algorithms by CATEGORY, in menu order; with `accepts`, only those it accepts."""
         groups: dict[str, list[Algorithm]] = {}
         for r in self._results:
             if isinstance(r, Algorithm) and (accepts is None or accepts(r)):
                 groups.setdefault(r.category, []).append(r)
-        for category in sorted(groups, key=lambda c: (c == "Finishing", c == "Other", c.lower())):
-            sub = menu.addMenu(category)
-            for alg in sorted(groups[category], key=lambda a: a.name.lower()):
-                act = QAction(alg.name, menu)
-                act.setToolTip(alg.description)
-                act.triggered.connect(lambda _=False, i=alg.id: chosen(i))
-                sub.addAction(act)
-            sub.setToolTipsVisible(True)
-        broken = [r for r in self._results if isinstance(r, LoadError)]
-        if broken and accepts is None:
-            menu.addSeparator()
-            for r in broken:
+        order = sorted(groups, key=lambda c: (c == "Finishing", c == "Other", c.lower()))
+        return [(c, sorted(groups[c], key=lambda a: a.name.lower())) for c in order]
+
+    def _category_menu(self, algs: list[Algorithm], chosen: Callable[[str], None], menu: QMenu) -> None:
+        for alg in algs:
+            act = QAction(alg.name, menu)
+            act.setToolTip(alg.description)
+            act.triggered.connect(lambda _=False, i=alg.id: chosen(i))
+            menu.addAction(act)
+        menu.setToolTipsVisible(True)
+
+    def _add_broken(self, menu: QMenu) -> None:
+        """List the algorithm files that failed to load, disabled."""
+        for r in self._results:
+            if isinstance(r, LoadError):
                 act = QAction(f"⚠ {r.path.name} (failed to load)", menu)
                 act.setEnabled(False)
                 act.setToolTip(r.message)
                 menu.addAction(act)
+        menu.setToolTipsVisible(True)
+
+    def fill_algorithm_menu(self, menu: QMenu, chosen: Callable[[str], None],
+                            accepts: Callable[[Algorithm], bool] | None = None) -> None:
+        """Algorithms by CATEGORY as submenus of `menu` (the canvas's add menu); with
+        `accepts`, only those it accepts (and no broken files)."""
+        for category, algs in self._grouped(accepts):
+            self._category_menu(algs, chosen, menu.addMenu(category))
+        if accepts is None and any(isinstance(r, LoadError) for r in self._results):
+            menu.addSeparator()
+            self._add_broken(menu)
         menu.setToolTipsVisible(True)
 
     def add_menu(self, scene_pos: QPointF, source: int | None) -> QMenu:
