@@ -552,12 +552,12 @@ class Pipeline:
         """A pipeline from its document (any version up to PIPELINE_VERSION). Values are
         taken as saved; `update_algorithms` fits them to the loaded algorithms."""
         if not isinstance(data, dict) or data.get("format", PIPELINE_FORMAT) != PIPELINE_FORMAT:
-            raise PipelineError("not an imgfx pipeline")
+            raise PipelineError("not an imgfx network")
         version = data.get("version")
         if not isinstance(version, int) or version < 1:
-            raise PipelineError(f"unsupported pipeline version {version!r}")
+            raise PipelineError(f"unsupported network file version {version!r}")
         if version > PIPELINE_VERSION:
-            raise PipelineError(f"the pipeline was saved by a newer imgfx (version {version})")
+            raise PipelineError(f"the network was saved by a newer imgfx (version {version})")
         p = cls()
         for d in data["stages"]:
             if d["kind"] == "file":

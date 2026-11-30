@@ -120,7 +120,7 @@ def test_check_renderable(big_photo, tmp_path):
     p.set_path(f, tmp_path / "gone.png")
     problems = render.check_renderable(p.snapshot(), found)
     assert any("not found" in m for m in problems) and any("not connected" in m for m in problems)
-    assert render.check_renderable(Pipeline().snapshot(), found) == ["The pipeline has no stages"]
+    assert render.check_renderable(Pipeline().snapshot(), found) == ["The network has no stages"]
 
 
 # --- jobs, sidecars and the subprocess ------------------------------------------------

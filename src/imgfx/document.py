@@ -132,7 +132,7 @@ def convert_sizes(pipeline: Pipeline, kind: str, algorithms: dict[str, Algorithm
         pipeline.stages[i] = dataclasses.replace(s, values=values)
     if notes:
         notes.insert(0, f"Sizes converted from a {long_side} px canvas to the {REFERENCE_LONG_SIDE} px reference "
-                        f"(× {factor:.3g}), so the pipeline looks as before")
+                        f"(× {factor:.3g}), so the network looks as before")
     return notes
 
 
@@ -161,7 +161,7 @@ def load(path: str | Path, algorithms: dict[str, Algorithm] | None = None) -> Do
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as e:
-        raise PipelineError(f"{path.name} is not a pipeline file: {e}") from e
+        raise PipelineError(f"{path.name} is not a network file: {e}") from e
     return from_json(data, path.parent, algorithms)
 
 

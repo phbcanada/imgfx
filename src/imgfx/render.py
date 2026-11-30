@@ -95,7 +95,7 @@ def needed_stages(snap: Snapshot, stage_id: int) -> list[int]:
 def check_renderable(snap: Snapshot, algorithms: dict[str, Algorithm]) -> list[str]:
     """Problems that would stop a render of the output stage, before starting one."""
     if snap.output is None:
-        return ["The pipeline has no stages"]
+        return ["The network has no stages"]
     problems = []
     for sid in needed_stages(snap, snap.output):
         s = snap.stage(sid)
@@ -134,7 +134,7 @@ def render_snapshot(
     """
     stage_id = snap.output if stage_id is None else stage_id
     if stage_id is None:
-        raise StageError(0, "The pipeline has no stages")
+        raise StageError(0, "The network has no stages")
     order = needed_stages(snap, stage_id)
     needed = set(order)
     first = snap.canvas_file()
@@ -432,8 +432,8 @@ def run_job_process(job_file: Path) -> int:
 
 def cli(argv: list[str] | None = None) -> int:
     """`imgfx render pipeline.imgfx out.exr [--also out.png] [--float]`: render without the GUI."""
-    parser = argparse.ArgumentParser(prog="imgfx render", description="Render a pipeline at full resolution.")
-    parser.add_argument("pipeline", help="a pipeline file (.imgfx) or render sidecar (.json)")
+    parser = argparse.ArgumentParser(prog="imgfx render", description="Render a network at full resolution.")
+    parser.add_argument("pipeline", metavar="NETWORK", help="a network file (.imgfx) or render sidecar (.json)")
     parser.add_argument("output", help="the image to write (.exr or .tif); its sidecar is <output>.json")
     parser.add_argument("--also", metavar="FILE", help="also write an 8-bit copy (.png or .jpg)")
     parser.add_argument("--float", action="store_true", help="write EXR as float32 instead of half")

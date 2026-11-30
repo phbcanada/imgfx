@@ -265,7 +265,7 @@ def test_json_versions_and_formats():
     assert Pipeline.from_json({"version": 1, "output": 1, "stages": stages}).output == 1  # an old autosave
     with pytest.raises(PipelineError, match="newer"):
         Pipeline.from_json({"format": "imgfx-pipeline", "version": 4, "stages": stages})
-    with pytest.raises(PipelineError, match="not an imgfx pipeline"):
+    with pytest.raises(PipelineError, match="not an imgfx network"):
         Pipeline.from_json({"format": "something-else", "version": 2, "stages": stages})
     with pytest.raises(PipelineError, match="same id"):
         Pipeline.from_json({"version": 2, "stages": stages * 2})

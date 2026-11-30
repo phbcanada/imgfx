@@ -37,8 +37,8 @@ IMAGE_FILTER = (
     f"Camera raw ({_RAW_PATTERNS});;"
     "All files (*)"
 )
-PIPELINE_FILTER = (f"Pipelines and render sidecars (*{document.EXTENSION} *.json);;"
-                   f"imgfx pipelines (*{document.EXTENSION});;All files (*)")
+PIPELINE_FILTER = (f"Networks and render sidecars (*{document.EXTENSION} *.json);;"
+                   f"imgfx networks (*{document.EXTENSION});;All files (*)")
 MAX_RECENT = 10
 
 
@@ -191,7 +191,7 @@ class MainWindow(QMainWindow):
 
     def _build_menus(self) -> None:
         file_menu = self.menuBar().addMenu("&File")
-        file_menu.addAction(QAction("&New Pipeline", self, shortcut=QKeySequence.StandardKey.New,
+        file_menu.addAction(QAction("&New Network", self, shortcut=QKeySequence.StandardKey.New,
                                     triggered=self.new_pipeline))
         self._template_menu = file_menu.addMenu("New from &Template")
         self._template_menu.setToolTipsVisible(True)
@@ -341,7 +341,7 @@ class MainWindow(QMainWindow):
         """Before the pipeline is replaced or the app quits: Save, Don't Save or Cancel (False)."""
         if not self._unsaved():
             return True
-        answer = self._ask_save(self._doc_path.name if self._doc_path else "this pipeline")
+        answer = self._ask_save(self._doc_path.name if self._doc_path else "this network")
         if answer == QMessageBox.StandardButton.Save:
             return self.save()
         return answer == QMessageBox.StandardButton.Discard
@@ -391,7 +391,7 @@ class MainWindow(QMainWindow):
 
     def open_dialog(self) -> None:
         start = str(self._doc_path.parent) if self._doc_path else self._folder("pipelines")
-        path, _ = QFileDialog.getOpenFileName(self, "Open pipeline", start, PIPELINE_FILTER)
+        path, _ = QFileDialog.getOpenFileName(self, "Open network", start, PIPELINE_FILTER)
         if path:
             self.open_document(path)
 
@@ -460,7 +460,7 @@ class MainWindow(QMainWindow):
 
     def save_as(self) -> bool:
         start = str(self._doc_path) if self._doc_path else str(Path(self._folder("pipelines")) / f"Untitled{document.EXTENSION}")
-        path, _ = QFileDialog.getSaveFileName(self, "Save pipeline", start, PIPELINE_FILTER)
+        path, _ = QFileDialog.getSaveFileName(self, "Save network", start, PIPELINE_FILTER)
         if not path:
             return False
         path = Path(path)
@@ -533,7 +533,7 @@ class MainWindow(QMainWindow):
     def _apply_template(self, doc: Document) -> None:
         """A new untitled pipeline from the template, with its file slots empty."""
         pipeline = document.apply_template(doc)
-        log.info("New pipeline from template %r", doc.name)
+        log.info("New network from template %r", doc.name)
         self._set_pipeline(pipeline, None, logging.WARNING)
         if pipeline.empty_slots():
             names = ", ".join(pipeline.stage(sid).slot or "File" for sid in pipeline.empty_slots())

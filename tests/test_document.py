@@ -70,7 +70,7 @@ def test_missing_files_are_reported_and_kept(project):
 def test_unusable_files_are_refused(tmp_path):
     bad = tmp_path / "bad.imgfx"
     bad.write_text("{ not json")
-    with pytest.raises(PipelineError, match="not a pipeline file"):
+    with pytest.raises(PipelineError, match="not a network file"):
         document.load(bad)
     bad.write_text(json.dumps({"format": "imgfx-pipeline", "version": 2, "kind": "poster", "stages": []}))
     with pytest.raises(PipelineError, match="kind"):

@@ -82,7 +82,7 @@ def test_unsaved_changes_are_asked_about(window, photo, tmp_path, monkeypatch):
     w.add_file(photo)
     w.prompts["answer"] = Button.Cancel
     w.new_pipeline()
-    assert w.prompts["asked"] == ["this pipeline"] and len(w.pipeline.stages) == 1
+    assert w.prompts["asked"] == ["this network"] and len(w.pipeline.stages) == 1
     w.prompts["answer"] = Button.Save
     save_to(monkeypatch, tmp_path / "kept.imgfx")
     w.new_pipeline()
