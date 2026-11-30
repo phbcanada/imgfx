@@ -26,8 +26,10 @@
    "values": {
     "shape": "linear",
     "angle": 90.0,
-    "center_x": 0.5,
-    "center_y": 0.5,
+    "center": [
+     0.5,
+     0.5
+    ],
     "size": 1.0,
     "repeat": "clamp",
     "falloff": "linear",

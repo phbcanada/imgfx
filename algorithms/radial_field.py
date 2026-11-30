@@ -39,14 +39,12 @@ DESCRIPTION = "Offsets out of, into or around a point: bursts, zooms, vortices a
 INPUTS = {}
 OUTPUT = "vector"
 PARAMS = {
-    "direction":    {"type": "float", "default": 0.0, "min": -180.0, "max": 180.0, "step": 1.0,
-                     "label": "Direction (°)"},
+    "direction":    {"type": "angle", "default": 0.0, "step": 1.0},
     "strength":     {"type": "float", "default": 0.25, "min": -4.0, "max": 4.0, "step": 0.01,
                      "label": "Strength (× radius)"},
     "profile":      {"type": "enum", "default": "grow", "options": ["constant", "grow", "fade"]},
     "radius":       {"type": "float", "default": 0.5, "min": 0.01, "max": 4.0, "step": 0.01},
-    "center_x":     {"type": "float", "default": 0.5, "min": -0.5, "max": 1.5, "step": 0.01},
-    "center_y":     {"type": "float", "default": 0.5, "min": -0.5, "max": 1.5, "step": 0.01},
+    "center": {"type": "point", "default": [0.5, 0.5], "label": "Centre"},
     "rays":         {"type": "int", "default": 0, "min": 0, "max": 500},
     "ray_contrast": {"type": "float", "default": 0.8, "min": 0.0, "max": 1.0, "step": 0.01},
     "seed":         {"type": "seed", "default": 1},
@@ -66,11 +64,11 @@ def _rays(theta, count, contrast, seed):
     return (1 - contrast) + contrast * a
 
 
-def run(direction, strength, profile, radius, center_x, center_y, rays, ray_contrast, seed, ctx):
+def run(direction, strength, profile, radius, center, rays, ray_contrast, seed, ctx):
     w, h = ctx.width, ctx.height
     r_px = np.float32(radius * max(w, h))
-    dx = (np.arange(w, dtype=np.float32) + 0.5 - np.float32(center_x * w))[None, :]
-    dy = (np.arange(h, dtype=np.float32) + 0.5 - np.float32(center_y * h))[:, None]
+    dx = (np.arange(w, dtype=np.float32) + 0.5 - np.float32(center[0] * w))[None, :]
+    dy = (np.arange(h, dtype=np.float32) + 0.5 - np.float32(center[1] * h))[:, None]
     d = np.hypot(dx, dy)
     inv = np.divide(1, d, out=np.zeros_like(d), where=d > 0)
     ux, uy = dx * inv, dy * inv  # unit vector out of the centre (0 at the centre itself)

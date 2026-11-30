@@ -36,8 +36,7 @@ PARAMS = {
     "direction": {"type": "enum", "default": "random", "options": ["random", "outward", "inward"]},
     "rotate":    {"type": "float", "default": 5.0, "min": 0.0, "max": 180.0, "step": 0.5, "label": "Rotate (°)"},
     "size":      {"type": "float", "default": 0.0, "min": 0.0, "max": 90.0, "step": 0.5, "label": "Size (± %)"},
-    "center_x":  {"type": "float", "default": 0.5, "min": -0.5, "max": 1.5, "step": 0.01},
-    "center_y":  {"type": "float", "default": 0.5, "min": -0.5, "max": 1.5, "step": 0.01},
+    "center": {"type": "point", "default": [0.5, 0.5], "label": "Centre"},
     "spread":    {"type": "float", "default": 0.5, "min": 0.0, "max": 1.0, "step": 0.01},
     "jitter":    {"type": "float", "default": 20.0, "min": 0.0, "max": 180.0, "step": 1.0, "label": "Jitter (°)"},
     "seed":      {"type": "seed", "default": 1},
@@ -69,7 +68,7 @@ def _transforms(n, cx, cy, shift_px, direction, rotate, size, center, spread, ji
     return tx, ty, angle, factor
 
 
-def run(labels, shift, direction, rotate, size, center_x, center_y, spread, jitter, seed, ctx):
+def run(labels, shift, direction, rotate, size, center, spread, jitter, seed, ctx):
     h, w = labels.shape
     out = np.zeros((h, w, 2), np.float32)
     if not labels.any():
@@ -78,7 +77,7 @@ def run(labels, shift, direction, rotate, size, center_x, center_y, spread, jitt
     n = len(area)
     long_side = max(w, h)
     tx, ty, angle, factor = _transforms(n, cx, cy, shift / 100 * long_side, direction, rotate, size,
-                                        (center_x * w, center_y * h), spread, jitter, seed, (w, h))
+                                        (center[0] * w, center[1] * h), spread, jitter, seed, (w, h))
     # A piece moved by p' = c + t + s·R(θ)(p - c) shows at p' the content from p, so
     # pixel q shows the content from c + R(-θ)(q - c - t) / s; the offset is q minus that.
     inv_cos = (np.cos(-angle) / factor).astype(np.float32)

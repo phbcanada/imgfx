@@ -78,21 +78,19 @@ MAPPING_PARAMS = {
 }
 
 VIEW_PARAMS = {
-    "center_x": {"type": "float", "default": 0.5, "min": -0.5, "max": 1.5, "step": 0.01},
-    "center_y": {"type": "float", "default": 0.5, "min": -0.5, "max": 1.5, "step": 0.01},
+    "center": {"type": "point", "default": [0.5, 0.5], "label": "Centre"},
     "size":     {"type": "float", "default": 0.5, "min": 0.01, "max": 4.0, "step": 0.01, "label": "Size (× short side)"},
-    "yaw":      {"type": "float", "default": 0.0, "min": -180.0, "max": 180.0, "step": 1.0, "label": "Yaw (°)"},
-    "pitch":    {"type": "float", "default": 15.0, "min": -180.0, "max": 180.0, "step": 1.0, "label": "Pitch (°)"},
-    "roll":     {"type": "float", "default": 0.0, "min": -180.0, "max": 180.0, "step": 1.0, "label": "Roll (°)"},
+    "yaw":      {"type": "angle", "default": 0.0, "step": 1.0, "label": "Yaw"},
+    "pitch":    {"type": "angle", "default": 15.0, "step": 1.0, "label": "Pitch"},
+    "roll":     {"type": "angle", "default": 0.0, "step": 1.0, "label": "Roll"},
     "fov":      {"type": "float", "default": 30.0, "min": 0.0, "max": 120.0, "step": 1.0,
                  "label": "Field of view (°, 0 = flat)"},
 }
 
 SHADING_PARAMS = {
-    "light_azimuth":   {"type": "float", "default": 135.0, "min": -180.0, "max": 180.0, "step": 1.0,
-                        "label": "Light direction (°)"},
-    "light_elevation": {"type": "float", "default": 40.0, "min": -90.0, "max": 90.0, "step": 1.0,
-                        "label": "Light elevation (°)"},
+    "light_azimuth":   {"type": "angle", "default": 135.0, "step": 1.0, "label": "Light direction"},
+    "light_elevation": {"type": "angle", "default": 40.0, "min": -90.0, "max": 90.0, "step": 1.0,
+                        "label": "Light elevation"},
     "light_color":   {"type": "color", "default": [1.0, 1.0, 1.0], "label": "Light colour"},
     "ambient":   {"type": "float", "default": 0.25, "min": 0.0, "max": 2.0, "step": 0.01},
     "ambient_color": {"type": "color", "default": [1.0, 1.0, 1.0], "label": "Ambient colour"},
@@ -140,11 +138,11 @@ def rotation(yaw: float, pitch: float, roll: float) -> np.ndarray:
     return rz @ rx @ ry
 
 
-def camera(width: int, height: int, center_x, center_y, size, yaw, pitch, roll, fov, scale=(1, 1, 1)) -> Camera:
+def camera(width: int, height: int, center, size, yaw, pitch, roll, fov, scale=(1, 1, 1)) -> Camera:
     long = max(width, height)
     s = size * min(width, height) / 2
     dist = None if fov <= 0 else (long / 2 / s) / np.tan(np.radians(min(fov, 179)) / 2)
-    return Camera(center_x * width, center_y * height, s, rotation(yaw, pitch, roll),
+    return Camera(center[0] * width, center[1] * height, s, rotation(yaw, pitch, roll),
                   np.asarray(scale, np.float64), dist)
 
 

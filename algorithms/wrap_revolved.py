@@ -179,13 +179,13 @@ def _mapping(shape: Revolved, kind: str, wrap: float, depth: float):
 
 def run(image, bottom_radius, top_radius, height, ring_radius, fillet, depth_scale, mapping,
         wrap, repeats_u, repeats_v, edges,
-        center_x, center_y, size, yaw, pitch, roll, fov,
+        center, size, yaw, pitch, roll, fov,
         light_azimuth, light_elevation, light_color, ambient, ambient_color, diffuse, specular, shininess,
         rim, ctx):
     if max(bottom_radius, top_radius) <= 0:
         return np.zeros((ctx.height, ctx.width, 4), np.float32)
     shape = Revolved(bottom_radius, top_radius, height, ring_radius, fillet)
-    cam = raycast.camera(ctx.width, ctx.height, center_x, center_y, size, yaw, pitch, roll, fov,
+    cam = raycast.camera(ctx.width, ctx.height, center, size, yaw, pitch, roll, fov,
                          (1.0, 1.0, depth_scale))
     sh = raycast.shading(light_azimuth, light_elevation, ambient, diffuse, specular, shininess, rim,
                          light_color, ambient_color)

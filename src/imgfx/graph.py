@@ -481,6 +481,16 @@ class Pipeline:
                         continue
                     except (ValueError, TypeError):
                         pass
+                pair = (f"{name}_x", f"{name}_y")
+                if name not in s.values and spec.type == "point" and all(k in s.values for k in pair):
+                    # A point that replaced a pair of numbers (center_x and center_y).
+                    try:
+                        values[name] = spec.coerce([s.values[k] for k in pair])
+                        merged.update(pair)
+                        notes.append(f"{where}: {pair[0]} and {pair[1]} became the point {name} {list(values[name])}")
+                        continue
+                    except (ValueError, TypeError):
+                        pass
                 if name not in s.values:
                     values[name] = spec.default
                     notes.append(f"{where}: new parameter {name!r} set to its default {spec.default!r}")

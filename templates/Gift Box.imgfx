@@ -41,8 +41,10 @@
     "repeats_u": 1,
     "repeats_v": 1,
     "edges": "clamp",
-    "center_x": 0.5,
-    "center_y": 0.52,
+    "center": [
+     0.5,
+     0.52
+    ],
     "size": 0.42,
     "yaw": 35.0,
     "pitch": 22.0,
@@ -86,8 +88,10 @@
     "repeats_u": 1,
     "repeats_v": 1,
     "edges": "clamp",
-    "center_x": 0.502,
-    "center_y": 0.8,
+    "center": [
+     0.502,
+     0.8
+    ],
     "size": 0.42,
     "yaw": 0.0,
     "pitch": 0.0,

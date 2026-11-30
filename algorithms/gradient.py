@@ -2,7 +2,7 @@
 
 Positions are measured in units of the canvas's long side, from the top-left corner,
 so the ramp looks the same at every resolution and a radial gradient stays round on
-a non-square canvas. Center X and Y are fractions of the canvas width and height.
+a non-square canvas. Centre is a point given as fractions of the canvas width and height.
 
 Linear: 0.5 at the center, rising along Angle (0° = to the right, 90° = up) and
 reaching 0 and 1 at Length / 2 either side of the center. Radial: 0 at the center,
@@ -19,9 +19,8 @@ INPUTS = {}
 OUTPUT = "scalar"
 PARAMS = {
     "shape":    {"type": "enum", "default": "linear", "options": ["linear", "radial"]},
-    "angle":    {"type": "float", "default": 0.0, "min": -180.0, "max": 180.0, "step": 1.0, "label": "Angle (°)"},
-    "center_x": {"type": "float", "default": 0.5, "min": -0.5, "max": 1.5, "step": 0.01},
-    "center_y": {"type": "float", "default": 0.5, "min": -0.5, "max": 1.5, "step": 0.01},
+    "angle":    {"type": "angle", "default": 0.0, "step": 1.0},
+    "center": {"type": "point", "default": [0.5, 0.5], "label": "Centre"},
     "size":     {"type": "float", "default": 1.0, "min": 0.01, "max": 4.0, "step": 0.01,
                  "label": "Length / radius"},
     "repeat":   {"type": "enum", "default": "clamp", "options": ["clamp", "repeat", "mirror"]},
@@ -30,11 +29,11 @@ PARAMS = {
 }
 
 
-def run(shape, angle, center_x, center_y, size, repeat, falloff, invert, ctx):
+def run(shape, angle, center, size, repeat, falloff, invert, ctx):
     w, h = ctx.width, ctx.height
     unit = max(w, h)  # pixels per unit of the long side, at this scale
-    x = ((np.arange(w, dtype=np.float32) + 0.5) - center_x * w) / unit
-    y = ((np.arange(h, dtype=np.float32) + 0.5) - center_y * h) / unit
+    x = ((np.arange(w, dtype=np.float32) + 0.5) - center[0] * w) / unit
+    y = ((np.arange(h, dtype=np.float32) + 0.5) - center[1] * h) / unit
     if shape == "radial":
         t = np.hypot(x[None, :], y[:, None]) / np.float32(size)
     else:

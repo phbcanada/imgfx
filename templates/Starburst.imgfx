@@ -28,8 +28,10 @@
     "strength": 0.2,
     "profile": "grow",
     "radius": 4.0,
-    "center_x": 0.5,
-    "center_y": 0.5,
+    "center": [
+     0.5,
+     0.5
+    ],
     "rays": 90,
     "ray_contrast": 0.9,
     "seed": 1

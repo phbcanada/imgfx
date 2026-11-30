@@ -96,3 +96,30 @@ def test_no_picker_for_algorithms_without_pick(window, red_green):
     assert not w.stage_panel.can_pick()
     w.set_picking(True)
     assert w._picking is None and not w.viewer.is_picking()
+
+
+def test_a_point_is_placed_by_clicking_and_dragging_on_the_viewer(window, red_green):
+    w = window
+    w.add_file(red_green)
+    w.add_algorithm("wrap_solid")
+    sid = w._selected()
+    w.set_point_picking("center")
+    assert w.viewer.is_picking() and w.viewer._pick_drag and w.viewer._marker == (0.5, 0.5)
+    w.viewer.picked.emit(0.25, 0.75, False)
+    assert w.pipeline.stage(sid).values["center"] == (0.25, 0.75) and w.viewer._marker == (0.25, 0.75)
+    assert w.stage_panel._params._editors["center"]._xy[1].value() == 0.75
+    w.viewer.picked.emit(-2.0, 0.5, False)             # off the canvas: kept within the bounds
+    assert w.pipeline.stage(sid).values["center"] == (-0.5, 0.5)
+    w.set_picking(True)                                 # colour picking isn't offered here: unchanged
+    w._stop_picking()                                   # Esc
+    assert w._point_pick is None and not w.viewer.is_picking() and w.viewer._marker is None
+
+
+def test_point_picking_ends_when_another_stage_is_selected(window, red_green):
+    w = window
+    w.add_file(red_green)
+    w.add_algorithm("gradient")
+    w.set_point_picking("center")
+    assert w._point_pick is not None
+    w._on_selected(w.pipeline.stages[0].id)
+    assert w._point_pick is None and not w.viewer.is_picking()

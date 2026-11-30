@@ -98,6 +98,9 @@ class MainWindow(QMainWindow):
         self.stage_panel.run_requested.connect(self._on_run)
         self.stage_panel.replace_file_requested.connect(self.replace_file_dialog)
         self.stage_panel.pick_toggled.connect(self.set_picking)
+        self.stage_panel.point_pick_toggled.connect(self._on_point_pick_toggled)
+        # The stage and point parameter being placed on the viewer (⌖ Pick), if any.
+        self._point_pick: tuple[int, str] | None = None
         # The stage whose colour picker is on (the viewer shows its first input), and the
         # picture of that input, kept while its cache key stays the same.
         self._picking: int | None = None
@@ -266,7 +269,7 @@ class MainWindow(QMainWindow):
         self._pick_act.toggled.connect(self.set_picking)
         stage_menu.addAction(self._pick_act)
         stop_pick = QAction("Stop Picking", self, shortcut=QKeySequence(Qt.Key.Key_Escape),
-                            triggered=lambda: self.set_picking(False))
+                            triggered=self._stop_picking)
         self.addAction(stop_pick)
 
     # --- settings ---
@@ -357,6 +360,7 @@ class MainWindow(QMainWindow):
     def _set_pipeline(self, pipeline: Pipeline, path: Path | None, notes_level: int = logging.INFO) -> None:
         """Replace the pipeline (new, opened or from a template) and show it."""
         self.set_picking(False, request=False)
+        self.set_point_picking(None)
         self.pipeline = pipeline
         for note in pipeline.update_algorithms(self.algorithms):
             log.log(notes_level, note)
@@ -762,6 +766,8 @@ class MainWindow(QMainWindow):
         sid = self._selected()
         if sid is not None:
             self.pipeline.set_value(sid, name, value)
+            if self._point_pick == (sid, name):
+                self.viewer.set_marker(self.pipeline.stage(sid).values.get(name))
             self._changed()
 
     def _on_input_changed(self, index: int, source) -> None:
@@ -797,6 +803,8 @@ class MainWindow(QMainWindow):
     def _on_selected(self, sid) -> None:
         if self._picking is not None and sid != self._picking:
             self.set_picking(False, request=False)
+        if self._point_pick is not None and sid != self._point_pick[0]:
+            self.set_point_picking(None)
         self._show_panel()
         self._request()
 
@@ -824,6 +832,10 @@ class MainWindow(QMainWindow):
             with QSignalBlocker(self._pick_act):
                 self._pick_act.setChecked(on_now)
             return
+        if on and self._point_pick is not None:
+            self._point_pick = None  # one picking mode at a time
+            self.stage_panel.set_point_picking(None)
+            self.viewer.set_marker(None)
         self._picking = sid if on else None
         self._pick_view = None
         self.viewer.set_pick_mode(on)
@@ -835,7 +847,50 @@ class MainWindow(QMainWindow):
         if request:
             self._request()
 
+    def _stop_picking(self) -> None:
+        """Esc: end colour picking and placing points."""
+        self.set_point_picking(None)
+        self.set_picking(False)
+
+    # --- placing points (⌖ Pick) ---
+
+    def _on_point_pick_toggled(self, name: str, on: bool) -> None:
+        self.set_point_picking(name if on else None)
+
+    def set_point_picking(self, name: str | None) -> None:
+        """Place the selected stage's point parameter `name` by clicking or dragging on
+        the viewer (which keeps showing the result), or stop (None)."""
+        sid = self._selected()
+        if name is not None and sid is None:
+            name = None
+        if name is not None:
+            self.set_picking(False)  # one picking mode at a time
+        self._point_pick = (sid, name) if name is not None else None
+        self.stage_panel.set_point_picking(name)
+        if self._picking is None:
+            self.viewer.set_pick_mode(name is not None, drag=True)
+        self.viewer.set_marker(self.pipeline.stage(sid).values.get(name) if name is not None else None)
+        if name is not None:
+            self.statusBar().showMessage("Click or drag on the result to place the point; Esc ends.", 8000)
+
+    def _on_point_picked(self, fx: float, fy: float) -> None:
+        sid, name = self._point_pick
+        stage = self.pipeline.stage(sid) if sid in {s.id for s in self.pipeline.stages} else None
+        alg = self.algorithms.get(getattr(stage, "algorithm", None))
+        if alg is None or name not in alg.params:
+            self.set_point_picking(None)
+            return
+        value = alg.params[name].coerce((fx, fy))
+        self.viewer.set_marker(value)
+        if value != stage.values.get(name):
+            self.pipeline.set_value(sid, name, value)
+            self.stage_panel.set_param_value(name, value)
+            self._changed()
+
     def _on_picked(self, fx: float, fy: float, extend: bool) -> None:
+        if self._point_pick is not None:
+            self._on_point_picked(fx, fy)
+            return
         source = self._pick_input()
         if source is None:
             self.set_picking(False)
@@ -916,6 +971,8 @@ class MainWindow(QMainWindow):
                 defaults = self.algorithms[stage.algorithm].defaults(self._first_input_referred(sid))
         self.stage_panel.show_stage(self.pipeline, sid, self.algorithms, info, defaults)
         self.stage_panel.set_also_selected(len(self.node_view.selected_ids()) - 1)
+        if self._point_pick is not None and self._point_pick[0] == sid:
+            self.stage_panel.set_point_picking(self._point_pick[1])  # the panel was rebuilt
 
     # --- rendering ---
 

@@ -25,8 +25,10 @@
    "name": "Polar Remap",
    "values": {
     "mode": "to polar",
-    "center_x": 0.5,
-    "center_y": 0.5,
+    "center": [
+     0.5,
+     0.5
+    ],
     "radius": 1.0,
     "rotate": 0.0,
     "repeats": 1,
@@ -88,8 +90,10 @@
    "name": "Polar Remap",
    "values": {
     "mode": "from polar",
-    "center_x": 0.5,
-    "center_y": 0.5,
+    "center": [
+     0.5,
+     0.5
+    ],
     "radius": 1.0,
     "rotate": 0.0,
     "repeats": 1,

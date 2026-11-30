@@ -223,3 +223,17 @@ def test_light_and_ambient_colours_tint_their_terms(algs):
                                                        light_color=[0.0, 1.0, 0.0]), 1.0)[50, 50]
     assert spec[1] > 0.5 and spec[0] == pytest.approx(0, abs=1e-3)
     assert white[3] == 1
+
+
+def test_old_centre_pairs_load_as_a_point(algs):
+    from imgfx.graph import Pipeline
+
+    p = Pipeline.from_json({"format": "imgfx-pipeline", "version": 3, "stages": [
+        {"id": 1, "kind": "file", "path": None},
+        {"id": 2, "kind": "algorithm", "algorithm": "wrap_solid", "inputs": [1],
+         "values": {"center_x": 0.3, "center_y": 0.7, "yaw": 200.0}}]})
+    notes = p.update_algorithms({"wrap_solid": algs["wrap_solid"]})
+    values = p.stages[1].values
+    assert values["center"] == (0.3, 0.7) and values["yaw"] == pytest.approx(-160)
+    assert any("became the point center" in n for n in notes)
+    assert not any("dropped" in n for n in notes)

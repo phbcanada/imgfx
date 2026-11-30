@@ -331,3 +331,41 @@ def test_lists_of_types(tmp_path):
 def test_bad_lists_of_types(tmp_path, inputs, output, fragment):
     result = load(tmp_path, TYPED.format(inputs=inputs, output=output))
     assert isinstance(result, LoadError) and fragment in result.message, getattr(result, "message", result)
+
+
+def test_point_params(tmp_path):
+    a = load(tmp_path, GOOD.replace('"type": "bool",  "default": True', '"type": "point", "default": [0.5, 0.25]'))
+    assert isinstance(a, Algorithm), a
+    spec = a.params["enabled"]
+    assert spec.type == "point" and spec.default == (0.5, 0.25)
+    assert (spec.min, spec.max) == (-0.5, 1.5)            # a little off the canvas by default
+    assert spec.coerce([0.1, 0.9]) == (0.1, 0.9) and spec.coerce((-3, 9)) == (-0.5, 1.5)
+    with pytest.raises(ValueError):
+        spec.coerce([0.5])
+    hash(spec)
+
+
+def test_angle_params_wrap_a_full_turn_and_clamp_part_of_one(tmp_path):
+    a = load(tmp_path, GOOD.replace('"type": "bool",  "default": True', '"type": "angle", "default": 30'))
+    assert isinstance(a, Algorithm), a
+    spec = a.params["enabled"]
+    assert (spec.min, spec.max, spec.default) == (-180.0, 180.0, 30.0) and spec.full_turn
+    assert spec.coerce(190) == pytest.approx(-170) and spec.coerce(-540) == pytest.approx(-180)
+    assert spec.coerce(180) == 180 and spec.coerce(-180) == -180   # both ends kept as they are
+    half = load(tmp_path, GOOD.replace('"type": "bool",  "default": True',
+                                       '"type": "angle", "default": 0, "min": -90, "max": 90')).params["enabled"]
+    assert not half.full_turn and half.coerce(120) == 90 and half.coerce(-100) == -90
+
+
+@pytest.mark.parametrize("spec", [
+    '"type": "point", "default": 0.5',
+    '"type": "point", "default": [0.5, 2]',                            # outside the default bounds
+    '"type": "point", "default": [0.5, 0.5], "spatial": True',
+    '"type": "angle", "default": [0]',
+    '"type": "angle", "default": 0, "min": 0, "max": 720',             # more than a turn
+    '"type": "angle", "default": 200',                                 # outside -180..180
+    '"type": "angle", "default": 0, "options": ["a"]',
+])
+def test_bad_point_and_angle_params(tmp_path, spec):
+    result = load(tmp_path, GOOD.replace('"type": "bool",  "default": True', spec))
+    assert isinstance(result, LoadError)

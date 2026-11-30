@@ -28,7 +28,7 @@ DESCRIPTION = "Sort the pixels within a mask along lines at an angle (glitch str
 INPUTS = {"image": "image", "mask": "scalar"}
 OUTPUT = "same"
 PARAMS = {
-    "angle":      {"type": "float", "default": 0.0, "min": -180.0, "max": 180.0, "step": 1.0, "label": "Angle (°)"},
+    "angle":      {"type": "angle", "default": 0.0, "step": 1.0},
     "key":        {"type": "enum", "default": "lightness", "options": KEYS},
     "order":      {"type": "enum", "default": "ascending", "options": ["ascending", "descending"]},
     "threshold":  {"type": "float", "default": 0.5, "min": 0.0, "max": 1.0, "step": 0.01},

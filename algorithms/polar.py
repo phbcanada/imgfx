@@ -35,18 +35,17 @@ INPUTS = {"image": ["image", "scalar"]}
 OUTPUT = "same"
 PARAMS = {
     "mode":     {"type": "enum", "default": "to polar", "options": ["to polar", "from polar"]},
-    "center_x": {"type": "float", "default": 0.5, "min": -0.5, "max": 1.5, "step": 0.01},
-    "center_y": {"type": "float", "default": 0.5, "min": -0.5, "max": 1.5, "step": 0.01},
+    "center": {"type": "point", "default": [0.5, 0.5], "label": "Centre"},
     "radius":   {"type": "float", "default": 1.0, "min": 0.01, "max": 4.0, "step": 0.01},
-    "rotate":   {"type": "float", "default": 0.0, "min": -180.0, "max": 180.0, "step": 1.0, "label": "Rotate (°)"},
+    "rotate":   {"type": "angle", "default": 0.0, "step": 1.0},
     "repeats":  {"type": "int", "default": 1, "min": 1, "max": 64},
     "edges":    {"type": "enum", "default": "clamp", "options": list(warp.EDGES)},
 }
 
 
-def run(image, mode, center_x, center_y, radius, rotate, repeats, edges, ctx):
+def run(image, mode, center, radius, rotate, repeats, edges, ctx):
     h, w = image.shape[:2]
-    cx, cy = np.float32(center_x * w), np.float32(center_y * h)
+    cx, cy = np.float32(center[0] * w), np.float32(center[1] * h)
     r_px = np.float32(radius * np.hypot(w, h) / 2)
     span = np.float32(2 * np.pi / repeats)  # angle covered by the strip's width
     rot = np.float32(np.radians(rotate))

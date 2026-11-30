@@ -40,7 +40,7 @@ PARAMS = {
     "saturation":      {"type": "range", "default": [0.0, 100.0], "min": 0.0, "max": 100.0, "step": 1.0,
                         "label": "Saturation (%)"},
     "saturation_soft": {"type": "float", "default": 5.0, "min": 0.0, "max": 50.0, "step": 0.5},
-    "hue":             {"type": "float", "default": 30.0, "min": 0.0, "max": 360.0, "step": 1.0, "label": "Hue (°)"},
+    "hue":             {"type": "angle", "default": 30.0, "min": 0.0, "max": 360.0, "step": 1.0},
     "hue_width":       {"type": "float", "default": 360.0, "min": 0.0, "max": 360.0, "step": 1.0,
                         "label": "Hue width (°)"},
     "hue_soft":        {"type": "float", "default": 20.0, "min": 0.0, "max": 180.0, "step": 1.0,

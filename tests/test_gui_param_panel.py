@@ -130,3 +130,50 @@ def test_the_wheel_scrolls_past_sliders_and_unfocused_spin_boxes(app):
         _wheel(sp)
         assert sp.value() != before[1]
     area.close()
+
+
+def test_angle_dial_points_where_it_is_dragged_and_wraps(app):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtTest import QTest
+    from imgfx.gui.param_panel import AngleDial
+
+    dial = AngleDial(-180, 180, 1.0)
+    seen = []
+    dial.value_changed.connect(seen.append)
+    c = dial.SIZE / 2
+    QTest.mouseClick(dial, Qt.MouseButton.LeftButton, pos=QPointF(c, c - 20).toPoint())   # straight up
+    assert seen[-1] == 90
+    QTest.mouseClick(dial, Qt.MouseButton.LeftButton, pos=QPointF(c + 20, c + 20).toPoint())  # down right
+    assert seen[-1] == -45
+    QTest.keyClick(dial, Qt.Key.Key_Up)
+    assert seen[-1] == -44
+    half = AngleDial(-90, 90, 1.0)                 # part of a turn: stops at the nearer end
+    half.value_changed.connect(seen.append)
+    QTest.mouseClick(half, Qt.MouseButton.LeftButton, pos=QPointF(c - 20, c - 2).toPoint())  # left, a bit up
+    assert seen[-1] == 90
+
+
+def test_angles_share_a_row_and_points_have_a_pick_button(app):
+    from imgfx.algorithms import Algorithm, discover
+    from imgfx.gui.param_panel import AngleDial, ParamPanel
+
+    alg = next(a for a in discover() if isinstance(a, Algorithm) and a.id == "wrap_solid")
+    panel = ParamPanel()
+    panel.build(alg, alg.defaults())
+    dials = panel.findChildren(AngleDial)
+    assert len(dials) == 5                         # yaw, pitch, roll; light direction, elevation
+    rows = {d.parentWidget().parentWidget() for d in dials}
+    assert len(rows) == 2                           # two rows: three, then two
+    seen, picks = [], []
+    panel.value_changed.connect(lambda n, v: seen.append((n, v)))
+    panel.point_pick_toggled.connect(lambda n, on: picks.append((n, on)))
+    pick = next(b for b in panel.findChildren(QtWidgets.QToolButton) if "Pick" in b.text())
+    pick.click()
+    assert picks == [("center", True)]
+    panel.set_point_picking(None)
+    assert not pick.isChecked() and picks == [("center", True)]   # shown off, no signal
+    spin = panel._editors["center"]._xy[0]
+    spin.setValue(0.25)
+    assert seen[-1] == ("center", (0.25, 0.5))
+    panel.set_value("center", (0.75, 0.125))
+    assert spin.value() == 0.75 and seen[-1] == ("center", (0.25, 0.5))

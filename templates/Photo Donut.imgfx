@@ -35,8 +35,10 @@
     "repeats_u": 4,
     "repeats_v": 2,
     "edges": "mirror",
-    "center_x": 0.5,
-    "center_y": 0.5,
+    "center": [
+     0.5,
+     0.5
+    ],
     "size": 0.62,
     "yaw": 0.0,
     "pitch": 55.0,

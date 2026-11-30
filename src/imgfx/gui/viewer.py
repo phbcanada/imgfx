@@ -3,7 +3,7 @@
 import math
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPixmap, QTransform
+from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import QFrame, QGraphicsPixmapItem, QGraphicsScene, QGraphicsView
 
 
@@ -25,7 +25,9 @@ class Viewer(QGraphicsView):
 
     In pick mode (`set_pick_mode`) the cursor is a crosshair and a click emits
     `picked(fx, fy, extend)` instead of panning: the position as fractions of the
-    image's width and height, and whether Shift was held.
+    image's width and height, and whether Shift was held. With `drag`, dragging emits
+    it continuously too, and positions off the image count (fractions below 0 or
+    above 1), for placing points. `set_marker` draws a crosshair at a position.
 
     Zoom is reported as image pixels per physical screen pixel, so 100%
     means one proxy pixel per device pixel on HiDPI screens too.
@@ -45,6 +47,8 @@ class Viewer(QGraphicsView):
         self._fit_mode = True
         self._checker = _checker_brush()
         self._picking = False
+        self._pick_drag = False
+        self._marker: tuple[float, float] | None = None
 
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
@@ -144,8 +148,9 @@ class Viewer(QGraphicsView):
 
     # --- picking ---
 
-    def set_pick_mode(self, on: bool) -> None:
+    def set_pick_mode(self, on: bool, drag: bool = False) -> None:
         self._picking = on
+        self._pick_drag = on and drag
         self.setDragMode(QGraphicsView.DragMode.NoDrag if on else QGraphicsView.DragMode.ScrollHandDrag)
         if on:
             self.viewport().setCursor(Qt.CursorShape.CrossCursor)
@@ -155,14 +160,27 @@ class Viewer(QGraphicsView):
     def is_picking(self) -> bool:
         return self._picking
 
-    def image_fraction(self, view_pos) -> tuple[float, float] | None:
-        """A viewport position as fractions of the image (0..1 inside it), or None off it."""
+    def image_fraction(self, view_pos, inside: bool = True) -> tuple[float, float] | None:
+        """A viewport position as fractions of the image (0..1 inside it), or None off it
+        (unless `inside` is False)."""
         if not self.has_image():
             return None
         p = self.mapToScene(view_pos)
         size = self._item.pixmap().size()
         fx, fy = p.x() / size.width(), p.y() / size.height()
-        return (fx, fy) if 0 <= fx < 1 and 0 <= fy < 1 else None
+        return (fx, fy) if not inside or 0 <= fx < 1 and 0 <= fy < 1 else None
+
+    def set_marker(self, where: tuple[float, float] | None) -> None:
+        """Draw a crosshair at `where` (fractions of the image), or none."""
+        if where != self._marker:
+            self._marker = where
+            self.viewport().update()
+
+    def _emit_pick(self, event) -> None:
+        where = self.image_fraction(event.position().toPoint(), inside=not self._pick_drag)
+        if where is not None:
+            shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+            self.picked.emit(where[0], where[1], shift)
 
     def mouseDoubleClickEvent(self, event):
         if event.button() != Qt.MouseButton.LeftButton or self._picking:
@@ -176,13 +194,17 @@ class Viewer(QGraphicsView):
 
     def mousePressEvent(self, event):
         if self._picking and event.button() == Qt.MouseButton.LeftButton:
-            where = self.image_fraction(event.position().toPoint())
-            if where is not None:
-                shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
-                self.picked.emit(where[0], where[1], shift)
+            self._emit_pick(event)
             event.accept()
             return
         super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._pick_drag and event.buttons() & Qt.MouseButton.LeftButton:
+            self._emit_pick(event)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
 
     # --- events ---
 
@@ -205,6 +227,23 @@ class Viewer(QGraphicsView):
         super().resizeEvent(event)
         if self._fit_mode:
             self.fit()
+
+    def drawForeground(self, painter, rect):
+        super().drawForeground(painter, rect)
+        if self._marker is None or not self.has_image():
+            return
+        size = self._item.pixmap().size()
+        at = self.viewportTransform().map(QPointF(self._marker[0] * size.width(), self._marker[1] * size.height()))
+        painter.save()
+        painter.resetTransform()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        for colour, width in ((QColor(0, 0, 0, 170), 3.5), (QColor(255, 255, 255), 1.5)):
+            painter.setPen(QPen(colour, width))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(at, 7, 7)
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                painter.drawLine(QPointF(at.x() + 10 * dx, at.y() + 10 * dy), QPointF(at.x() + 16 * dx, at.y() + 16 * dy))
+        painter.restore()
 
     def drawBackground(self, painter, rect):
         super().drawBackground(painter, rect)

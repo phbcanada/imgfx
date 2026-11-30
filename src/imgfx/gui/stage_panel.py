@@ -20,6 +20,7 @@ class StagePanel(QWidget):
     run_requested = Signal()
     replace_file_requested = Signal()
     pick_toggled = Signal(bool)                # the eyedropper turned on or off
+    point_pick_toggled = Signal(str, bool)     # a point parameter's ⌖ Pick button
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -35,6 +36,7 @@ class StagePanel(QWidget):
 
         self._params = ParamPanel()
         self._params.value_changed.connect(self.value_changed)
+        self._params.point_pick_toggled.connect(self.point_pick_toggled)
 
         self._run = QPushButton("Run")
         self._run.setToolTip("This algorithm is slow, so it runs only when asked")
@@ -126,6 +128,14 @@ class StagePanel(QWidget):
         """Show the eyedropper as on or off without emitting `pick_toggled`."""
         with QSignalBlocker(self._pick):
             self._pick.setChecked(on)
+
+    def set_param_value(self, name: str, value) -> None:
+        """Show a parameter's new value (placed on the viewer) without emitting."""
+        self._params.set_value(name, value)
+
+    def set_point_picking(self, name: str | None) -> None:
+        """Show point `name`'s Pick button on (None: all off) without emitting."""
+        self._params.set_point_picking(name)
 
     def can_pick(self) -> bool:
         return not self._pick.isHidden() and self._pick.isEnabled()

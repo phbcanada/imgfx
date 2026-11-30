@@ -24,7 +24,7 @@ INPUTS = {"field": "vector", "mask": "scalar"}
 OUTPUT = "vector"
 PARAMS = {
     "amount": {"type": "float", "default": 1.0, "min": -4.0, "max": 4.0, "step": 0.01},
-    "rotate": {"type": "float", "default": 0.0, "min": -180.0, "max": 180.0, "step": 1.0, "label": "Rotate (°)"},
+    "rotate": {"type": "angle", "default": 0.0, "step": 1.0},
     "invert": {"type": "bool", "default": False},
 }
 

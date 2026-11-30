@@ -31,7 +31,11 @@ MAX_INPUTS = 3
 # several (written as lists in algorithm files): "image|scalar".
 TYPE_SEP = "|"
 DEFAULT_CATEGORY = "Other"
-PARAM_TYPES = ("float", "int", "bool", "enum", "seed", "color", "range")
+PARAM_TYPES = ("float", "int", "bool", "enum", "seed", "color", "range", "point", "angle")
+# Bounds when a point or angle declares none: points may lie a little off the canvas
+# (fractions of its width and height), angles go once round (degrees).
+POINT_BOUNDS = (-0.5, 1.5)
+ANGLE_BOUNDS = (-180.0, 180.0)
 # In the contract but not implemented until an algorithm needs them.
 DEFERRED_PARAM_TYPES: tuple[str, ...] = ()
 # A seed is a whole number in this range (fits NumPy's and OpenCV's seeds).
@@ -61,6 +65,11 @@ class ParamSpec:
         return dict(self.default_for).get(referred, self.default)
 
     @property
+    def full_turn(self) -> bool:
+        """An angle whose bounds span a whole turn (so it wraps rather than clamps)."""
+        return self.type == "angle" and self.max - self.min >= 360.0 - 1e-9
+
+    @property
     def display_label(self) -> str:
         return self.label or self.name.replace("_", " ").capitalize()
 
@@ -80,6 +89,18 @@ class ParamSpec:
             if len(value) != 3:
                 raise ValueError(f"{self.name}: a color needs 3 numbers, got {value!r}")
             return tuple(min(max(float(c), 0.0), 1.0) for c in value)
+        if self.type == "point":
+            # (x, y) as fractions of the canvas, x right, y down (a tuple, like color).
+            if isinstance(value, (str, bytes)) or len(value) != 2:
+                raise ValueError(f"{self.name}: a point needs 2 numbers, got {value!r}")
+            return tuple(min(max(float(v), float(self.min)), float(self.max)) for v in value)
+        if self.type == "angle":
+            # Degrees. Outside a full turn's bounds a value wraps round (190 becomes -170
+            # in -180..180; both ends are kept as they are); a part of one is clamped.
+            v = float(value)
+            if self.full_turn and not self.min <= v <= self.max:
+                return float(self.min + (v - self.min) % 360.0)
+            return min(max(v, float(self.min)), float(self.max))
         if self.type == "range":
             # (low, high) floats within min..max, low never above high (a tuple, like color).
             if isinstance(value, (str, bytes)) or len(value) != 2:
@@ -185,6 +206,33 @@ def _parse_param(name: str, spec: Any, errors: list[str]) -> ParamSpec | None:
                 errors.append(f"{where}: step must be positive")
         if len(errors) == n_before:
             default = (float(default[0]), float(default[1]))
+    elif ptype in ("point", "angle"):
+        if ptype == "point" and not (isinstance(default, (list, tuple)) and len(default) == 2
+                                     and all(_is_number(v) for v in default)):
+            errors.append(f"{where}: default must be 2 numbers [x, y] (fractions of the canvas)")
+        if ptype == "angle" and not _is_number(default):
+            errors.append(f"{where}: default must be a number (degrees)")
+        for key, v in (("min", lo), ("max", hi), ("step", step)):
+            if v is not None and not _is_number(v):
+                errors.append(f"{where}: {key} must be a number")
+        if spatial:
+            errors.append(f"{where}: spatial only applies to float, int and range")
+        if len(errors) == n_before:
+            dlo, dhi = POINT_BOUNDS if ptype == "point" else ANGLE_BOUNDS
+            lo = float(dlo if lo is None else lo)
+            hi = float(dhi if hi is None else hi)
+            if lo >= hi:
+                errors.append(f"{where}: min must be less than max")
+            elif ptype == "angle" and hi - lo > 360:
+                errors.append(f"{where}: an angle's min and max span at most 360 degrees")
+            elif ptype == "point" and not all(lo <= v <= hi for v in default):
+                errors.append(f"{where}: default {list(default)} is outside [{lo}, {hi}]")
+            elif ptype == "angle" and not lo <= default <= hi:
+                errors.append(f"{where}: default {default} is outside [{lo}, {hi}]")
+            if step is not None and step <= 0:
+                errors.append(f"{where}: step must be positive")
+        if len(errors) == n_before:
+            default = (float(default[0]), float(default[1])) if ptype == "point" else float(default)
     elif ptype in ("float", "int"):
         if ptype == "float" and not _is_number(default):
             errors.append(f"{where}: default must be a number")
@@ -203,7 +251,7 @@ def _parse_param(name: str, spec: Any, errors: list[str]) -> ParamSpec | None:
     else:
         for key in ("min", "max", "step"):
             if key in spec:
-                errors.append(f"{where}: {key} only applies to float, int and range")
+                errors.append(f"{where}: {key} only applies to float, int, range, point and angle")
         if spatial:
             errors.append(f"{where}: spatial only applies to float, int and range")
 
@@ -247,7 +295,7 @@ def _parse_param(name: str, spec: Any, errors: list[str]) -> ParamSpec | None:
             sub_errors: list[str] = []
             _parse_param(name, sub, sub_errors)
             errors.extend(e.replace(where, f"{where}.default_for[{kind!r}]", 1) for e in sub_errors)
-        default_for = tuple(sorted((k, tuple(float(x) for x in v) if ptype in ("color", "range") and isinstance(v, (list, tuple)) else v) for k, v in raw_for.items()))
+        default_for = tuple(sorted((k, tuple(float(x) for x in v) if ptype in ("color", "range", "point") and isinstance(v, (list, tuple)) else v) for k, v in raw_for.items()))
 
     if len(errors) != n_before:
         return None

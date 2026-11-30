@@ -6,6 +6,10 @@ is one slider with two thumbs (low and high), shown as "low – high".
 Numeric parameters without bounds fall back to a spin box. A seed is a spin box
 with a 🎲 button that picks a new random seed. A color is a swatch that opens a
 color dialog, its hex code, and a ↺ button that resets it to the default.
+An angle is a dial with an arrow (0° to the right, counter-clockwise positive, as
+on screen); consecutive angles share a row, up to three. A point is two spin boxes
+(x, y as fractions of the canvas), a ⌖ Pick button that places it by clicking or
+dragging on the viewer, and ↺.
 """
 
 import math
@@ -13,7 +17,7 @@ import random
 from typing import Any
 
 from PySide6.QtCore import QPointF, QRectF, QSignalBlocker, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPalette
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -34,6 +38,8 @@ from imgfx.gui import wheel
 
 # Slider resolution for floats without a step.
 _FLOAT_SLIDER_STEPS = 1000
+# Angles side by side in one row, at most.
+_DIALS_PER_ROW = 3
 
 
 def _hex(rgb) -> str:
@@ -157,10 +163,147 @@ class RangeSlider(QWidget):
         p.end()
 
 
+class AngleDial(QWidget):
+    """A round dial with an arrow pointing at an angle in degrees: 0° to the right,
+    counter-clockwise positive (as on screen, y up). Press or drag anywhere on it to
+    point the arrow there (Shift: whole multiples of 15°); arrow keys step it.
+    Bounds that span less than a full turn are drawn as the dial's lit part, and the
+    arrow stops at their ends. Double-click emits `double_clicked` (reset)."""
+
+    value_changed = Signal(float)
+    double_clicked = Signal()
+
+    SIZE = 64
+
+    def __init__(self, lo: float = -180.0, hi: float = 180.0, step: float = 1.0, parent=None):
+        super().__init__(parent)
+        self._lo, self._hi, self._step = float(lo), float(hi), float(step or 1.0)
+        self._value = 0.0
+        self.setFixedSize(self.SIZE, self.SIZE)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    @property
+    def full_turn(self) -> bool:
+        return self._hi - self._lo >= 360.0 - 1e-9
+
+    def value(self) -> float:
+        return self._value
+
+    def set_value(self, value: float) -> None:
+        """Point the arrow without emitting `value_changed`."""
+        if value != self._value:
+            self._value = float(value)
+            self.update()
+
+    def fit(self, angle: float) -> float:
+        """`angle` (any number of degrees) within the bounds: wrapped round a full turn,
+        else the nearest end of the arc it is outside."""
+        if self.full_turn:
+            v = self._lo + (angle - self._lo) % 360.0
+            return self._hi if abs(v - self._lo) < 1e-9 and angle > self._lo + 180 else v
+        mid = (self._lo + self._hi) / 2
+        v = mid + (angle - mid + 180.0) % 360.0 - 180.0  # nearest turn to the arc's middle
+        return min(max(v, self._lo), self._hi)
+
+    def _set(self, value: float) -> None:
+        value = self.fit(value)
+        if abs(value - self._value) > 1e-9:
+            self._value = value
+            self.update()
+            self.value_changed.emit(value)
+
+    def _angle_at(self, pos: QPointF, coarse: bool) -> float | None:
+        dx, dy = pos.x() - self.width() / 2, self.height() / 2 - pos.y()
+        if math.hypot(dx, dy) < 3:
+            return None  # too near the centre to have a direction
+        a = math.degrees(math.atan2(dy, dx))
+        q = 15.0 if coarse else self._step
+        return round(a / q) * q
+
+    def mousePressEvent(self, event):
+        self._drag(event)
+
+    def mouseMoveEvent(self, event):
+        if event.buttons() & Qt.MouseButton.LeftButton:
+            self._drag(event)
+
+    def _drag(self, event):
+        a = self._angle_at(event.position(), bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+        if a is not None:
+            self._set(a)
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event):
+        self.double_clicked.emit()
+        event.accept()
+
+    def keyPressEvent(self, event):
+        step = {Qt.Key.Key_Left: -1, Qt.Key.Key_Down: -1, Qt.Key.Key_Right: 1, Qt.Key.Key_Up: 1}.get(event.key())
+        if step is None:
+            return super().keyPressEvent(event)
+        v = self._value + step * self._step
+        if not self.full_turn:
+            v = min(max(v, self._lo), self._hi)
+        self._set(v)
+        event.accept()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pal = self.palette()
+        c = QPointF(self.width() / 2, self.height() / 2)
+        r = self.SIZE / 2 - 3
+        ring = QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r)
+        mid, hi = pal.color(QPalette.ColorRole.Mid), pal.color(QPalette.ColorRole.Highlight)
+        # Face, with the reachable arc lit when the bounds are part of a turn.
+        p.setPen(QPen(mid, 1))
+        p.setBrush(pal.color(QPalette.ColorRole.Base))
+        p.drawEllipse(ring)
+        if not self.full_turn:
+            arc = QColor(hi)
+            arc.setAlpha(60)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(arc)
+            p.drawPie(ring, round(self._lo * 16), round((self._hi - self._lo) * 16))
+        # Ticks every 45°, longer at the quarters.
+        p.setPen(QPen(mid, 1))
+        for k in range(8):
+            a = math.radians(45 * k)
+            inner = r - (6 if k % 2 == 0 else 3)
+            p.drawLine(QPointF(c.x() + inner * math.cos(a), c.y() - inner * math.sin(a)),
+                       QPointF(c.x() + r * math.cos(a), c.y() - r * math.sin(a)))
+        # The arrow.
+        a = math.radians(self._value)
+        ux, uy = math.cos(a), -math.sin(a)
+        tip = QPointF(c.x() + (r - 2) * ux, c.y() + (r - 2) * uy)
+        p.setPen(QPen(hi, 2.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(c, QPointF(c.x() + (r - 9) * ux, c.y() + (r - 9) * uy))
+        head = QPainterPath(tip)
+        for side in (1, -1):
+            head.lineTo(QPointF(tip.x() - 9 * ux - side * 4.5 * uy, tip.y() - 9 * uy + side * 4.5 * ux))
+        head.closeSubpath()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(hi)
+        p.drawPath(head)
+        p.drawEllipse(c, 2.5, 2.5)
+        if self.hasFocus():
+            p.setPen(QPen(hi, 1, Qt.PenStyle.DotLine))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(ring.adjusted(-2, -2, 2, 2))
+        p.end()
+
+
 class _ParamEditor(QWidget):
     """One parameter's controls. Emits `changed(value)` with the coerced value."""
 
     changed = Signal(object)
+    # The same with the parameter's name, so the panel connects signal to signal: a
+    # lambda capturing the panel would make a reference cycle, and Python may then free
+    # these widgets from whichever thread runs the cycle collector (a preview worker),
+    # which corrupts Qt's memory.
+    named_changed = Signal(str, object)
+    pick_toggled = Signal(str, bool)   # a point's ⌖ Pick button: name, on
 
     def __init__(self, spec: ParamSpec, default: Any = None, parent=None):
         super().__init__(parent)
@@ -174,6 +317,11 @@ class _ParamEditor(QWidget):
         self._combo: QComboBox | None = None
         self._swatch: QToolButton | None = None
         self._color: tuple[float, float, float] | None = None
+        self._dial: AngleDial | None = None
+        self._xy: tuple[QDoubleSpinBox, QDoubleSpinBox] | None = None
+        self._pick: QToolButton | None = None
+
+        self.changed.connect(self._emit_named)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -183,6 +331,10 @@ class _ParamEditor(QWidget):
             self._check = QCheckBox(spec.display_label)
             self._check.toggled.connect(lambda v: self.changed.emit(bool(v)))
             layout.addWidget(self._check)
+            return
+
+        if spec.type == "angle":
+            self._build_dial(layout)
             return
 
         top = QHBoxLayout()
@@ -218,6 +370,35 @@ class _ParamEditor(QWidget):
             row.addWidget(self._swatch, 1)
             row.addWidget(reset)
             layout.addLayout(row)
+        elif spec.type == "point":
+            self._value_label = QLabel()
+            top.addWidget(self._value_label)
+            row = QHBoxLayout()
+            spins = []
+            for axis in ("x", "y"):
+                spin = QDoubleSpinBox()
+                spin.setRange(spec.min, spec.max)
+                spin.setDecimals(3)
+                spin.setSingleStep(spec.step or 0.01)
+                spin.setKeyboardTracking(False)
+                spin.setToolTip(f"{axis}: a fraction of the canvas {'width, from the left' if axis == 'x' else 'height, from the top'}")
+                spin.valueChanged.connect(self._from_spins)
+                row.addWidget(QLabel(axis))
+                row.addWidget(spin, 1)
+                spins.append(spin)
+            self._xy = (spins[0], spins[1])
+            self._pick = QToolButton()
+            self._pick.setText("⌖ Pick")
+            self._pick.setCheckable(True)
+            self._pick.setToolTip("Click or drag on the result to place it; Esc ends")
+            self._pick.toggled.connect(self._emit_pick)
+            reset = QToolButton()
+            reset.setText("↺")
+            reset.setToolTip(f"Reset to {self._format_point(self.default)}")
+            reset.clicked.connect(self.reset)
+            row.addWidget(self._pick)
+            row.addWidget(reset)
+            layout.addLayout(row)
         elif spec.type == "enum":
             self._combo = QComboBox()
             self._combo.addItems(spec.options)
@@ -243,7 +424,54 @@ class _ParamEditor(QWidget):
         else:
             self._spin = self._make_spin()
             layout.addWidget(self._spin)
-        wheel.guard(*(w for w in (self._slider, self._spin, self._combo) if w is not None))
+        wheel.guard(*(w for w in (self._slider, self._spin, self._combo, *(self._xy or ())) if w is not None))
+
+    def _build_dial(self, layout: QVBoxLayout) -> None:
+        """An angle: its label, the dial and the value, centred in a narrow column."""
+        spec = self.spec
+        name = QLabel(spec.display_label)
+        name.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        name.setWordWrap(True)
+        self._dial = AngleDial(spec.min, spec.max, spec.step or 1.0)
+        self._dial.setToolTip(f"Drag to turn; Shift snaps to 15°; double-click resets to {self._format_angle(self.default)}")
+        self._dial.value_changed.connect(self._from_dial)
+        self._dial.double_clicked.connect(self.reset)
+        self._value_label = QLabel()
+        self._value_label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        layout.addWidget(name)
+        layout.addWidget(self._dial, 0, Qt.AlignmentFlag.AlignHCenter)
+        layout.addWidget(self._value_label)
+
+    def _emit_named(self, value) -> None:
+        self.named_changed.emit(self.spec.name, value)
+
+    def _emit_pick(self, on: bool) -> None:
+        self.pick_toggled.emit(self.spec.name, on)
+
+    def _format_angle(self, value: float) -> str:
+        d = self._decimals() if self.spec.step and self.spec.step < 1 else 0
+        sign = "+" if self.spec.min < 0 and value > 0 else ""
+        return f"{sign}{value:.{d}f}°"
+
+    @staticmethod
+    def _format_point(value) -> str:
+        return f"{value[0]:.2f}, {value[1]:.2f}"
+
+    def _from_dial(self, value: float) -> None:
+        value = self.spec.coerce(value)
+        self._value_label.setText(self._format_angle(value))
+        self.changed.emit(value)
+
+    def _from_spins(self) -> None:
+        value = self.spec.coerce((self._xy[0].value(), self._xy[1].value()))
+        self._value_label.setText(self._format_point(value))
+        self.changed.emit(value)
+
+    def set_picking(self, on: bool) -> None:
+        """Show a point's Pick button as on or off without emitting `pick_toggled`."""
+        if self._pick is not None:
+            with QSignalBlocker(self._pick):
+                self._pick.setChecked(on)
 
     # --- numeric helpers ---
 
@@ -291,7 +519,15 @@ class _ParamEditor(QWidget):
     def set_value(self, value: Any) -> None:
         """Show a value without emitting `changed`."""
         value = self.spec.coerce(value)
-        if self._swatch is not None:
+        if self._dial is not None:
+            self._dial.set_value(value)
+            self._value_label.setText(self._format_angle(value))
+        elif self._xy is not None:
+            for spin, v in zip(self._xy, value):
+                with QSignalBlocker(spin):
+                    spin.setValue(v)
+            self._value_label.setText(self._format_point(value))
+        elif self._swatch is not None:
             self._color = value
             self._value_label.setText(_hex(value))
             self._swatch.setStyleSheet(f"QToolButton {{ background-color: {_hex(value)}; }}")
@@ -342,6 +578,7 @@ class ParamPanel(QWidget):
     """Stack of editors for one algorithm. Emits `value_changed(name, value)`."""
 
     value_changed = Signal(str, object)
+    point_pick_toggled = Signal(str, bool)   # a point parameter's ⌖ Pick button
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -363,13 +600,34 @@ class ParamPanel(QWidget):
         if not alg.params:
             self._layout.addWidget(QLabel("No parameters."))
             return
+        dials: QHBoxLayout | None = None   # the row the last angle went in, while angles follow
         for name, spec in alg.params.items():
             default = defaults.get(name, spec.default)
             editor = _ParamEditor(spec, default)
             editor.set_value(values.get(name, default))
-            editor.changed.connect(lambda v, n=name: self.value_changed.emit(n, v))
+            editor.named_changed.connect(self.value_changed)
+            editor.pick_toggled.connect(self.point_pick_toggled)
             if spec.spatial:
                 editor.setToolTip(f"Pixels on an image {REFERENCE_LONG_SIDE} px on its long side; "
                                   "scaled to the actual image, so it looks the same at any size")
-            self._layout.addWidget(editor)
+            if spec.type == "angle":
+                if dials is None or dials.count() >= _DIALS_PER_ROW:
+                    row = QWidget()
+                    dials = QHBoxLayout(row)
+                    dials.setContentsMargins(0, 0, 0, 0)
+                    self._layout.addWidget(row)
+                dials.addWidget(editor, 1, Qt.AlignmentFlag.AlignTop)
+            else:
+                dials = None
+                self._layout.addWidget(editor)
             self._editors[name] = editor
+
+    def set_value(self, name: str, value: Any) -> None:
+        """Show a new value for one parameter (e.g. placed on the viewer) without emitting."""
+        if name in self._editors:
+            self._editors[name].set_value(value)
+
+    def set_point_picking(self, name: str | None) -> None:
+        """Show the Pick button of point `name` on and every other one off, without emitting."""
+        for n, editor in self._editors.items():
+            editor.set_picking(n == name)
