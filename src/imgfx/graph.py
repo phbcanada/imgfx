@@ -313,6 +313,29 @@ class Pipeline:
             self.output = ids.get(other.output) if other.output is not None else None
         return added
 
+    def import_network(self, other: Pipeline, algorithms: dict[str, Algorithm]) -> list[int]:
+        """Add a copy of `other`'s stages at the end, unconnected to this pipeline's, to
+        borrow its effects. A file stage of `other` showing the same image as a file stage
+        already here is not copied: its users use the existing one. The canvas, the canvas
+        size and the output stay as they are. Returns the ids of the added stages, in order."""
+        output, before = self.output_id(), len(self.stages)
+        existing = {_same_file(s.path): s.id for s in self.stages
+                    if isinstance(s, FileStage) and s.path is not None}
+        added = self.append(other, algorithms)
+        if before:  # the output stays the one shown (marked or, until now, the last)
+            self.output = output
+        reuse = {}
+        for s in self.stages[before:]:
+            if isinstance(s, FileStage) and s.path is not None and _same_file(s.path) in existing:
+                reuse[s.id] = existing[_same_file(s.path)]
+        if reuse:
+            self.stages = [s for s in self.stages if s.id not in reuse]
+            self.stages = [dataclasses.replace(s, inputs=tuple(reuse.get(i, i) for i in s.inputs))
+                           if isinstance(s, AlgoStage) else s for s in self.stages]
+            for sid in reuse:
+                self.positions.pop(sid, None)
+        return [sid for sid in added if sid not in reuse]
+
     def _insert_at(self, after: int | None) -> int:
         return len(self.stages) if after is None else self.index(after) + 1
 
@@ -576,6 +599,14 @@ class Pipeline:
     @classmethod
     def loads(cls, text: str) -> Pipeline:
         return cls.from_json(json.loads(text))
+
+
+def _same_file(path: Path) -> str:
+    """A key that is equal for two paths to the same file (symlinks and .. resolved)."""
+    try:
+        return str(Path(path).resolve())
+    except OSError:
+        return str(Path(path).absolute())
 
 
 def _jsonable(values: dict[str, Any]) -> dict[str, Any]:

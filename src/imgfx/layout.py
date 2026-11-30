@@ -174,6 +174,45 @@ def place_block(pipeline: Pipeline, ids: Sequence[int]) -> dict[int, Pos]:
     return arrange(stages, (x, y))
 
 
+def place_below(pipeline: Pipeline, ids: Sequence[int]) -> dict[int, Pos]:
+    """Positions for an imported network: below every other placed stage, left-aligned
+    with them, a few rows down. Its saved arrangement is kept if every stage has a
+    position; otherwise it is laid out among itself."""
+    chosen = set(ids)
+    stages = [s for s in pipeline.stages if s.id in chosen]
+    others = _boxes(pipeline, chosen)
+    if not others:
+        x, y = 0.0, 0.0
+    else:
+        x = min(p[0] for p, _ in others)
+        y = max(p[1] + h for p, h in others) + 3 * ROW_GAP
+    if stages and all(s.id in pipeline.positions for s in stages):
+        own = {s.id: pipeline.positions[s.id] for s in stages}
+        left, top = min(px for px, _ in own.values()), min(py for _, py in own.values())
+        block = {sid: (x + px - left, y + py - top) for sid, (px, py) in own.items()}
+    else:
+        block = arrange(stages, (x, y))
+    # Stages fed from outside the block (a file it shares with the rest) go right of their
+    # inputs, so those edges still flow left to right.
+    shift = 0.0
+    for s in stages:
+        if isinstance(s, AlgoStage):
+            for i in s.inputs:
+                if i is not None and i not in chosen and i in pipeline.positions:
+                    shift = max(shift, pipeline.positions[i][0] + CARD_WIDTH + COLUMN_GAP - block[s.id][0])
+    return {sid: (px + shift, py) for sid, (px, py) in block.items()}
+
+
+def arrange_in_place(pipeline: Pipeline, ids: Sequence[int]) -> dict[int, Pos]:
+    """Lay out some stages among themselves (Arrange with several cards selected), with
+    the top-left corner where their top-left one was."""
+    chosen = set(ids)
+    stages = [s for s in pipeline.stages if s.id in chosen]
+    placed = [pipeline.positions[s.id] for s in stages if s.id in pipeline.positions]
+    origin = (min(p[0] for p in placed), min(p[1] for p in placed)) if placed else (0.0, 0.0)
+    return arrange(stages, origin)
+
+
 def fill_missing(pipeline: Pipeline) -> list[int]:
     """Give every stage without a position one: the whole graph is arranged if no stage
     has a position, otherwise each missing stage is placed like a new one. Returns the

@@ -87,6 +87,7 @@ class MainWindow(QMainWindow):
         self.node_view.add_algorithm_at.connect(self.add_algorithm)
         self.node_view.enable_requested.connect(self.toggle_enabled)
         self.node_view.canvas_requested.connect(self.set_canvas_file)
+        self.node_view.import_requested.connect(self.import_network)
         self.setAcceptDrops(True)  # images and .imgfx files dropped anywhere in the window
 
         # Top right: the selected stage
@@ -204,6 +205,9 @@ class MainWindow(QMainWindow):
                                     triggered=self.open_dialog))
         self._recent_menu = file_menu.addMenu("Open &Recent")
         self._recent_menu.aboutToShow.connect(self._fill_recent_menu)
+        file_menu.addAction(QAction("&Import Network…", self, shortcut=QKeySequence("Ctrl+Shift+I"),
+                                    toolTip="Add the stages of another saved network next to this one",
+                                    triggered=self.import_dialog))
         file_menu.addSeparator()
         file_menu.addAction(QAction("&Save", self, shortcut=QKeySequence.StandardKey.Save, triggered=self.save))
         file_menu.addAction(QAction("Save &As…", self, shortcut=QKeySequence("Ctrl+Shift+S"),
@@ -420,6 +424,35 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Open", f"{len(doc.missing_files)} file(s) not found:\n{shown}{more}\n\n"
                                 "Select each one and use Replace File….")
 
+    def import_dialog(self) -> None:
+        start = str(self._doc_path.parent) if self._doc_path else self._folder("pipelines")
+        path, _ = QFileDialog.getOpenFileName(self, "Import network", start, PIPELINE_FILTER)
+        if path:
+            self.import_network(path)
+
+    def import_network(self, path: str | Path) -> None:
+        """Add the stages of a saved network (or template, or render sidecar) below the
+        current one, unconnected to it, and select them so they can be moved together."""
+        path = Path(path).absolute()
+        try:
+            doc = document.load(path, self.algorithms)
+        except (OSError, PipelineError) as e:
+            QMessageBox.warning(self, "Import Network", f"Could not import {path.name}:\n{e}")
+            return
+        self._remember_folder("pipelines", path)
+        added = self.pipeline.import_network(doc.pipeline, self.algorithms)
+        for note in doc.notes + self.pipeline.update_algorithms(self.algorithms):
+            log.warning(note)
+        self.pipeline.positions.update(layout.place_below(self.pipeline, added))
+        log.info("Imported %s (%d stage(s))", path.name, len(added))
+        self._changed(structure=True)
+        self.node_view.select_many(added)
+        self.node_view.show_stages(added)
+        if doc.missing_files:
+            shown = "\n".join(str(p) for p in doc.missing_files[:10])
+            QMessageBox.warning(self, "Import Network", f"{len(doc.missing_files)} file(s) not found:\n{shown}\n\n"
+                                "Select each one and use Replace File….")
+
     def save(self) -> bool:
         if self._doc_path is None:
             return self.save_as()
@@ -558,8 +591,13 @@ class MainWindow(QMainWindow):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
+        merge = bool(event.modifiers() & Qt.KeyboardModifier.AltModifier)
         for url in event.mimeData().urls():
-            self.add_file(url.toLocalFile())
+            path = url.toLocalFile()
+            if merge and Path(path).suffix.lower() in (document.EXTENSION, ".json"):
+                self.import_network(path)  # ⌥-drop: import, not open
+            else:
+                self.add_file(path)
 
     # --- editing the pipeline ---
 
@@ -664,15 +702,17 @@ class MainWindow(QMainWindow):
         return cached.referred if cached else None
 
     def remove_stage(self) -> None:
-        sid = self._selected()
-        if sid is None:
+        """Remove the selected stages. Their users are reconnected one removal at a time,
+        so the users of a removed chain end up on the first stage before it."""
+        ids = self.node_view.selected_ids()
+        if not ids:
             return
+        i = min(self.pipeline.index(sid) for sid in ids)
         try:
-            i = self.pipeline.index(sid)
-            self.pipeline.remove(sid, self.algorithms)
+            for sid in ids:
+                self.pipeline.remove(sid, self.algorithms)
         except PipelineError as e:
             self.statusBar().showMessage(str(e), 5000)
-            return
         rest = self.pipeline.stages
         self._changed(structure=True, select=rest[min(i, len(rest) - 1)].id if rest else None)
 
@@ -683,7 +723,12 @@ class MainWindow(QMainWindow):
         self._mark_edited()
 
     def arrange(self) -> None:
-        """Lay out every stage automatically."""
+        """Lay out every stage automatically, or only the selected ones when there are several."""
+        chosen = self.node_view.selected_ids()
+        if len(chosen) > 1:
+            self.pipeline.positions.update(layout.arrange_in_place(self.pipeline, chosen))
+            self._changed(structure=True)
+            return
         if self.pipeline.stages:
             self.pipeline.positions = layout.arrange(self.pipeline.stages)
             self._changed(structure=True)
@@ -698,8 +743,10 @@ class MainWindow(QMainWindow):
     def toggle_enabled(self) -> None:
         sid = self._selected()
         if sid is not None:
-            self.pipeline.set_enabled(sid, not self.pipeline.stage(sid).enabled)
-            self._changed(structure=True, select=sid)
+            enabled = not self.pipeline.stage(sid).enabled
+            for other in self.node_view.selected_ids():
+                self.pipeline.set_enabled(other, enabled)
+            self._changed(structure=True)
 
     def _update_enable_action(self) -> None:
         sid = self._selected()
@@ -868,6 +915,7 @@ class MainWindow(QMainWindow):
             elif stage.algorithm in self.algorithms:
                 defaults = self.algorithms[stage.algorithm].defaults(self._first_input_referred(sid))
         self.stage_panel.show_stage(self.pipeline, sid, self.algorithms, info, defaults)
+        self.stage_panel.set_also_selected(len(self.node_view.selected_ids()) - 1)
 
     # --- rendering ---
 

@@ -25,7 +25,7 @@ from collections.abc import Callable
 import shiboken6
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
-    QAction, QBrush, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen, QPixmap,
+    QAction, QBrush, QKeySequence, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen, QPixmap,
 )
 from PySide6.QtWidgets import (
     QGraphicsItem, QGraphicsPathItem, QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView, QHBoxLayout,
@@ -243,13 +243,24 @@ class Card(QGraphicsItem):
 
     def mousePressEvent(self, event):
         self._press_pos = QPointF(self.pos())
+        _shift_toggles(event)
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.view.owner._primary = self.stage_id
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event):
+        _shift_toggles(event)
         super().mouseReleaseEvent(event)
         if self._press_pos is not None and self.pos() != self._press_pos:
             self.view.cards_moved()
         self._press_pos = None
+
+
+def _shift_toggles(event) -> None:
+    """Shift-click adds a card to the selection or takes it out, like Cmd-click (which Qt
+    handles as Control)."""
+    if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+        event.setModifiers(event.modifiers() | Qt.KeyboardModifier.ControlModifier)
 
 
 class Edge(QGraphicsPathItem):
@@ -336,6 +347,8 @@ class _View(QGraphicsView):
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self.owner.current_id() is not None:
             self.owner.remove_requested.emit()
+        elif event.matches(QKeySequence.StandardKey.SelectAll):
+            self.owner.select_many([c.stage_id for c in self.owner.cards.values()])
         elif event.key() == Qt.Key.Key_Tab and not event.modifiers():
             pos = self.mapFromGlobal(self.cursor().pos())
             if not self.viewport().rect().contains(pos):
@@ -453,6 +466,11 @@ class _View(QGraphicsView):
                 self._start_drag(hit)
                 event.accept()
                 return
+            if (event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+                    and self.itemAt(event.position().toPoint()) is None):
+                # A selection box; with Cmd too it adds to the selection (Qt: Control).
+                self.setDragMode(QGraphicsView.DragMode.RubberBandDrag)
+                self.setRubberBandSelectionMode(Qt.ItemSelectionMode.IntersectsItemShape)
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
@@ -473,7 +491,11 @@ class _View(QGraphicsView):
         while item is not None and not isinstance(item, Card):
             item = item.parentItem()
         if isinstance(item, Card):
-            self.owner.select(item.stage_id)
+            if item.isSelected():
+                self.owner._primary = item.stage_id
+                self.owner._on_selection()
+            else:
+                self.owner.select(item.stage_id)
             self.owner.card_menu(item).exec(event.globalPos())
         else:
             self.owner.show_add_menu(event.pos(), None)
@@ -483,14 +505,18 @@ class _View(QGraphicsView):
             self._finish_drag(event.position())
             event.accept()
             return
+        if self.dragMode() == QGraphicsView.DragMode.RubberBandDrag:
+            super().mouseReleaseEvent(event)
+            self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+            return
         # ScrollHandDrag clears the selection after a click on the background; keep it.
-        kept = self.owner.current_id()
+        kept, primary = self.owner.selected_ids(), self.owner.current_id()
         background = self.itemAt(event.position().toPoint()) is None
         self.scene().blockSignals(background)
         try:
             super().mouseReleaseEvent(event)
-            if background and kept is not None and self.owner.current_id() is None:
-                self.owner.select(kept)
+            if background and kept and not self.owner.selected_ids():
+                self.owner.select_many(kept, primary)
         finally:
             self.scene().blockSignals(False)
 
@@ -509,8 +535,13 @@ class _View(QGraphicsView):
 
     def dropEvent(self, event):
         at = self.mapToScene(event.position().toPoint())
+        merge = bool(event.modifiers() & Qt.KeyboardModifier.AltModifier)
         for n, url in enumerate(event.mimeData().urls()):
-            self.owner.file_dropped.emit(url.toLocalFile(), (at.x(), at.y() + n * 110))
+            path = url.toLocalFile()
+            if merge and path.lower().endswith((".imgfx", ".json")):
+                self.owner.import_requested.emit(path)  # ⌥-drop: import, not open
+            else:
+                self.owner.file_dropped.emit(path, (at.x(), at.y() + n * 110))
 
 
 class NodeView(QWidget):
@@ -528,10 +559,12 @@ class NodeView(QWidget):
     add_algorithm_at = Signal(str, object, object)  # algorithm id, source stage id or None, (x, y)
     enable_requested = Signal()            # toggle the selected stage
     canvas_requested = Signal(int)         # use this file stage as the canvas
+    import_requested = Signal(str)         # a network file dropped with ⌥: add its stages
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.cards: dict[int, Card] = {}
+        self._primary: int | None = None  # the card clicked last: the settings show it
         self._results: list[Algorithm | LoadError] = []
         self._pipeline: Pipeline | None = None
         self._algorithms: dict[str, Algorithm] = {}
@@ -686,11 +719,13 @@ class NodeView(QWidget):
     def card_menu(self, card: Card) -> QMenu:
         menu = QMenu(self)
         menu.addAction("Make Output Stage", self.output_requested.emit).setEnabled(not card.is_output)
-        menu.addAction("Enable Stage" if not card.enabled else "Disable Stage", self.enable_requested.emit)
+        n = len(self.selected_ids())
+        stages = f"{n} Stages" if n > 1 else "Stage"
+        menu.addAction(f"Enable {stages}" if not card.enabled else f"Disable {stages}", self.enable_requested.emit)
         if card.is_file and self._n_files > 1:
             menu.addAction("Use as Canvas", lambda: self.canvas_requested.emit(card.stage_id))
         menu.addSeparator()
-        menu.addAction("Remove Stage", self.remove_requested.emit)
+        menu.addAction(f"Remove {stages}", self.remove_requested.emit)
         return menu
 
     def link_status(self, source: int, target: int, k: int) -> str:
@@ -717,7 +752,9 @@ class NodeView(QWidget):
     ) -> None:
         """Rebuild the cards and edges. `notes` holds short markers for stages without a
         picture ("error", "needs Run", ...). Keeps the selection unless `select` is given."""
-        current = select if select is not None else self.current_id()
+        chosen = [select] if select is not None else self.selected_ids()
+        if select is not None:
+            self._primary = select
         self._pipeline, self._algorithms = pipeline, algorithms
         scene = self.view.scene()
         was_empty = not self.cards
@@ -768,8 +805,9 @@ class NodeView(QWidget):
                 declared = alg.types[k] if alg is not None and k < len(alg.types) else "any"
                 how = pipeline.connection(declared, src, algorithms)
                 scene.addItem(Edge(self.cards[src], self.cards[stage.id], k, how))
-        if current in self.cards:
-            self.cards[current].setSelected(True)
+        for sid in chosen:
+            if sid in self.cards:
+                self.cards[sid].setSelected(True)
         scene.blockSignals(False)
         self._grow_scene()
         self._update_buttons()
@@ -787,19 +825,53 @@ class NodeView(QWidget):
                 self.cards[sid].set_out_kind(kind)
 
     def current_id(self) -> int | None:
-        chosen = [c for c in self.cards.values() if c.isSelected()]
-        return chosen[0].stage_id if chosen else None
+        """The stage the settings show: the selected card clicked last, else the first
+        selected one."""
+        chosen = self.selected_ids()
+        if self._primary in chosen:
+            return self._primary
+        return chosen[0] if chosen else None
+
+    def selected_ids(self) -> list[int]:
+        """Every selected stage, in list order."""
+        return [sid for sid, c in self.cards.items() if shiboken6.isValid(c) and c.isSelected()]
 
     def select(self, stage_id: int | None) -> None:
+        self.select_many([] if stage_id is None else [stage_id])
+
+    def select_many(self, ids, primary: int | None = None) -> None:
+        """Select these stages only; `primary` (default: the first) is the one shown."""
+        ids = [sid for sid in ids if sid in self.cards]
         scene = self.view.scene()
+        self._primary = primary if primary in ids else (ids[0] if ids else None)
+        scene.blockSignals(True)
         scene.clearSelection()
-        if stage_id in self.cards:
-            self.cards[stage_id].setSelected(True)
+        for sid in ids:
+            self.cards[sid].setSelected(True)
+        scene.blockSignals(False)
+        self._on_selection()
+
+    def show_stages(self, ids) -> None:
+        """Scroll so these cards are in view (their top-left ones, if they don't all fit)."""
+        rect = QRectF()
+        for sid in ids:
+            if sid in self.cards:
+                rect = rect.united(self.cards[sid].sceneBoundingRect())
+        if rect.isNull():
+            return
+        port = self.view.viewport().rect()
+        x = rect.center().x() if rect.width() <= port.width() else rect.left() + port.width() / 2 - HOME_MARGIN
+        y = rect.center().y() if rect.height() <= port.height() else rect.top() + port.height() / 2 - HOME_MARGIN
+        self.view.centerOn(x, y)
 
     def clear(self) -> None:
         """Forget the cards (before showing another pipeline, whose ids may repeat)."""
-        self.view.scene().clear()
         self.cards.clear()
+        scene = self.view.scene()
+        scene.blockSignals(True)
+        scene.clear()
+        scene.blockSignals(False)
+        self._on_selection()
 
     def fit(self) -> None:
         """Scroll to the cards: centred if they fit in the view, else showing the top-left

@@ -130,3 +130,26 @@ def test_templates_keep_positions():
     t = doc_mod.make_template(p, "T", "", {ids[0]: ("Photo", ""), ids[3]: ("Other", "")})
     q = doc_mod.apply_template(doc_mod.from_json(doc_mod.to_json(t, None), None))
     assert q.positions == {k: (round(x, 1), round(y, 1)) for k, (x, y) in p.positions.items()}
+
+
+def test_place_below_puts_an_imported_network_under_the_rest():
+    p, found, ids = chain()
+    layout.fill_missing(p)
+    bottom = max(y + card_height(n_inputs(p.stage(i))) for i, (_, y) in p.positions.items())
+    left = min(x for x, _ in p.positions.values())
+    other, _, _ = chain()
+    added = p.import_network(other, found)
+    block = layout.place_below(p, added)
+    assert set(block) == set(added)
+    assert min(x for x, _ in block.values()) >= left and min(y for _, y in block.values()) > bottom
+    p.positions.update(block)
+    assert edges_flow_right(p) and boxes_overlap(p) == []
+
+
+def test_arrange_in_place_keeps_the_top_left_corner():
+    p, found, ids = chain()
+    p.positions = {i: (1000 + 37 * k, 500 - 11 * k) for k, i in enumerate(ids)}
+    chosen = ids[:3]
+    block = layout.arrange_in_place(p, chosen)
+    assert set(block) == set(chosen)
+    assert min(x for x, _ in block.values()) == 1000 and min(y for _, y in block.values()) == 478

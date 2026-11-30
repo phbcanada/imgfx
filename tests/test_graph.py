@@ -619,3 +619,34 @@ def test_enabled_is_saved_only_when_false(photo):
     assert [d.get("enabled") for d in data["stages"]] == [False, False, None]
     q = Pipeline.from_json(data)
     assert [s.enabled for s in q.stages] == [False, False, True]
+
+
+# --- importing a network (File → Import Network…) --------------------------------------
+
+def test_import_network_adds_an_unconnected_copy(photo, tmp_path, write_img):
+    p, found, _, (f, e, u) = chain(photo)
+    p.set_output(e)
+    p.set_canvas_file(f)
+    other = Pipeline()
+    g = other.add_file(write_img(tmp_path / "other.png", np.zeros((10, 10, 3), np.uint8)))
+    ge = other.add_algorithm(found["edges"], found)
+    other.set_output(ge)
+    before = list(p.stages)
+    added = p.import_network(other, found)
+    assert p.stages[:3] == before and len(added) == 2
+    new_g, new_e = (p.stage(i) for i in added)
+    assert isinstance(new_g, FileStage) and new_e.inputs == (new_g.id,)
+    assert p.output_id() == e and p.canvas_id == f  # output and canvas unchanged
+    assert other.stage(ge).inputs == (g,)  # the imported pipeline itself is unchanged
+
+
+def test_import_network_reuses_a_file_already_there(photo):
+    p, found, _, (f, e, u) = chain(photo)
+    other, _, _, (of, oe, ou) = chain(Path(str(photo).replace("photo.png", "./photo.png")))
+    other.set_position(of, (1, 2))
+    added = p.import_network(other, found)
+    assert len(added) == 2 and all(isinstance(p.stage(i), AlgoStage) for i in added)
+    new_e, new_u = (p.stage(i) for i in added)
+    assert new_e.inputs == (f,) and new_u.inputs == (f, new_e.id)
+    assert sum(isinstance(s, FileStage) for s in p.stages) == 1
+    assert set(p.positions) <= {s.id for s in p.stages}

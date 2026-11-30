@@ -229,3 +229,70 @@ def test_bar_has_one_drop_down_per_category(app):
     v.set_algorithms(list(found.values()))  # rebuilt, not appended
     assert "⚠" not in [b.property("category") for b in v._category_buttons]
     v.close()
+
+
+# --- selecting several cards ------------------------------------------------------
+
+def click_card(v, card, modifier=None):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    pos = v.view.mapFromScene(card.mapToScene(card.boundingRect().center()))
+    QTest.mouseClick(v.view.viewport(), Qt.MouseButton.LeftButton,
+                     modifier or Qt.KeyboardModifier.NoModifier, pos)
+
+
+def test_shift_and_cmd_click_add_and_remove_cards(app):
+    from PySide6.QtCore import Qt
+    p, found, (f, e, u, g) = pipeline()
+    v = shown(p, found, select=e)
+    click_card(v, v.cards[u], Qt.KeyboardModifier.ShiftModifier)
+    assert v.selected_ids() == [e, u] and v.current_id() == u  # the one clicked last is shown
+    click_card(v, v.cards[g], Qt.KeyboardModifier.ControlModifier)
+    assert v.selected_ids() == [e, u, g]
+    click_card(v, v.cards[u], Qt.KeyboardModifier.ShiftModifier)  # out again
+    assert v.selected_ids() == [e, g] and v.current_id() in (e, g)
+    click_card(v, v.cards[f])  # a plain click selects one
+    assert v.selected_ids() == [f]
+    v.close()
+
+
+def test_shift_drag_on_the_background_selects_a_box(app):
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtTest import QTest
+    p, found, (f, e, u, g) = pipeline()
+    for sid, pos in zip((f, e, u, g), [(0, 0), (300, 0), (600, 0), (600, 400)]):
+        p.set_position(sid, pos)
+    v = shown(p, found, select=f)
+    a, b = v.cards[e].sceneBoundingRect(), v.cards[u].sceneBoundingRect()
+    vp = v.view.viewport()
+    start = v.view.mapFromScene(QPointF(a.left() - 10, min(a.top(), b.top()) - 10))
+    end = v.view.mapFromScene(QPointF(b.left() + 20, max(a.bottom(), b.bottom()) + 10))
+    QTest.mousePress(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, start)
+    QTest.mouseMove(vp, end)
+    QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, end)
+    assert set(v.selected_ids()) == {e, u}
+    assert v.view.dragMode() == v.view.DragMode.ScrollHandDrag  # panning again afterwards
+    v.close()
+
+
+def test_several_cards_move_together_and_survive_a_refresh(app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    p, found, (f, e, u, g) = pipeline()
+    v = shown(p, found)
+    v.select_many([e, g], primary=g)
+    assert v.current_id() == g
+    seen = []
+    v.moved.connect(seen.append)
+    start = {sid: v.cards[sid].pos() for sid in (e, g)}
+    card = v.cards[e]
+    centre = card.mapToScene(card.boundingRect().center())
+    drag(v, centre, centre + type(centre)(60, 40))
+    assert set(seen[-1]) == {e, g}
+    for sid in (e, g):
+        assert v.cards[sid].pos() == start[sid] + type(centre)(60, 40)
+    v.refresh(p, found, {}, {})
+    assert v.selected_ids() == [e, g] and v.current_id() == e  # the card dragged
+    QTest.keyClick(v.view, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)  # Select All
+    assert v.selected_ids() == [f, e, u, g]
+    v.close()

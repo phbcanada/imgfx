@@ -117,6 +117,11 @@ class StagePanel(QWidget):
             if not connected:
                 self.set_picking(False)
 
+    def set_also_selected(self, n: int) -> None:
+        """Note under the title that `n` more stages are selected in the network."""
+        title = self._title.text().split("\n")[0]
+        self._title.setText(f"{title}\n+ {n} more selected" if n > 0 else title)
+
     def set_picking(self, on: bool) -> None:
         """Show the eyedropper as on or off without emitting `pick_toggled`."""
         with QSignalBlocker(self._pick):

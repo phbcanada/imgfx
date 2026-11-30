@@ -233,3 +233,55 @@ def test_network_edits_in_the_window(window, photo, tmp_path, write_img):
     assert w.pipeline.snapshot().canvas_file().id == g
     w.node_view.moved.emit({f: (-50.0, 10.0)})
     assert w.pipeline.positions[f] == (-50.0, 10.0) and w.isWindowModified()
+
+
+def test_import_network_adds_a_selected_block_below(window, photo, tmp_path, write_img):
+    from imgfx.graph import FileStage
+    w = window()
+    other = str(write_img(tmp_path / "other.png", np.full((20, 30, 3), 30, np.uint8)))
+    w.add_file(photo)
+    w.add_algorithm("edges")
+    w.add_algorithm("distance")
+    saved = tmp_path / "borrowed.imgfx"
+    document.save(saved, document.Document(w.pipeline), w.algorithms)
+    w.new_pipeline()
+    w.add_file(photo)
+    w.add_file(other)
+    w.add_algorithm("edges")
+    w.set_canvas_file(w.pipeline.stages[1].id)
+    out, canvas = w.pipeline.output_id(), w.pipeline.canvas_id
+    before = {s.id for s in w.pipeline.stages}
+    bottom = max(y for _, y in w.pipeline.positions.values())
+    w.import_network(saved)
+    added = [s.id for s in w.pipeline.stages if s.id not in before]
+    assert len(added) == 2  # the photo is already here: reused, not added again
+    assert not any(isinstance(w.pipeline.stage(i), FileStage) for i in added)
+    photo_id = next(s.id for s in w.pipeline.stages if isinstance(s, FileStage) and s.path.name == "photo.png")
+    assert w.pipeline.stage(added[0]).inputs == (photo_id,)
+    assert w.pipeline.output_id() == out and w.pipeline.canvas_id == canvas
+    assert all(w.pipeline.positions[i][1] > bottom for i in added)
+    assert w.node_view.selected_ids() == added and w.isWindowModified()
+    assert not w.prompts["warnings"]
+
+
+def test_actions_on_several_selected_stages(window, photo):
+    w = window()
+    w.add_file(photo)
+    f = w.pipeline.stages[0].id
+    w.add_algorithm("kuwahara")
+    e = w._selected()
+    w.add_algorithm("kuwahara")
+    t = w._selected()
+    w.add_algorithm("light")
+    i = w._selected()
+    w.node_view.select_many([e, t], primary=t)
+    assert w.stage_panel._title.text().endswith("+ 1 more selected")
+    w._enable_act.trigger()  # both follow the stage shown
+    assert not w.pipeline.stage(e).enabled and not w.pipeline.stage(t).enabled
+    assert w.node_view.selected_ids() == [e, t]  # still both selected
+    w.pipeline.positions[e] = (1000.0, 1000.0)
+    w.arrange()  # only the selected ones, from their top-left corner
+    assert w.pipeline.positions[e][0] == min(w.pipeline.positions[x][0] for x in (e, t))
+    w.remove_stage()
+    assert [s.id for s in w.pipeline.stages] == [f, i]
+    assert w.pipeline.stage(i).inputs[0] == f  # reconnected past the removed chain
