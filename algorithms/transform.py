@@ -35,7 +35,7 @@ INPUTS = {"image": ["image", "scalar"]}
 OUTPUT = ["rgb", "rgba", "scalar"]
 PARAMS = {
     "position": {"type": "point", "default": [0.5, 0.5]},
-    "scale":    {"type": "float", "default": 1.0, "min": 0.05, "max": 8.0, "step": 0.01},
+    "scale":    {"type": "float", "default": 1.0, "min": 0.05, "max": 2.0, "step": 0.01},
     "rotate":   {"type": "angle", "default": 0.0, "step": 1.0},
     "pitch":    {"type": "angle", "default": 0.0, "min": -85.0, "max": 85.0, "step": 1.0},
     "yaw":      {"type": "angle", "default": 0.0, "min": -85.0, "max": 85.0, "step": 1.0},

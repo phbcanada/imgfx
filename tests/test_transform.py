@@ -82,7 +82,7 @@ def test_pitch_makes_the_top_narrower_than_the_bottom(alg):
 
 def test_beyond_the_horizon_is_empty(alg):
     img = np.ones((60, 60, 3), np.float32)
-    out = run(alg, img, pitch=80.0, scale=8.0, edges="wrap")
+    out = run(alg, img, pitch=80.0, scale=2.0, edges="wrap")
     assert np.all(out[0] == 0)  # the plane's far side is behind the camera
     assert np.all(out[-1] > 0.99)
 
