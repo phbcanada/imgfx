@@ -8,7 +8,9 @@ Depth (depth contours), or Distance of a mask (flow parallel to its outline that
 also fills the space between outlines; raise Strength, as distance slopes gently).
 
 The direction comes from the structure tensor (imgfx.filters): gradients after a
-Blur, averaged over Smooth. "along" points along edges and contour
+Blur, averaged over Smooth. Blur is at least 2 px (at 4000 px): a default proxy of a
+large image can't show finer detail, so a smaller blur would follow different edges in
+the full render. "along" points along edges and contour
 lines, "across" points along the gradient. Directions are axes with no natural sign,
 so each vector is given the sign that makes it point right (or down, if vertical); the
 sign flips where the direction passes vertical, which matters for Displace (use small
@@ -37,7 +39,7 @@ PARAMS = {
     "direction": {"type": "enum", "default": "along", "options": ["along", "across"]},
     "amount":    {"type": "float", "default": 0.5, "min": 0.0, "max": 25.0, "step": 0.05,
                   "label": "Amount (% of long side)"},
-    "blur":      {"type": "float", "default": 2.0, "min": 0.5, "max": 50.0, "step": 0.5, "spatial": True,
+    "blur":      {"type": "float", "default": 2.0, "min": 2.0, "max": 50.0, "step": 0.5, "spatial": True,
                   "label": "Blur (px)"},
     "smooth":    {"type": "float", "default": 8.0, "min": 0.5, "max": 200.0, "step": 0.5, "spatial": True,
                   "label": "Smooth (px)"},

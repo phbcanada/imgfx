@@ -16,7 +16,8 @@ flatter, more painted look.
 Colours are averaged in OKLab, so spreads are perceptual. Alpha is kept: colour is
 averaged weighted by alpha, so transparent pixels don't bleed into their neighbours.
 
-Resolution: Radius and Smooth are spatial. The ellipse is sampled at about a hundred
+Resolution: Radius and Smooth are spatial, and directions are measured after a fixed
+blur of 2 px at 4000 px (the finest a default proxy shows). The ellipse is sampled at about a hundred
 fixed points, from a copy of the image pre-blurred to the point spacing, so the cost
 per pixel doesn't grow with Radius and proxy and full render show the same result
 (the full render with finer texture inside the strokes).
@@ -28,6 +29,7 @@ import numpy as np
 from imgfx import warp
 from imgfx.color import oklab_to_rgb, rgb_to_oklab
 from imgfx.filters import orientation, structure_tensor, unpremultiply
+from imgfx.pipeline import REFERENCE_LONG_SIDE
 
 NAME = "Kuwahara"
 CATEGORY = "Finishing"
@@ -45,6 +47,7 @@ PARAMS = {
 }
 
 _SECTORS = 8
+_GRADIENT_BLUR = 2.0  # px at 4000 px, before the structure tensor's gradients
 _RINGS = 3
 _SPREAD_UNIT = 0.01     # OKLab spread that counts as "1" in the sector weights
 _CHUNK_PIXELS = 1 << 20  # pixels per chunk, bounding the per-sector accumulators
@@ -75,10 +78,10 @@ def _layout():
 _POINTS = _layout()
 
 
-def _filter(lab, alpha, radius, sharpness, elongation, smooth):
+def _filter(lab, alpha, radius, sharpness, elongation, smooth, gradient_blur):
     """One pass on OKLab colour `lab` (H×W×3), weighted by `alpha` (or None)."""
     h, w = lab.shape[:2]
-    jxx, jxy, jyy = structure_tensor(lab[..., 0], 1.0, smooth, alpha)
+    jxx, jxy, jyy = structure_tensor(lab[..., 0], gradient_blur, smooth, alpha)
     angle, coherence, _ = orientation(jxx, jxy, jyy)
     a = 1 + np.float32(elongation) * np.sqrt(coherence)
     gx, gy = np.cos(angle), np.sin(angle)          # across the edges: the short axis
@@ -142,8 +145,11 @@ def _filter(lab, alpha, radius, sharpness, elongation, smooth):
 def run(image, radius, sharpness, elongation, smooth, passes, ctx):
     rgb, alpha = unpremultiply(image)
     lab = rgb_to_oklab(np.maximum(rgb, 0))
+    # Gradients after a blur of _GRADIENT_BLUR px at 4000 px, so proxy and full render
+    # measure directions on the same structure.
+    gradient_blur = _GRADIENT_BLUR * max(ctx.width, ctx.height) / REFERENCE_LONG_SIDE
     for _ in range(passes):
-        lab = _filter(lab, alpha, max(radius, 0.5), sharpness, elongation, smooth)
+        lab = _filter(lab, alpha, max(radius, 0.5), sharpness, elongation, smooth, gradient_blur)
     result = np.empty(image.shape, np.float32)
     result[..., :3] = oklab_to_rgb(lab)
     if alpha is not None:
