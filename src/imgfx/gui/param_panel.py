@@ -46,6 +46,9 @@ def _hex(rgb) -> str:
     return "#" + "".join(f"{round(c * 255):02x}" for c in rgb)
 
 
+_MAX_TICKS = 10  # integer sliders with at most this many steps get tick marks
+
+
 class _ResetSlider(QSlider):
     double_clicked = Signal()
 
@@ -417,6 +420,10 @@ class _ParamEditor(QWidget):
             top.addWidget(self._value_label)
             self._slider = _ResetSlider(Qt.Orientation.Horizontal)
             self._slider.setRange(0, self._slider_steps())
+            if spec.type == "int" and self._slider_steps() <= _MAX_TICKS:
+                # Few positions: tick marks show them (and that the slider is live at its minimum).
+                self._slider.setTickPosition(QSlider.TickPosition.TicksBelow)
+                self._slider.setTickInterval(1)
             self._slider.setToolTip(f"Double-click to reset to {self._format(self.default)}")
             self._slider.valueChanged.connect(self._from_slider)
             self._slider.double_clicked.connect(self.reset)
