@@ -54,12 +54,10 @@ _MAX_TICKS = 10  # integer sliders with at most this many steps get tick marks
 def _zero_mark(p: QPainter, widget: QWidget, x: float, top: float) -> None:
     """A short line under a slider's track where the value is 0."""
     color = QColor(widget.palette().color(QPalette.ColorRole.WindowText))
-    color.setAlphaF(0.6)
-    pen = QPen(color, 1.5)
-    pen.setCapStyle(Qt.PenCapStyle.FlatCap)
-    p.setPen(pen)
-    x = round(x) + 0.5
-    p.drawLine(QPointF(x, top), QPointF(x, min(top + 5, widget.height())))
+    color.setAlphaF(0.85)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(color)
+    p.drawRect(QRectF(round(x) - 1, top, 2, min(7.0, widget.height() - top)))
 
 
 class _ResetSlider(QSlider):
@@ -453,7 +451,7 @@ class _ParamEditor(QWidget):
             self._range = RangeSlider(self._slider_steps())
             self._range.zero = self._zero_position()
             if self._range.zero is not None:  # room for the mark under the thumbs
-                self._range.setMinimumHeight(2 * RangeSlider._R + 12)
+                self._range.setMinimumHeight(2 * RangeSlider._R + 14)
             self._range.setToolTip(f"Double-click to reset to {self._format_range(self.default)}")
             self._range.values_changed.connect(self._from_range)
             self._range.double_clicked.connect(self.reset)
@@ -469,7 +467,7 @@ class _ParamEditor(QWidget):
                 self._slider.setTickInterval(1)
             self._slider.zero = self._zero_position()
             if self._slider.zero is not None and self._slider.tickPosition() == QSlider.TickPosition.NoTicks:
-                self._slider.setMinimumHeight(self._slider.sizeHint().height() + 8)  # room for the mark
+                self._slider.setMinimumHeight(self._slider.sizeHint().height() + 10)  # room for the mark
             self._slider.setToolTip(f"Double-click to reset to {self._format(self.default)}")
             self._slider.valueChanged.connect(self._from_slider)
             self._slider.double_clicked.connect(self.reset)
