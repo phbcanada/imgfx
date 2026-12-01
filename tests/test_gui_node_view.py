@@ -296,3 +296,21 @@ def test_several_cards_move_together_and_survive_a_refresh(app):
     QTest.keyClick(v.view, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)  # Select All
     assert v.selected_ids() == [f, e, u, g]
     v.close()
+
+
+def test_power_button_toggles_its_own_card_and_not_the_output(app):
+    p, found, (f, e, u, g) = pipeline()
+    p.set_enabled(u, False)
+    v = shown(p, found, select=e)
+    assert v.cards[g].power is None  # the output stage has no button
+    toggled = []
+    v.toggle_requested.connect(toggled.append)
+    for sid in (f, u):
+        button = v.cards[sid].power
+        assert button is not None
+        click_card(v, button)
+        assert toggled[-1] == sid
+    assert v.selected_ids() == [e]  # the button doesn't change the selection
+    # Drawn at full strength on a faded (disabled) card.
+    assert v.cards[u].opacity() < 1 and v.cards[u].power.effectiveOpacity() == 1
+    v.close()

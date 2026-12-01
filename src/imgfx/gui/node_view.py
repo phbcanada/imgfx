@@ -57,6 +57,8 @@ ERROR = QColor("#e5484d")
 TEXT = QColor("#e6e6e6")
 DIM_TEXT = QColor("#a8a8a8")
 STAR = QColor("#f5c542")
+POWER_ON = QColor("#7ccf6e")   # the enable/disable button of an enabled stage
+POWER_OFF = QColor("#8a8a8a")
 MARKS = {fields.ALPHA: "α", fields.GREY: "grey"}
 
 
@@ -98,6 +100,8 @@ class Card(QGraphicsItem):
         self.setToolTip(tip)
         if not enabled:
             self.setOpacity(DISABLED_OPACITY)
+        # The output stage can't be disabled from its card, so it has no button.
+        self.power = None if is_output else _PowerButton(self)
 
     # --- geometry ---
 
@@ -148,7 +152,7 @@ class Card(QGraphicsItem):
         font.setBold(True)
         p.setFont(font)
         p.setPen(TEXT)
-        star_w = 16 if self.is_output else 0
+        star_w = 16 if self.is_output else 18 if self.power is not None else 0
         text = QFontMetrics(font).elidedText(f"{self.number} · {self.title}", Qt.TextElideMode.ElideRight,
                                              int(CARD_WIDTH - 14 - star_w))
         p.drawText(QRectF(8, 0, CARD_WIDTH - 12 - star_w, HEADER_HEIGHT),
@@ -254,6 +258,62 @@ class Card(QGraphicsItem):
         if self._press_pos is not None and self.pos() != self._press_pos:
             self.view.cards_moved()
         self._press_pos = None
+
+
+class _PowerButton(QGraphicsItem):
+    """A power symbol at the right of a card's header: click to disable the stage or
+    enable it again. Drawn at full opacity on faded (disabled) cards, so it stays easy
+    to find; it acts on its own card only, whatever is selected."""
+
+    SIZE = 16.0
+
+    def __init__(self, card: Card):
+        super().__init__(card)
+        self.card = card
+        self._hover = False
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresParentOpacity)
+        self.setAcceptHoverEvents(True)
+        self.setAcceptedMouseButtons(Qt.MouseButton.LeftButton)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setPos(CARD_WIDTH - 5 - self.SIZE, (HEADER_HEIGHT - self.SIZE) / 2)
+        self.setToolTip("Disable the stage (X)" if card.enabled else "Enable the stage (X)")
+
+    def boundingRect(self) -> QRectF:
+        return QRectF(0, 0, self.SIZE, self.SIZE)
+
+    def paint(self, p: QPainter, option, widget=None) -> None:
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = self.boundingRect()
+        if self._hover:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(255, 255, 255, 40))
+            p.drawRoundedRect(r, 3, 3)
+        color = POWER_ON if self.card.enabled else POWER_OFF
+        if self._hover:
+            color = color.lighter(130)
+        pen = QPen(color, 1.6)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        ring = r.adjusted(3.5, 3.5, -3.5, -3.5)
+        p.drawArc(ring, 120 * 16, 300 * 16)  # open at the top
+        c = r.center()
+        p.drawLine(QPointF(c.x(), r.top() + 2.5), QPointF(c.x(), c.y()))
+
+    def hoverEnterEvent(self, event):
+        self._hover = True
+        self.update()
+
+    def hoverLeaveEvent(self, event):
+        self._hover = False
+        self.update()
+
+    def mousePressEvent(self, event):
+        event.accept()  # not a press on the card: no selection, no drag
+
+    def mouseReleaseEvent(self, event):
+        if self.boundingRect().contains(event.pos()):
+            self.card.view.owner.toggle_requested.emit(self.card.stage_id)
 
 
 def _shift_toggles(event) -> None:
@@ -558,6 +618,7 @@ class NodeView(QWidget):
     connect_requested = Signal(object)     # [(stage id, input index, source id or None), ...]
     add_algorithm_at = Signal(str, object, object)  # algorithm id, source stage id or None, (x, y)
     enable_requested = Signal()            # toggle the selected stage
+    toggle_requested = Signal(int)         # toggle this stage (its card's power button)
     duplicate_requested = Signal()         # copy the selected stages
     canvas_requested = Signal(int)         # use this file stage as the canvas
     import_requested = Signal(str)         # a network file dropped with ⌥: add its stages

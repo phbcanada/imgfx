@@ -86,6 +86,7 @@ class MainWindow(QMainWindow):
         self.node_view.connect_requested.connect(self.connect_inputs)
         self.node_view.add_algorithm_at.connect(self.add_algorithm)
         self.node_view.enable_requested.connect(self.toggle_enabled)
+        self.node_view.toggle_requested.connect(self.toggle_stage)
         self.node_view.duplicate_requested.connect(self.duplicate_stages)
         self.node_view.canvas_requested.connect(self.set_canvas_file)
         self.node_view.import_requested.connect(self.import_network)
@@ -755,6 +756,11 @@ class MainWindow(QMainWindow):
             for other in self.node_view.selected_ids():
                 self.pipeline.set_enabled(other, enabled)
             self._changed(structure=True)
+
+    def toggle_stage(self, sid: int) -> None:
+        """Disable one stage or enable it again (its card's power button)."""
+        self.pipeline.set_enabled(sid, not self.pipeline.stage(sid).enabled)
+        self._changed(structure=True)
 
     def duplicate_stages(self) -> None:
         """Copy the selected stages below themselves and select the copies (the one shown
