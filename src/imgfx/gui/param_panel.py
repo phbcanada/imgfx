@@ -51,13 +51,26 @@ def _hex(rgb) -> str:
 _MAX_TICKS = 10  # integer sliders with at most this many steps get tick marks
 
 
-def _zero_mark(p: QPainter, widget: QWidget, x: float, top: float) -> None:
-    """A short line under a slider's track where the value is 0."""
+def _zero_mark(p: QPainter, widget: QWidget, x: float, y: float,
+               knob: QPointF | None = None, knob_r: float = 0.0) -> None:
+    """A short line across a slider's track (centred on height `y`) where the value is 0;
+    with `knob`, left out under a knob of radius `knob_r` centred there (drawn already)."""
     color = QColor(widget.palette().color(QPalette.ColorRole.WindowText))
     color.setAlphaF(0.85)
+    half = min(_ZERO_HALF, y - 1, widget.height() - y - 1)
+    p.save()
+    if knob is not None:
+        outside, hole = QPainterPath(), QPainterPath()
+        outside.addRect(QRectF(widget.rect()))
+        hole.addEllipse(knob, knob_r, knob_r)
+        p.setClipPath(outside.subtracted(hole))
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(color)
-    p.drawRect(QRectF(round(x) - 1, top, 2, min(7.0, widget.height() - top)))
+    p.drawRect(QRectF(round(x) - 1, y - half, 2, 2 * half))
+    p.restore()
+
+
+_ZERO_HALF = 8.0  # the zero mark reaches this far above and below the track
 
 
 class _ResetSlider(QSlider):
@@ -86,10 +99,12 @@ class _ResetSlider(QSlider):
         span = groove.width() - handle.width()
         x = groove.left() + handle.width() / 2 + QStyle.sliderPositionFromValue(
             self.minimum(), self.maximum(), self.zero, span)
+        value_x = groove.left() + handle.width() / 2 + QStyle.sliderPositionFromValue(
+            self.minimum(), self.maximum(), self.value(), span)
+        y = groove.center().y() + 0.5
         p = QPainter(self)
-        # At the bottom: the extra height leaves room under the handle (whose rect may
-        # span the whole height, as in the macOS style).
-        _zero_mark(p, self, x, self.height() - 7)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        _zero_mark(p, self, x, y, QPointF(value_x, y), min(handle.width(), handle.height()) / 2)
         p.end()
 
 
@@ -113,7 +128,7 @@ class RangeSlider(QWidget):
         self._last = 1                     # thumb the keys move
         self._press_x: float | None = None
         self.zero: int | None = None       # position of the value 0, marked when set
-        self.setMinimumHeight(2 * self._R + 6)
+        self.setMinimumHeight(2 * self._R + 6)  # room for the zero mark too
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def values(self) -> tuple[int, int]:
@@ -196,13 +211,12 @@ class RangeSlider(QWidget):
         x0, x1 = self._x(self._lo), self._x(self._hi)
         p.setBrush(pal.color(QPalette.ColorRole.Highlight))
         p.drawRoundedRect(QRectF(x0, y - 2, max(x1 - x0, 0), 4), 2, 2)
+        if self.zero is not None:  # across the track, under the thumbs
+            _zero_mark(p, self, self._x(self.zero), y)
         p.setPen(pal.color(QPalette.ColorRole.Dark))
         p.setBrush(pal.color(QPalette.ColorRole.Button))
         for x in (x0, x1):
             p.drawEllipse(QPointF(x, y), self._R, self._R)
-        if self.zero is not None:
-            p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-            _zero_mark(p, self, self._x(self.zero), y + self._R + 1)
         p.end()
 
 
@@ -452,8 +466,6 @@ class _ParamEditor(QWidget):
             top.addWidget(self._value_label)
             self._range = RangeSlider(self._slider_steps())
             self._range.zero = self._zero_position()
-            if self._range.zero is not None:  # room for the mark under the thumbs
-                self._range.setMinimumHeight(2 * RangeSlider._R + 14)
             self._range.setToolTip(f"Double-click to reset to {self._format_range(self.default)}")
             self._range.values_changed.connect(self._from_range)
             self._range.double_clicked.connect(self.reset)
@@ -468,8 +480,6 @@ class _ParamEditor(QWidget):
                 self._slider.setTickPosition(QSlider.TickPosition.TicksBelow)
                 self._slider.setTickInterval(1)
             self._slider.zero = self._zero_position()
-            if self._slider.zero is not None and self._slider.tickPosition() == QSlider.TickPosition.NoTicks:
-                self._slider.setMinimumHeight(self._slider.sizeHint().height() + 10)  # room for the mark
             self._slider.setToolTip(f"Double-click to reset to {self._format(self.default)}")
             self._slider.valueChanged.connect(self._from_slider)
             self._slider.double_clicked.connect(self.reset)
