@@ -28,6 +28,14 @@ def test_identity_changes_nothing(alg):
     np.testing.assert_allclose(run(alg, img, edges="mirror"), img, atol=1e-5)
 
 
+def test_images_larger_than_one_remap_row(alg):
+    # More pixels than OpenCV's remap takes in one row (32767): lookups must not be flattened into one.
+    img = noise(300, 400, 4)
+    np.testing.assert_allclose(run(alg, img), img, atol=1e-4)
+    out = run(alg, img, rotate=30.0, scale=1.2)
+    assert out.shape == img.shape and np.isfinite(out).all()
+
+
 def test_rgb_gains_alpha_only_with_transparent_edges(alg):
     img = noise(20, 30)
     out = run(alg, img)

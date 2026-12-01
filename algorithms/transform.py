@@ -97,14 +97,15 @@ def run(image, position, scale, rotate, pitch, yaw, fov, edges, ctx):
     out = np.zeros((h, w, *image.shape[2:]), np.float32)
     sel = np.flatnonzero(live)
     if sel.size:
-        su, sv = u.ravel()[sel] - 0.5, v.ravel()[sel] - 0.5
         jac_u, jac_v = du.reshape(-1, 2)[sel], dv.reshape(-1, 2)[sel]
         reach = np.maximum(np.hypot(*jac_u.T), np.hypot(*jac_v.T))
-        if reach.max() <= _SHARP:  # nowhere shrinks: plain bilinear lookups
-            vals = warp.sample(image, su[None], sv[None], mode)[0]
+        if reach.max() <= _SHARP:  # nowhere shrinks: plain bilinear lookups on the whole grid
+            out = warp.sample(image, u - 0.5, v - 0.5, mode)
+            out[~live] = 0
         else:
+            su, sv = u.ravel()[sel] - 0.5, v.ravel()[sel] - 0.5
             vals = warp.Pyramid(image, mode).sample_aniso(su, sv, jac_u, jac_v)
-        out.reshape(-1, *image.shape[2:])[sel] = vals
+            out.reshape(-1, *image.shape[2:])[sel] = vals
 
     out *= cover if image.ndim == 2 else cover[..., None]
     if transparent and image.ndim == 3 and image.shape[2] == 3:
