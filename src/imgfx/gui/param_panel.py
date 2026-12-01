@@ -87,7 +87,9 @@ class _ResetSlider(QSlider):
         x = groove.left() + handle.width() / 2 + QStyle.sliderPositionFromValue(
             self.minimum(), self.maximum(), self.zero, span)
         p = QPainter(self)
-        _zero_mark(p, self, x, handle.bottom() + 1)
+        # At the bottom: the extra height leaves room under the handle (whose rect may
+        # span the whole height, as in the macOS style).
+        _zero_mark(p, self, x, self.height() - 7)
         p.end()
 
 
