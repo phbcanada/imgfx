@@ -103,3 +103,13 @@ def test_domain_warp_proxy_matches_full_resolution(algs, values):
     proxy = gen(algs["domain_warp"], 500, 375, 0.25, **values)
     small = fields.resize(full, 500, 375)  # also scales the vectors by 0.25
     assert np.abs(small - proxy).mean() < 0.05 * np.abs(proxy).mean()
+
+
+def test_domain_warp_grid_does_not_depend_on_rounding(algs):
+    """At half of 8073 × 5382 the old grid got one more row than at full size (80.01
+    rounded up), and with 3 Iterations that reshuffled the whole field."""
+    values = dict(amount=2.85, scale=10.0, octaves=1, iterations=3, warp=1.35)
+    full = gen(algs["domain_warp"], 8073, 5382, 1.0, **values)
+    half = gen(algs["domain_warp"], 4036, 2691, 0.5, **values)
+    small = fields.resize(full, 4036, 2691)
+    assert np.abs(small - half).mean() < 0.02 * np.abs(half).mean()

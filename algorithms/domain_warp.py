@@ -13,14 +13,15 @@ is the offset length, also a percentage of the long side: each component has a
 standard deviation of 0.4 × Amount, so about 95 % of offsets are shorter than Amount.
 
 Resolution: positions are measured in fractions of the long side, so the field is
-the same continuous function at every scale. It is smooth at the finest octave's
-cell size, so it is computed on a grid of at most a dozen points per finest cell
-and resized up to the canvas, which keeps full renders fast. Octaves
-finer than 2 pixels at the current scale are left out, but still count towards the
-normalisation, so the strength doesn't change with scale. Iterations fold the field
-into creases finer than the noise itself: with a high Warp and several Iterations at
-a small Scale they get finer than a proxy pixel, and the proxy shows them softer
-than the full render (at the defaults the two differ by about 2 %).
+the same continuous function at every scale. It is computed on a grid whose points
+lie at fixed fractions of the long side, whatever the canvas size, and interpolated
+to the pixels, so proxy and full render sample the same points and match (a grid
+that depended on the pixel count changed with rounding, and with Iterations the
+field changed with it). The grid has a dozen points per finest noise cell, and at
+most 2048 points along the long side. Iterations fold the field into creases finer
+than the noise itself; those finer than the grid are softened, alike at every size. On a smaller canvas the grid is averaged over about a
+pixel before it is interpolated. Octaves finer than 2 points of that finest grid are
+left out, but still count towards the normalisation.
 """
 
 import cv2
@@ -46,8 +47,9 @@ PARAMS = {
 }
 
 _COMPONENT_STD = 0.4  # standard deviation of each component, in units of Amount
-_POINTS_PER_CELL = 12  # grid points per finest noise cell before resizing up
-_MIN_CELL = 2.0       # pixels at the current scale: finer octaves are left out
+_POINTS_PER_CELL = 12  # grid points per finest noise cell
+_MAX_POINTS = 2048    # grid points along the long side at most
+_MIN_CELL = 2.0       # grid points at the finest spacing: finer octaves are left out
 _ROWS = 512           # grid rows per chunk, to bound temporary memory
 
 
@@ -67,21 +69,23 @@ def run(amount, scale, octaves, roughness, iterations, warp, seed, ctx):
     long_px = max(w, h)  # the long side at the current scale
     if amount <= 0:
         return np.zeros((h, w, 2), np.float32)
+    finest = 1 / _MAX_POINTS  # finest grid spacing, in fractions of the long side
     cell = scale / 100  # coarsest cell, in fractions of the long side
     weights = [roughness ** o for o in range(octaves)]
-    used = [o for o in range(octaves) if weights[o] > 0 and cell / 2**o * long_px >= _MIN_CELL]
+    used = [o for o in range(octaves) if weights[o] > 0 and cell / 2**o >= _MIN_CELL * finest]
     if not used:
         return np.zeros((h, w, 2), np.float32)
-    finest_px = cell / 2**used[-1] * long_px
-    factor = min(1.0, _POINTS_PER_CELL / finest_px)
-    gw, gh = max(2, int(np.ceil(w * factor))), max(2, int(np.ceil(h * factor)))
-    # Grid point centres, in fractions of the long side (the grid spans the canvas).
-    u = ((np.arange(gw, dtype=np.float64) + 0.5) * (w / gw) / long_px)[None, :]
+    step = max(cell / 2**used[-1] / _POINTS_PER_CELL, finest)  # grid spacing
+    # Grid points at multiples of `step` from the top-left corner, one extra on every
+    # side for the cubic interpolation.
+    gw = int(np.ceil(w / long_px / step)) + 3
+    gh = int(np.ceil(h / long_px / step)) + 3
+    u = ((np.arange(gw, dtype=np.float64) - 1) * step)[None, :]
     k = np.float32(_COMPONENT_STD * amount / 100 * long_px)
     push = warp * cell * _COMPONENT_STD  # how far one unit of the previous result moves the lookup
-    field = np.empty((gh, gw, 2), np.float32)
+    grid = np.empty((gh, gw, 2), np.float32)
     for r0 in range(0, gh, _ROWS):
-        v = ((np.arange(r0, min(gh, r0 + _ROWS), dtype=np.float64) + 0.5) * (h / gh) / long_px)[:, None]
+        v = ((np.arange(r0, min(gh, r0 + _ROWS), dtype=np.float64) - 1) * step)[:, None]
         uu, vv = np.broadcast_to(u, (len(v), gw)), np.broadcast_to(v, (len(v), gw))
         dx = _fbm(uu, vv, cell, weights, used, seed, 0)
         dy = _fbm(uu, vv, cell, weights, used, seed, 1)
@@ -89,8 +93,20 @@ def run(amount, scale, octaves, roughness, iterations, warp, seed, ctx):
             pu, pv = uu + push * dx, vv + push * dy
             dx, dy = (_fbm(pu, pv, cell, weights, used, seed, 2 + 2 * i),
                       _fbm(pu, pv, cell, weights, used, seed, 3 + 2 * i))
-        field[r0:r0 + len(v), :, 0] = dx * k
-        field[r0:r0 + len(v), :, 1] = dy * k
-    if (gw, gh) != (w, h):
-        field = cv2.resize(field, (w, h), interpolation=cv2.INTER_CUBIC)
+        grid[r0:r0 + len(v), :, 0] = dx * k
+        grid[r0:r0 + len(v), :, 1] = dy * k
+    # On a canvas coarser than the grid, average grid points over about a pixel, so a
+    # small canvas shows the same field softened rather than point samples of it.
+    px = 1 / (long_px * step)  # grid points per pixel
+    if px > 1:
+        grid = cv2.GaussianBlur(grid, (0, 0), 0.5 * px, borderType=cv2.BORDER_REPLICATE)
+    # Pixel centres in grid coordinates.
+    gx = ((np.arange(w, dtype=np.float64) + 0.5) / long_px / step + 1).astype(np.float32)
+    field = np.empty((h, w, 2), np.float32)
+    for r0 in range(0, h, _ROWS):
+        r1 = min(h, r0 + _ROWS)
+        gy = ((np.arange(r0, r1, dtype=np.float64) + 0.5) / long_px / step + 1).astype(np.float32)
+        mx, my = np.broadcast_to(gx, (r1 - r0, w)), np.broadcast_to(gy[:, None], (r1 - r0, w))
+        field[r0:r1] = cv2.remap(grid, np.ascontiguousarray(mx), np.ascontiguousarray(my),
+                                 cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
     return field
