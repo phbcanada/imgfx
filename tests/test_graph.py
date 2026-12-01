@@ -204,6 +204,23 @@ def test_append_copies_positions(photo):
     assert [p.positions.get(i) for i in added] == [(5.0, 6.0), None]
 
 
+def test_duplicate_copies_stages_and_keeps_a_copied_chain_together(photo):
+    p, found, _, (f, e, u) = chain(photo)
+    p.set_enabled(e, False)
+    out = p.output_id()
+    copies = p.duplicate([e, u])
+    ce, cu = copies[e], copies[u]
+    assert [s.id for s in p.stages] == [f, e, u, ce, cu]
+    assert p.stage(ce).inputs == (f,) and not p.stage(ce).enabled
+    assert p.stage(cu).inputs == (f, ce)  # the copied edges, not the original
+    assert p.stage(u).inputs == (f, e) and p.output_id() == out
+    one = p.duplicate([u])[u]
+    assert p.stage(one).inputs == (f, e) and p.stage(one).values == p.stage(u).values
+    assert p.stage(one).values is not p.stage(u).values
+    cf = p.duplicate([f])[f]
+    assert p.stage(cf).path == p.stage(f).path and p.users(cf) == []
+
+
 def test_edits_replace_stages_so_snapshots_stay_unchanged(photo):
     p, _, _, (f, e, u) = chain(photo)
     snap = p.snapshot()

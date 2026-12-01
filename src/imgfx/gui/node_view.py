@@ -558,6 +558,7 @@ class NodeView(QWidget):
     connect_requested = Signal(object)     # [(stage id, input index, source id or None), ...]
     add_algorithm_at = Signal(str, object, object)  # algorithm id, source stage id or None, (x, y)
     enable_requested = Signal()            # toggle the selected stage
+    duplicate_requested = Signal()         # copy the selected stages
     canvas_requested = Signal(int)         # use this file stage as the canvas
     import_requested = Signal(str)         # a network file dropped with ⌥: add its stages
 
@@ -724,6 +725,7 @@ class NodeView(QWidget):
         menu.addAction(f"Enable {stages}" if not card.enabled else f"Disable {stages}", self.enable_requested.emit)
         if card.is_file and self._n_files > 1:
             menu.addAction("Use as Canvas", lambda: self.canvas_requested.emit(card.stage_id))
+        menu.addAction(f"Duplicate {stages}", self.duplicate_requested.emit)
         menu.addSeparator()
         menu.addAction(f"Remove {stages}", self.remove_requested.emit)
         return menu

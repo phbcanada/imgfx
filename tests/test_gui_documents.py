@@ -285,3 +285,21 @@ def test_actions_on_several_selected_stages(window, photo):
     w.remove_stage()
     assert [s.id for s in w.pipeline.stages] == [f, i]
     assert w.pipeline.stage(i).inputs[0] == f  # reconnected past the removed chain
+
+
+def test_duplicate_puts_selected_copies_below_the_originals(window, photo):
+    w = window()
+    w.add_file(photo)
+    w.add_algorithm("edges")
+    w.add_algorithm("distance")
+    e, d = w.pipeline.stages[1].id, w.pipeline.stages[2].id
+    w.node_view.select_many([e, d], primary=d)
+    before = dict(w.pipeline.positions)
+    w.duplicate_stages()
+    ce, cd = w.pipeline.stages[-2].id, w.pipeline.stages[-1].id
+    assert w.pipeline.stage(cd).inputs == (ce,)
+    assert w.node_view.selected_ids() == [ce, cd] and w.node_view.current_id() == cd
+    (ex, ey), (dx, dy) = before[e], before[d]
+    shift = w.pipeline.positions[ce][1] - ey
+    assert shift > 0 and w.pipeline.positions[ce][0] == ex
+    assert w.pipeline.positions[cd] == (dx, dy + shift) and w.isWindowModified()

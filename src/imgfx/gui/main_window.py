@@ -86,6 +86,7 @@ class MainWindow(QMainWindow):
         self.node_view.connect_requested.connect(self.connect_inputs)
         self.node_view.add_algorithm_at.connect(self.add_algorithm)
         self.node_view.enable_requested.connect(self.toggle_enabled)
+        self.node_view.duplicate_requested.connect(self.duplicate_stages)
         self.node_view.canvas_requested.connect(self.set_canvas_file)
         self.node_view.import_requested.connect(self.import_network)
         self.setAcceptDrops(True)  # images and .imgfx files dropped anywhere in the window
@@ -264,6 +265,9 @@ class MainWindow(QMainWindow):
         self._enable_act = QAction("&Disable Stage", self, shortcut=QKeySequence("X"), triggered=self.toggle_enabled,
                                    toolTip="Disable the selected stage (it passes its first input through), or enable it")
         stage_menu.addAction(self._enable_act)
+        stage_menu.addAction(QAction("D&uplicate Stage", self, shortcut=QKeySequence("Ctrl+D"),
+                                     toolTip="Copy the selected stages, with their settings and inputs",
+                                     triggered=self.duplicate_stages))
         self._pick_act = QAction("&Pick Colour", self, shortcut=QKeySequence("I"), checkable=True,
                                  toolTip="Pick colours on the viewer for the selected stage (Shift-click adds)")
         self._pick_act.toggled.connect(self.set_picking)
@@ -751,6 +755,20 @@ class MainWindow(QMainWindow):
             for other in self.node_view.selected_ids():
                 self.pipeline.set_enabled(other, enabled)
             self._changed(structure=True)
+
+    def duplicate_stages(self) -> None:
+        """Copy the selected stages below themselves and select the copies (the one shown
+        becomes its copy), so they can be moved together or tuned apart."""
+        ids = self.node_view.selected_ids()
+        if not ids:
+            return
+        shown = self._selected()
+        copies = self.pipeline.duplicate(ids)
+        self.pipeline.positions.update(layout.place_copies(self.pipeline, copies))
+        log.info("Duplicated %d stage(s)", len(copies))
+        self._changed(structure=True)
+        self.node_view.select_many(list(copies.values()), primary=copies.get(shown))
+        self.node_view.show_stages(list(copies.values()))
 
     def _update_enable_action(self) -> None:
         sid = self._selected()

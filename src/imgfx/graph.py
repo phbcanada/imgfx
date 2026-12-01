@@ -21,6 +21,7 @@ import json
 import logging
 import threading
 from collections import OrderedDict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -335,6 +336,29 @@ class Pipeline:
             for sid in reuse:
                 self.positions.pop(sid, None)
         return [sid for sid in added if sid not in reuse]
+
+    def duplicate(self, ids: Sequence[int]) -> dict[int, int]:
+        """Copy stages (values, inputs, disabled state; file stages with their file or
+        slot). A copy takes the same inputs as its original, except that inputs from
+        another copied stage use that stage's copy, so a copied chain stays a chain.
+        The copies go after the last original in the list; nothing uses them yet, and the
+        output stays as it is. Returns {original id: copy id}."""
+        chosen = set(ids)
+        originals = [s for s in self.stages if s.id in chosen]
+        if not originals:
+            return {}
+        self.output = self.output_id()  # stays the one shown, even if it was the last
+        copies = {s.id: self._new_id() for s in originals}
+        at = max(self.index(s.id) for s in originals) + 1
+        new = []
+        for s in originals:
+            if isinstance(s, AlgoStage):
+                new.append(dataclasses.replace(s, id=copies[s.id], values=dict(s.values),
+                                               inputs=tuple(copies.get(i, i) for i in s.inputs)))
+            else:
+                new.append(dataclasses.replace(s, id=copies[s.id]))
+        self.stages[at:at] = new
+        return copies
 
     def _insert_at(self, after: int | None) -> int:
         return len(self.stages) if after is None else self.index(after) + 1

@@ -203,6 +203,26 @@ def place_below(pipeline: Pipeline, ids: Sequence[int]) -> dict[int, Pos]:
     return {sid: (px + shift, py) for sid, (px, py) in block.items()}
 
 
+def place_copies(pipeline: Pipeline, copies: dict[int, int]) -> dict[int, Pos]:
+    """Positions for duplicated stages ({original: copy}): the originals' arrangement,
+    moved straight down until no copy overlaps another card."""
+    own = {c: pipeline.positions[o] for o, c in copies.items() if o in pipeline.positions}
+    missing = [c for c in copies.values() if c not in own]
+    if not own:
+        return {c: place_new(pipeline, c) for c in missing}
+    placed = _boxes(pipeline, set(copies.values()))
+    heights = {c: card_height(n_inputs(pipeline.stage(c))) for c in own}
+    top = min(y for _, y in own.values())
+    dy = max(y + heights[c] for c, (_, y) in own.items()) - top + ROW_GAP
+    while any(_overlaps((x, y + dy), heights[c], placed) for c, (x, y) in own.items()):
+        dy += PORT_SPACING
+    result = {c: (x, y + dy) for c, (x, y) in own.items()}
+    for c in missing:  # a stage that had no position: placed like a new one
+        pipeline.positions.update(result)
+        result[c] = place_new(pipeline, c)
+    return result
+
+
 def arrange_in_place(pipeline: Pipeline, ids: Sequence[int]) -> dict[int, Pos]:
     """Lay out some stages among themselves (Arrange with several cards selected), with
     the top-left corner where their top-left one was."""
