@@ -27,6 +27,8 @@ from PySide6.QtWidgets import (
     QLabel,
     QSlider,
     QSpinBox,
+    QStyle,
+    QStyleOptionSlider,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -49,12 +51,46 @@ def _hex(rgb) -> str:
 _MAX_TICKS = 10  # integer sliders with at most this many steps get tick marks
 
 
+def _zero_mark(p: QPainter, widget: QWidget, x: float, top: float) -> None:
+    """A short line under a slider's track where the value is 0."""
+    color = QColor(widget.palette().color(QPalette.ColorRole.WindowText))
+    color.setAlphaF(0.6)
+    pen = QPen(color, 1.5)
+    pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+    p.setPen(pen)
+    x = round(x) + 0.5
+    p.drawLine(QPointF(x, top), QPointF(x, min(top + 5, widget.height())))
+
+
 class _ResetSlider(QSlider):
+    """A horizontal slider; double-click emits `double_clicked` (reset). With `zero`
+    set (the position of the value 0, for bounds on both sides of it) it marks 0."""
+
     double_clicked = Signal()
+
+    def __init__(self, orientation, parent=None):
+        super().__init__(orientation, parent)
+        self.zero: int | None = None
 
     def mouseDoubleClickEvent(self, event):
         self.double_clicked.emit()
         event.accept()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.zero is None:
+            return
+        opt = QStyleOptionSlider()
+        self.initStyleOption(opt)
+        style = self.style()
+        groove = style.subControlRect(QStyle.ComplexControl.CC_Slider, opt, QStyle.SubControl.SC_SliderGroove, self)
+        handle = style.subControlRect(QStyle.ComplexControl.CC_Slider, opt, QStyle.SubControl.SC_SliderHandle, self)
+        span = groove.width() - handle.width()
+        x = groove.left() + handle.width() / 2 + QStyle.sliderPositionFromValue(
+            self.minimum(), self.maximum(), self.zero, span)
+        p = QPainter(self)
+        _zero_mark(p, self, x, handle.bottom() + 1)
+        p.end()
 
 
 class RangeSlider(QWidget):
@@ -76,6 +112,7 @@ class RangeSlider(QWidget):
         self._active: int | None = None   # 0 low, 1 high, while dragging
         self._last = 1                     # thumb the keys move
         self._press_x: float | None = None
+        self.zero: int | None = None       # position of the value 0, marked when set
         self.setMinimumHeight(2 * self._R + 6)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
@@ -163,6 +200,9 @@ class RangeSlider(QWidget):
         p.setBrush(pal.color(QPalette.ColorRole.Button))
         for x in (x0, x1):
             p.drawEllipse(QPointF(x, y), self._R, self._R)
+        if self.zero is not None:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+            _zero_mark(p, self, self._x(self.zero), y + self._R + 1)
         p.end()
 
 
@@ -411,6 +451,9 @@ class _ParamEditor(QWidget):
             self._value_label = QLabel()
             top.addWidget(self._value_label)
             self._range = RangeSlider(self._slider_steps())
+            self._range.zero = self._zero_position()
+            if self._range.zero is not None:  # room for the mark under the thumbs
+                self._range.setMinimumHeight(2 * RangeSlider._R + 12)
             self._range.setToolTip(f"Double-click to reset to {self._format_range(self.default)}")
             self._range.values_changed.connect(self._from_range)
             self._range.double_clicked.connect(self.reset)
@@ -424,6 +467,9 @@ class _ParamEditor(QWidget):
                 # Few positions: tick marks show them (and that the slider is live at its minimum).
                 self._slider.setTickPosition(QSlider.TickPosition.TicksBelow)
                 self._slider.setTickInterval(1)
+            self._slider.zero = self._zero_position()
+            if self._slider.zero is not None and self._slider.tickPosition() == QSlider.TickPosition.NoTicks:
+                self._slider.setMinimumHeight(self._slider.sizeHint().height() + 8)  # room for the mark
             self._slider.setToolTip(f"Double-click to reset to {self._format(self.default)}")
             self._slider.valueChanged.connect(self._from_slider)
             self._slider.double_clicked.connect(self.reset)
@@ -489,6 +535,12 @@ class _ParamEditor(QWidget):
         if self.spec.step:
             return self.spec.step
         return (self.spec.max - self.spec.min) / _FLOAT_SLIDER_STEPS
+
+    def _zero_position(self) -> int | None:
+        """The slider position of 0 when the bounds lie on both sides of it, else None."""
+        if self.spec.min < 0 < self.spec.max:
+            return round(-self.spec.min / self._unit())
+        return None
 
     def _slider_steps(self) -> int:
         return max(1, round((self.spec.max - self.spec.min) / self._unit()))
