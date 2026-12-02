@@ -168,3 +168,34 @@ def test_flow_sort_looks_the_same_at_proxy_and_full_resolution(flow):
     ramp_proxy = lightness(proxy)[rows].mean(axis=0)
     # As with Pixel Sort, the first proxy column averages the dark starts of runs away.
     assert np.abs(ramp_full - ramp_proxy).mean() < 0.04
+
+
+def test_flow_sort_fade_blends_run_ends_into_the_original(flow):
+    img = noise(20, 60, seed=7)
+    mask = np.zeros((20, 60), np.float32)
+    mask[:, 10:50] = 1  # one 40 px run per row
+    field = uniform_field(20, 60, 2.0, 0.0)
+    sharp = run(flow, [img, field, mask], spacing=1.0)
+    soft = run(flow, [img, field, mask], spacing=1.0, fade=10.0)
+    assert np.array_equal(soft[:, :10], img[:, :10]) and np.array_equal(soft[:, 50:], img[:, 50:])
+    assert np.allclose(soft[:, 20:40], sharp[:, 20:40])  # more than Fade from either end
+    # At the ends, mostly the original: 0.5 / 10 of the way to the sorted pixel.
+    for col in (10, 49):
+        assert np.allclose(soft[:, col], img[:, col] + 0.05 * (sharp[:, col] - img[:, col]), atol=1e-6)
+
+
+def test_flow_sort_supersample_keeps_colour_and_leaves_the_rest(flow):
+    img = noise(120, 120, 4, seed=5)
+    img[..., :3] *= img[..., 3:]
+    mask = np.ones((120, 120), np.float32)
+    mask[:30] = 0
+    for f in (2, 3):
+        out = run(flow, [img, vortex(120), mask], spacing=3.0, supersample=f)
+        assert out.shape == img.shape and out.dtype == np.float32
+        assert np.allclose(out[:28], img[:28], atol=1e-6)  # outside the mask (and its blurred edge)
+        assert np.isclose(out.sum(), img.sum(), rtol=1e-5)  # pixels only move, then are averaged
+        # Still sorted along the circles, as without supersampling.
+        y, x = np.mgrid[0:120, 0:120] - 59.5
+        ring = (np.hypot(x, y) > 35) & (np.hypot(x, y) < 50) & (np.arange(120)[:, None] >= 30)
+        step = lambda a: np.abs(np.diff(lightness(a), axis=1))[ring[:, 1:] & (np.abs(y[:, 1:]) > 40)].mean()  # noqa: E731
+        assert step(out) < 0.5 * step(img)

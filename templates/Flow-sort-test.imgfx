@@ -1,0 +1,102 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 3,
+ "kind": "pipeline",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": "../../../../../../../Volumes/hd/Test/Test-images/Bear-2024.jpg",
+   "slot": "Photo",
+   "hint": "with strong curves or texture",
+   "pos": [
+    0.0,
+    4.5
+   ],
+   "abs_path": "/Volumes/hd/Test/Test-images/Bear-2024.jpg"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "edge_flow",
+   "name": "Edge Flow",
+   "hash": "7ab20ddf0f70d439a681c1322d381ecc583346227c6f5ea8b33a2026478c2f88",
+   "values": {
+    "direction": "along",
+    "amount": 1.0,
+    "blur": 4.0,
+    "smooth": 40.0,
+    "strength": 8.0,
+    "threshold": 0.0
+   },
+   "inputs": [
+    1
+   ],
+   "pos": [
+    260.0,
+    0.0
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "range_mask",
+   "name": "Range Mask",
+   "hash": "eaf6a20c8f32542758ba3dc1c2b3e1e983211b46dcdf139c21020aec6c14766f",
+   "values": {
+    "lightness": [
+     0.3,
+     0.85
+    ],
+    "lightness_soft": 0.1,
+    "saturation": [
+     0.0,
+     100.0
+    ],
+    "saturation_soft": 5.0,
+    "hue": 30.0,
+    "hue_width": 360.0,
+    "hue_soft": 20.0,
+    "smooth": 4.0,
+    "invert": false
+   },
+   "inputs": [
+    1
+   ],
+   "pos": [
+    260.0,
+    122.0
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "flow_sort",
+   "name": "Flow Sort",
+   "hash": "0dcf488a54b7b15a3872cb4d3f06d3fa9246d037e8912c069986c98a01e26b8a",
+   "values": {
+    "spacing": 12.0,
+    "key": "lightness",
+    "order": "ascending",
+    "threshold": 0.5,
+    "max_length": 600.0,
+    "min_length": 20.0,
+    "seed": 1
+   },
+   "inputs": [
+    1,
+    2,
+    3
+   ],
+   "pos": [
+    520.0,
+    42.2
+   ]
+  }
+ ]
+}

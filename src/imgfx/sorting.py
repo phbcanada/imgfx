@@ -29,13 +29,16 @@ def sort_key(image: np.ndarray, key: str) -> np.ndarray:
 
 def sort_runs(image: np.ndarray, mask: np.ndarray, seq: np.ndarray, line: np.ndarray, t: np.ndarray,
               key: str, order: str, threshold: float, max_length: float, min_length: float,
-              seed: int) -> np.ndarray:
+              seed: int, fade: float = 0.0) -> np.ndarray:
     """Reorder the pixels of every run (consecutive pixels of one line where the mask
     is at least `threshold`) by `key`, rising along the line ("ascending") or falling.
 
     Runs longer than `max_length` (> 0) are cut into pieces of at most that length,
     each run's cuts shifted by a random amount drawn from `seed`; runs shorter than
-    `min_length` are left alone. Pixels are moved whole, never resampled."""
+    `min_length` are left alone. Pixels are moved whole, never resampled; with
+    `fade` > 0, each run's sorted pixels are blended into the original ones over
+    that distance from both of its ends, so streaks fade in and out instead of
+    stopping on a pixel edge (a pixel at the very end is mostly the original)."""
     h, w = mask.shape
     on = (mask.ravel() >= threshold)[seq]
     # Runs: consecutive "on" pixels of one line, numbered from 1 (0 = not in a run).
@@ -75,5 +78,14 @@ def sort_runs(image: np.ndarray, mask: np.ndarray, seq: np.ndarray, line: np.nda
     out = np.array(image, np.float32)
     flat_in = image.reshape(h * w, -1)
     flat_out = out.reshape(h * w, -1)
-    flat_out[seq[positions]] = flat_in[seq[by_key]]
+    moved = flat_in[seq[by_key]]
+    if fade > 0:
+        a = t[positions] - t0[run_id[positions]]  # from the run's start
+        end = np.zeros(len(first) + 1, np.float32)
+        np.maximum.at(end, run_id[positions], a)
+        d = np.minimum(a, end[run_id[positions]] - a) + 0.5  # from the nearer end, pixel centres
+        weight = np.clip(d / np.float32(fade), 0, 1)[:, None]
+        kept = flat_in[seq[positions]]
+        moved = kept + (moved - kept) * weight
+    flat_out[seq[positions]] = moved
     return out

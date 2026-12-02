@@ -73,6 +73,8 @@
     "threshold": 0.5,
     "max_length": 600.0,
     "min_length": 20.0,
+    "fade": 30.0,
+    "supersample": 1,
     "seed": 1
    },
    "inputs": [

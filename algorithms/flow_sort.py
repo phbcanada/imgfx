@@ -16,7 +16,15 @@ give smooth lines; for those, which way along a line counts as "rising" follows 
 field at the line's seed and can differ between neighbouring lines. Max length and
 Min length cut and skip runs as in Pixel Sort.
 
-Pixels are moved whole, never resampled. Resolution: Spacing and lengths are
+Pixels are moved whole, never resampled, which makes the streaks' edges jagged:
+each line is a band of whole pixels (a staircase where it curves) and each run
+starts and stops on a pixel. Supersample sorts at 2 or 3 times the size (the image
+enlarged without interpolation, so unsorted pixels come back exactly; the field and
+mask interpolated, so band edges and run ends follow them below a pixel) and
+shrinks the result by averaging, which anti-aliases both; it costs about 4 or 9
+times the time and memory, so it is best left at 1 while exploring a large
+image. Fade blends each run's sorted pixels into the original ones near its ends,
+so streaks fade in and out. Resolution: Spacing and lengths are
 spatial and the field scales with the image, so streaks cover the same parts of the
 image at every scale, but the lines are placed anew at each scale: a proxy shows the
 same kind of streaks as the full render, not the same streaks.
@@ -25,7 +33,7 @@ same kind of streaks as the full render, not the same streaks.
 import numpy as np
 from scipy.ndimage import distance_transform_edt
 
-from imgfx import warp
+from imgfx import fields, warp
 from imgfx.sorting import KEYS, sort_runs
 
 NAME = "Flow Sort"
@@ -43,6 +51,9 @@ PARAMS = {
                    "label": "Max length (px)"},
     "min_length": {"type": "float", "default": 0.0, "min": 0.0, "max": 10000.0, "step": 1.0, "spatial": True,
                    "label": "Min length (px)"},
+    "fade":       {"type": "float", "default": 0.0, "min": 0.0, "max": 1000.0, "step": 1.0, "spatial": True,
+                   "label": "Fade (px)"},
+    "supersample": {"type": "int", "default": 1, "min": 1, "max": 3},
     "seed":       {"type": "seed", "default": 1},
 }
 
@@ -131,10 +142,22 @@ def _streamlines(field, spacing, seed):
     return ids, t, x, y
 
 
-def run(image, field, mask, spacing, key, order, threshold, max_length, min_length, seed, ctx):
-    h, w = mask.shape
+def run(image, field, mask, spacing, key, order, threshold, max_length, min_length, fade, supersample, seed, ctx):
     if not (mask >= threshold).any():
         return np.array(image, np.float32)
+    f = int(supersample)
+    if f <= 1:
+        return _sort(image, field, mask, spacing, key, order, threshold, max_length, min_length, fade, seed)
+    h, w = mask.shape
+    big = np.repeat(np.repeat(image, f, axis=0), f, axis=1)
+    out = _sort(big, fields.resize(field, w * f, h * f), fields.resize(mask, w * f, h * f),
+                spacing * f, key, order, threshold, max_length * f, min_length * f, fade * f, seed)
+    del big
+    return out.reshape(h, f, w, f, -1).mean(axis=(1, 3)).reshape(image.shape)
+
+
+def _sort(image, field, mask, spacing, key, order, threshold, max_length, min_length, fade, seed):
+    h, w = mask.shape
     ids, t, x, y = _streamlines(field, max(spacing, 1.0), seed)
     # Each pixel takes the line and position of the streamline point on it (the
     # earliest line's, where several land on one pixel), or else of the nearest one.
@@ -152,4 +175,4 @@ def run(image, field, mask, spacing, key, order, threshold, max_length, min_leng
     steps = np.round(along / _STEP).astype(np.int64)
     span = int(np.abs(steps).max()) * 2 + 1
     seq = np.argsort(line * span + steps + span // 2, kind="stable")
-    return sort_runs(image, mask, seq, line[seq], along[seq], key, order, threshold, max_length, min_length, seed)
+    return sort_runs(image, mask, seq, line[seq], along[seq], key, order, threshold, max_length, min_length, seed, fade)
