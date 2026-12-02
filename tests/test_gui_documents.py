@@ -175,37 +175,79 @@ def test_x_disables_and_enables_the_selected_stage(window, photo):
     assert w.pipeline.stage(sid).enabled and w.node_view.cards[sid].opacity() == 1
 
 
-def test_pipelines_and_images_remember_their_own_folders(window, tmp_path, write_img, monkeypatch):
+def test_each_file_dialog_remembers_its_own_folder(window, tmp_path, write_img, monkeypatch):
     from imgfx.gui import main_window
-    images, projects = tmp_path / "images", tmp_path / "projects"
-    images.mkdir()
-    projects.mkdir()
+    images, others, projects, nets = (tmp_path / n for n in ("images", "others", "projects", "nets"))
+    for d in (images, others, projects, nets):
+        d.mkdir()
     photo = str(write_img(images / "photo.png", np.full((20, 30, 3), 100, np.uint8)))
+    other = str(write_img(others / "other.png", np.full((20, 30, 3), 50, np.uint8)))
+    starts, answers = {}, {}
+
+    def dialog(kind):
+        def run(parent, title, start, filters):
+            starts[kind] = start
+            return answers.get(kind, ""), ""
+        return run
+
+    def open_dialog(parent, title, start, filters):
+        kind = {"Open network": "open", "Import network": "import"}.get(title, "replace_image")
+        starts[kind] = start
+        return answers.get(kind, ""), ""
+
+    def open_images(parent, title, start, filters):
+        starts["add_image"] = start
+        return answers.get("add_image", []), ""
+    monkeypatch.setattr(main_window.QFileDialog, "getSaveFileName", dialog("save"))
+    monkeypatch.setattr(main_window.QFileDialog, "getOpenFileName", open_dialog)
+    monkeypatch.setattr(main_window.QFileDialog, "getOpenFileNames", open_images)
+
+    w = window()
+    answers["add_image"] = [photo]
+    w.add_file_dialog()
+    answers["save"] = str(projects / "mine.imgfx")
+    assert w.save()
+    assert starts["save"].startswith(main_window.MainWindow._folder("open"))  # not the images folder
+    answers["open"] = str(projects / "mine.imgfx")
+    w.open_dialog()
+    w.add_file(other)  # a dropped image moves no dialog's folder
+    w.node_view.select(w.pipeline.stages[0].id)
+    answers["replace_image"] = other
+    w.replace_file_dialog()
+    assert starts["replace_image"] == ""          # nothing chosen there yet
+    w.new_pipeline()
+    w.save_as()
+    assert starts["save"] == str(projects / "Untitled.imgfx")   # where the last network was saved
+    w2 = window()                                                # every folder survives a restart
+    w2.add_file_dialog()
+    assert starts["add_image"] == str(images)
+    w2.replace_file_dialog()  # nothing selected: no dialog
+    assert w2._folder("replace_image") == str(others)
+    assert w2._folder("save") == str(projects) and w2._folder("open") == str(projects)
+    assert w2._folder("import") != str(projects)  # Import Network hasn't been used
+
+
+def test_opening_a_template_does_not_move_where_save_as_starts(window, photo, tmp_path, monkeypatch):
+    from imgfx.gui import main_window
+    projects = tmp_path / "projects"
+    projects.mkdir()
     starts = {}
 
     def save_dialog(parent, title, start, filters):
         starts["save"] = start
-        return str(projects / "mine.imgfx"), ""
-
-    def open_dialog(parent, title, start, filters):
-        starts["open_images"] = start
-        return [], ""
+        return "", ""
     monkeypatch.setattr(main_window.QFileDialog, "getSaveFileName", save_dialog)
-    monkeypatch.setattr(main_window.QFileDialog, "getOpenFileNames", open_dialog)
-
     w = window()
     w.add_file(photo)
-    assert w.save()
-    assert not starts["save"].startswith(str(images))      # not where the image came from
-    w.new_pipeline()
+    path = document.save_template(document.make_template(w.pipeline, "Plain"))
+    w._remember_folder("save", projects / "x.imgfx")
+    w.open_document(path)  # New from Template
     w.save_as()
-    assert starts["save"] == str(projects / "Untitled.imgfx")   # where the last pipeline was saved
-    w.add_file_dialog()
-    assert starts["open_images"] == str(images)                 # images keep their own folder
-    w2 = window()                                                # and both survive a restart
-    w2.add_file_dialog()
-    assert starts["open_images"] == str(images)
-    assert w2._folder("pipelines") == str(projects)
+    assert starts["save"] == str(projects / "Untitled.imgfx")
+    # A saved folder (or one from older versions) inside a templates folder is passed over.
+    QSettings().setValue("dirs/save", str(path.parent))
+    QSettings().setValue("dirs/pipelines", str(path.parent))
+    assert not main_window.MainWindow._folder("save").startswith(str(path.parent))
 
 
 def test_network_edits_in_the_window(window, photo, tmp_path, write_img):

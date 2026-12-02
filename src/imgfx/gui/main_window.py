@@ -55,6 +55,16 @@ def _heading(text: str) -> QLabel:
     return label
 
 
+
+def _is_templates_folder(folder: Path) -> bool:
+    """Whether `folder` is (inside) the built-in or the user's templates folder."""
+    folder = folder.absolute()
+    for templates in (document.builtin_templates_dir(), document.user_templates_dir()):
+        templates = templates.absolute()
+        if folder == templates or templates in folder.parents:
+            return True
+    return False
+
 class MainWindow(QMainWindow):
     def __init__(self, max_long_side: int = DEFAULT_MAX_LONG_SIDE):
         super().__init__()
@@ -381,16 +391,27 @@ class MainWindow(QMainWindow):
         self._changed(structure=True, select=empty[0] if empty else pipeline.output_id(), edit=False)
         self.node_view.fit()
 
-    # --- remembered folders: images and pipelines each have their own ---
+    # --- remembered folders: each file dialog has its own ---
 
-    @staticmethod
-    def _folder(kind: str) -> str:
-        """The last folder images ("images") or pipelines ("pipelines") were chosen in;
-        for pipelines, the Documents folder until one has been saved or opened."""
-        saved = QSettings().value(f"dirs/{kind}") or ""
-        if saved and Path(saved).is_dir():
-            return saved
-        if kind == "pipelines":
+    # dirs/<kind> per dialog: "open" (Open…), "import" (Import Network…), "save"
+    # (Save As…), "add_image" (Add File…), "replace_image" (Replace File…). Render…
+    # keeps its own in render/dir. Only a choice made in that dialog moves its folder:
+    # opening a template, a recent file or a dropped file moves none of them, so Save
+    # As never starts in a templates folder because a template was opened.
+    _LEGACY_DIRS = {"open": "pipelines", "import": "pipelines", "save": "pipelines",
+                    "add_image": "images", "replace_image": "images"}
+
+    @classmethod
+    def _folder(cls, kind: str) -> str:
+        """The folder the dialog `kind` was last used in; before that, the folder the
+        shared setting of older versions kept (unless it is a templates folder), else
+        the Documents folder for networks and none for images."""
+        settings = QSettings()
+        for key in (kind, cls._LEGACY_DIRS.get(kind)):
+            saved = (settings.value(f"dirs/{key}") or "") if key else ""
+            if saved and Path(saved).is_dir() and not _is_templates_folder(Path(saved)):
+                return saved
+        if kind in ("open", "import", "save"):
             return QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
         return ""
 
@@ -399,9 +420,9 @@ class MainWindow(QMainWindow):
         QSettings().setValue(f"dirs/{kind}", str(Path(path).absolute().parent))
 
     def open_dialog(self) -> None:
-        start = str(self._doc_path.parent) if self._doc_path else self._folder("pipelines")
-        path, _ = QFileDialog.getOpenFileName(self, "Open network", start, PIPELINE_FILTER)
+        path, _ = QFileDialog.getOpenFileName(self, "Open network", self._folder("open"), PIPELINE_FILTER)
         if path:
+            self._remember_folder("open", path)
             self.open_document(path)
 
     def open_document(self, path: str | Path) -> None:
@@ -415,7 +436,6 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Open", f"Could not open {path.name}:\n{e}")
             self._forget_recent(path)
             return
-        self._remember_folder("pipelines", path)
         for note in doc.notes:
             log.info(note)
         if doc.kind == "template":
@@ -434,9 +454,9 @@ class MainWindow(QMainWindow):
                                 "Select each one and use Replace File….")
 
     def import_dialog(self) -> None:
-        start = str(self._doc_path.parent) if self._doc_path else self._folder("pipelines")
-        path, _ = QFileDialog.getOpenFileName(self, "Import network", start, PIPELINE_FILTER)
+        path, _ = QFileDialog.getOpenFileName(self, "Import network", self._folder("import"), PIPELINE_FILTER)
         if path:
+            self._remember_folder("import", path)
             self.import_network(path)
 
     def import_network(self, path: str | Path) -> None:
@@ -448,7 +468,6 @@ class MainWindow(QMainWindow):
         except (OSError, PipelineError) as e:
             QMessageBox.warning(self, "Import Network", f"Could not import {path.name}:\n{e}")
             return
-        self._remember_folder("pipelines", path)
         added = self.pipeline.import_network(doc.pipeline, self.algorithms)
         for note in doc.notes + self.pipeline.update_algorithms(self.algorithms):
             log.warning(note)
@@ -468,11 +487,17 @@ class MainWindow(QMainWindow):
         return self._write(self._doc_path)
 
     def save_as(self) -> bool:
-        start = str(self._doc_path) if self._doc_path else str(Path(self._folder("pipelines")) / f"Untitled{document.EXTENSION}")
+        # An existing document starts beside itself, unless it lives in a templates folder.
+        if self._doc_path is not None and not _is_templates_folder(self._doc_path.parent):
+            start = str(self._doc_path)
+        else:
+            name = self._doc_path.name if self._doc_path else f"Untitled{document.EXTENSION}"
+            start = str(Path(self._folder("save")) / name)
         path, _ = QFileDialog.getSaveFileName(self, "Save network", start, PIPELINE_FILTER)
         if not path:
             return False
         path = Path(path)
+        self._remember_folder("save", path)
         if path.suffix.lower() != document.EXTENSION:
             path = path.with_name(path.name + document.EXTENSION)
         return self._write(path)
@@ -485,7 +510,6 @@ class MainWindow(QMainWindow):
             return False
         log.info("Saved %s", path)
         self._doc_path = path.absolute()
-        self._remember_folder("pipelines", self._doc_path)
         self._modified = False
         self._add_recent(self._doc_path)
         self._update_title()
@@ -614,7 +638,9 @@ class MainWindow(QMainWindow):
         return self.node_view.current_id()
 
     def add_file_dialog(self) -> None:
-        paths, _ = QFileDialog.getOpenFileNames(self, "Add image file", self._folder("images"), IMAGE_FILTER)
+        paths, _ = QFileDialog.getOpenFileNames(self, "Add image file", self._folder("add_image"), IMAGE_FILTER)
+        if paths:
+            self._remember_folder("add_image", paths[0])
         for path in paths:
             self.add_file(path)
 
@@ -624,7 +650,6 @@ class MainWindow(QMainWindow):
         if Path(path).suffix.lower() in (document.EXTENSION, ".json"):
             self.open_document(path)
             return
-        self._remember_folder("images", path)
         empty = self.pipeline.empty_slots()
         if empty:
             log.info("%s: %s", self.pipeline.stage(empty[0]).slot or "File", path)
@@ -662,9 +687,9 @@ class MainWindow(QMainWindow):
             return
         stage = self.pipeline.stage(sid)
         title = f"Choose a file for {stage.slot}" if stage.path is None and stage.slot else "Replace image file"
-        path, _ = QFileDialog.getOpenFileName(self, title, self._folder("images"), IMAGE_FILTER)
+        path, _ = QFileDialog.getOpenFileName(self, title, self._folder("replace_image"), IMAGE_FILTER)
         if path:
-            self._remember_folder("images", path)
+            self._remember_folder("replace_image", path)
             self.pipeline.set_path(sid, path)
             if not self.pipeline.empty_slots():
                 self.statusBar().clearMessage()
@@ -1111,7 +1136,8 @@ class MainWindow(QMainWindow):
             stem = first.path.stem
         else:
             stem = "render"
-        folder = QSettings().value("render/dir") or (str(self._doc_path.parent) if self._doc_path else self._folder("pipelines"))
+        folder = QSettings().value("render/dir") or (
+            str(self._doc_path.parent) if self._doc_path else self._folder("save"))
         return Path(folder or Path.home()) / f"{stem}.exr"
 
     def render_dialog(self) -> None:
