@@ -1,0 +1,176 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 3,
+ "kind": "template",
+ "name": "Domed Mosaic",
+ "description": "Mosaic tiles, smaller along the edges, each one domed like a glass bead (Segment Mean refracted through Segment Height), with soft grout in the valleys.",
+ "category": "Tiles & Shards",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "any photo with clear shapes"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "edges",
+   "name": "Edges",
+   "values": {
+    "blur": 3.0,
+    "strength": 3.0,
+    "threshold": 0.0
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     1,
+     1,
+     1
+    ],
+    "opacity": 0.25
+   },
+   "inputs": []
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "mask_combine",
+   "name": "Mask Combine",
+   "values": {
+    "operation": "max",
+    "invert_b": false,
+    "clip": true
+   },
+   "inputs": [
+    2,
+    3
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "voronoi",
+   "name": "Voronoi",
+   "values": {
+    "mode": "scatter",
+    "spacing": 60.0,
+    "threshold": 0.1,
+    "smooth": 4.0,
+    "seed": 1
+   },
+   "inputs": [
+    4
+   ]
+  },
+  {
+   "id": 6,
+   "kind": "algorithm",
+   "algorithm": "segment_mean",
+   "name": "Segment Mean",
+   "values": {
+    "mix": 1.0,
+    "jitter": 0.04,
+    "seed": 1
+   },
+   "inputs": [
+    1,
+    5
+   ]
+  },
+  {
+   "id": 7,
+   "kind": "algorithm",
+   "algorithm": "segment_height",
+   "name": "Segment Height",
+   "values": {
+    "overlap": 1.2,
+    "invert": false
+   },
+   "inputs": [
+    5
+   ]
+  },
+  {
+   "id": 8,
+   "kind": "algorithm",
+   "algorithm": "refract",
+   "name": "Refract",
+   "values": {
+    "height": 30.0,
+    "depth": 40.0,
+    "ior": 1.5,
+    "dispersion": 0.0,
+    "smooth": 1.0,
+    "edges": "clamp"
+   },
+   "inputs": [
+    6,
+    7
+   ]
+  },
+  {
+   "id": 9,
+   "kind": "algorithm",
+   "algorithm": "mask_shape",
+   "name": "Mask Shape",
+   "values": {
+    "low": 0.3,
+    "high": 0.7,
+    "grow": 0.0,
+    "feather": 0.0,
+    "invert": true
+   },
+   "inputs": [
+    7
+   ]
+  },
+  {
+   "id": 10,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     0.12,
+     0.11,
+     0.1
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 11,
+   "kind": "algorithm",
+   "algorithm": "mask_merge",
+   "name": "Mask Merge",
+   "values": {
+    "opacity": 0.85,
+    "softness": 0.0,
+    "invert": false,
+    "align": "fill"
+   },
+   "inputs": [
+    8,
+    10,
+    9
+   ]
+  }
+ ]
+}

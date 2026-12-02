@@ -1,0 +1,130 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 3,
+ "kind": "template",
+ "name": "Agate Slices",
+ "description": "Cells of the photo's own colours with rings like sliced agate (Contours of Segment Height over Segment Mean).",
+ "category": "Tiles & Shards",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "colourful scenes"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     1,
+     1,
+     1
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "voronoi",
+   "name": "Voronoi",
+   "values": {
+    "mode": "scatter",
+    "spacing": 450.0,
+    "threshold": 0.1,
+    "smooth": 4.0,
+    "seed": 4
+   },
+   "inputs": [
+    2
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "segment_mean",
+   "name": "Segment Mean",
+   "values": {
+    "mix": 1.0,
+    "jitter": 0.06,
+    "seed": 1
+   },
+   "inputs": [
+    1,
+    3
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "segment_height",
+   "name": "Segment Height",
+   "values": {
+    "overlap": 1.15,
+    "invert": false
+   },
+   "inputs": [
+    3
+   ]
+  },
+  {
+   "id": 6,
+   "kind": "algorithm",
+   "algorithm": "contours",
+   "name": "Contours",
+   "values": {
+    "mode": "lines",
+    "count": 9,
+    "offset": 0.5,
+    "width": 5.0,
+    "softness": 3.0,
+    "smooth": 2.0
+   },
+   "inputs": [
+    5
+   ]
+  },
+  {
+   "id": 7,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     0.08,
+     0.06,
+     0.05
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 8,
+   "kind": "algorithm",
+   "algorithm": "mask_merge",
+   "name": "Mask Merge",
+   "values": {
+    "opacity": 0.45,
+    "softness": 0.0,
+    "invert": false,
+    "align": "fill"
+   },
+   "inputs": [
+    4,
+    7,
+    6
+   ]
+  }
+ ]
+}
