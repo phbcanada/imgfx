@@ -92,3 +92,27 @@ def test_a_matte_with_an_image(algs):
     assert np.allclose(cut[:, 2:], [0.5, 0.5, 0.5, 1]) and np.allclose(cut[:, :2], 0)
     shadow = composite(algs, np.clip(matte, 0, 1) * 0.5, photo)  # a half-strength matte over an image darkens it
     assert np.allclose(shadow[:, 2:], [0.25, 0.25, 0.25, 1]) and np.allclose(shadow[:, :2], [0.5, 0.5, 0.5, 1])
+
+
+def test_multiply(algs):
+    fg = rgba(0.5, 1, 0.2, 0.5)
+    bg = rgba(0.8, 0.4, 1, 0.6)
+    # Premultiplied: fg*bg + fg*(1 - aB) + bg*(1 - aF); alpha as over.
+    want = [0.25 * 0.48 + 0.25 * 0.4 + 0.48 * 0.5,
+            0.5 * 0.24 + 0.5 * 0.4 + 0.24 * 0.5,
+            0.1 * 0.6 + 0.1 * 0.4 + 0.6 * 0.5,
+            0.5 + 0.6 - 0.3]
+    assert np.allclose(composite(algs, fg, bg, mode="multiply")[0, 0], want)
+    # Opaque images multiply channel by channel.
+    a = np.full((4, 4, 3), [0.5, 0.2, 1.0], np.float32)
+    b = np.full((4, 4, 3), 0.6, np.float32)
+    assert np.allclose(composite(algs, a, b, mode="multiply")[0, 0], [0.3, 0.12, 0.6, 1])
+
+
+def test_multiply_by_a_matte_scales_the_image(algs):
+    photo = rgba(0.8, 0.4, 0.2, 1)
+    matte = np.full((4, 4), 0.5, np.float32)
+    for fg, bg in ((matte, photo), (photo, matte)):
+        assert np.allclose(composite(algs, fg, bg, mode="multiply")[0, 0], [0.4, 0.2, 0.1, 1])
+    two = composite(algs, matte, np.full((4, 4), 0.6, np.float32), mode="multiply")
+    assert two.shape == (4, 4) and np.allclose(two, 0.3)

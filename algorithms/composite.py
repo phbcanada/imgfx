@@ -6,6 +6,9 @@ is out = fg * a + bg * b, where (a, b) is
 - inside:  (aB, 0)       the foreground only where the background is ("in");
 - outside: (1 - aB, 0)   the foreground only where the background isn't ("out");
 - atop:    (aB, 1 - aF)  the foreground over the background, clipped to it.
+Multiply is the W3C blend mode instead: out = fg * bg + fg * (1 - aB) + bg * (1 - aF)
+for colour, alpha as over. Where both are opaque it is fg * bg; where either is
+transparent the other shows unchanged.
 An rgb image counts as opaque, so inside an opaque background is the whole
 foreground and outside it nothing is left.
 
@@ -15,6 +18,11 @@ the same formula on coverage: over is a soft union (a + b - ab), inside an
 intersection (ab), outside a minus b (a(1 - b)), atop just b. Otherwise the result
 is rgba, since inside, outside and atop give transparency; a matte foreground over
 an image darkens it like a shadow.
+
+Multiply is the exception: there a matte is an opaque grey of its value (clipped to
+0..1, not sRGB-decoded), so the image is scaled by the matte (a 0.5 matte halves
+it) rather than covered by black, which would be the same as over. Two mattes
+multiply to their product.
 
 Both inputs are fitted to the canvas (Align); the area a fitted or centred input
 doesn't cover is transparent. Mask Merge composites through a mask instead.
@@ -27,17 +35,20 @@ from imgfx.align import MODES, place
 NAME = "Composite"
 CATEGORY = "Merge"
 ALIGNS = True  # inputs arrive at their own size; Align fits them
-DESCRIPTION = "Combine a foreground with a background (images or mattes): over, inside, outside or atop."
+DESCRIPTION = "Combine a foreground with a background (images or mattes): over, inside, outside, atop or multiply."
 INPUTS = {"foreground": ["image", "scalar"], "background": ["image", "scalar"]}
 OUTPUT = ["rgba", "scalar"]  # scalar when both inputs are mattes
 PARAMS = {
-    "mode":  {"type": "enum", "default": "over", "options": ["over", "inside", "outside", "atop"]},
+    "mode":  {"type": "enum", "default": "over", "options": ["over", "inside", "outside", "atop", "multiply"]},
     "align": {"type": "enum", "default": "fill", "options": list(MODES)},
 }
 
 
-def _rgba(image, ctx, align):
-    """The input as rgba, fitted to the canvas: rgb is opaque, a matte is black coverage."""
+def _rgba(image, ctx, align, grey=False):
+    """The input as rgba, fitted to the canvas: rgb is opaque, a matte is black coverage
+    (or, with grey, an opaque grey of its value)."""
+    if image.ndim == 2 and grey:
+        image = np.repeat(np.clip(image, 0, 1)[..., None], 3, axis=2)
     if image.ndim == 2:
         cover = np.clip(image, 0, 1)[..., None]
         image = np.concatenate([np.zeros((*image.shape, 3), np.float32), cover], axis=2)
@@ -50,10 +61,18 @@ def _rgba(image, ctx, align):
 
 def run(foreground, background, mode, align, ctx):
     mattes = foreground.ndim == 2 and background.ndim == 2
-    fg, bg = _rgba(foreground, ctx, align), _rgba(background, ctx, align)
+    grey = mode == "multiply" and not mattes
+    fg, bg = _rgba(foreground, ctx, align, grey), _rgba(background, ctx, align, grey)
     if mattes:  # only coverage matters: compose the alpha channels alone
         fg, bg = fg[..., 3:4], bg[..., 3:4]
     a_fg, a_bg = fg[..., -1:], bg[..., -1:]
+    if mode == "multiply":
+        if mattes:
+            return (fg * bg)[..., 0].astype(np.float32)
+        # Colour: fg bg + fg (1 - aB) + bg (1 - aF); alpha: the same with aF aB, i.e. as over.
+        both = fg * bg
+        both[..., 3:] = a_fg * a_bg
+        return (both + fg * (1 - a_bg) + bg * (1 - a_fg)).astype(np.float32)
     if mode == "over":
         a, b = np.float32(1), 1 - a_fg
     elif mode == "inside":
