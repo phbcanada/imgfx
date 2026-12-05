@@ -195,7 +195,7 @@ class TemplateInfo:
 
 # Template categories, in menu order; others (the user's own) follow alphabetically,
 # then OTHER for templates without one.
-CATEGORIES = ("Paint & Draw", "Warp", "Tiles & Shards", "Pixel Sort", "3D Objects", "Combine", "Patterns")
+CATEGORIES = ("Paint & Draw", "Warp", "Tiles & Shards", "Pixel Sort", "3D Objects", "Light & Depth", "Combine", "Patterns")
 OTHER = "Other"
 
 

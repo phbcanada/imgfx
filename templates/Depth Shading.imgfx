@@ -1,0 +1,70 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 3,
+ "kind": "template",
+ "name": "Depth Shading",
+ "description": "Painted with soft shadows behind every depth edge, so near things stand out (Depth → Depth Darkening → Kuwahara). Needs the ml extra.",
+ "category": "Light & Depth",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "a scene with near and far objects"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "depth",
+   "name": "Depth",
+   "values": {
+    "model_input": 518
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "depth_darkening",
+   "name": "Depth Darkening",
+   "values": {
+    "radius": 80.0,
+    "darken": 5.0,
+    "brighten": 0.5,
+    "tint": [
+     0.1,
+     0.05,
+     0.2
+    ]
+   },
+   "inputs": [
+    1,
+    2
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "kuwahara",
+   "name": "Kuwahara",
+   "values": {
+    "radius": 14.0,
+    "sharpness": 10.0,
+    "elongation": 1.0,
+    "smooth": 8.0,
+    "passes": 2
+   },
+   "inputs": [
+    3
+   ]
+  }
+ ]
+}

@@ -1,0 +1,69 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 3,
+ "kind": "template",
+ "name": "Side Light",
+ "description": "The photo relit by a low light from the left, with long shadows cast through its estimated depth (Depth → Relight). Needs the ml extra.",
+ "category": "Light & Depth",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "a scene with near and far objects"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "depth",
+   "name": "Depth",
+   "values": {
+    "model_input": 518
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "relight",
+   "name": "Relight",
+   "values": {
+    "relief": 600.0,
+    "smooth": 6.0,
+    "light_azimuth": 160.0,
+    "light_elevation": 20.0,
+    "light_color": [
+     1.0,
+     0.9,
+     0.75
+    ],
+    "diffuse": 1.4,
+    "ambient": 0.3,
+    "ambient_color": [
+     0.75,
+     0.85,
+     1.0
+    ],
+    "shadow_length": 800.0,
+    "light_size": 4.0,
+    "shadow_strength": 1.0,
+    "occlusion": 2.0,
+    "occlusion_radius": 80.0,
+    "specular": 0.0,
+    "shininess": 30.0
+   },
+   "inputs": [
+    1,
+    2
+   ]
+  }
+ ]
+}
