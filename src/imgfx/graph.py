@@ -41,10 +41,23 @@ PIPELINE_FORMAT = "imgfx-pipeline"
 PIPELINE_VERSION = 3  # 1: autosaves before pipeline files (no "format", no slots)
 # 2: spatial values in pixels of the canvas file; 3: in pixels at REFERENCE_LONG_SIDE
 # (imgfx.document converts version 2 on load)
-# Algorithms renamed since pipelines were saved: old id -> (new id, old input index per new input).
+# Algorithms renamed since pipelines were saved: old id -> (new id, old input index per new
+# input, and optionally {old parameter: (new parameter, {old value: new value})}).
 _RENAMED = {
     "over": ("composite", (1, 0)),  # Over(background, foreground) became Composite(foreground, background)
+    # Lighting and Light were merged into Light; Lighting's tone maps map to Light's tone curves.
+    "lighting": ("light", (0,), {"tone_map": ("tone_curve", {"adobe": "adobe raw", "scene": "adobe raw",
+                                                             "display": "none"})}),
 }
+
+
+def _renamed_values(values: dict, mapping: dict) -> dict:
+    """Saved values of a renamed algorithm, with renamed parameters and options."""
+    out = {}
+    for key, value in values.items():
+        new_key, options = mapping.get(key, (key, {}))
+        out[new_key] = options.get(value, value) if isinstance(value, str) else value
+    return out
 # The canvas of a pipeline without file stages, until the user sets one.
 DEFAULT_CANVAS_SIZE = (2000, 2000)
 
@@ -612,10 +625,13 @@ class Pipeline:
             elif d["kind"] == "algorithm":
                 algorithm = str(d["algorithm"])
                 inputs = tuple(None if i is None else int(i) for i in d.get("inputs", []))
+                values = dict(d.get("values", {}))
                 if algorithm in _RENAMED:
-                    algorithm, order = _RENAMED[algorithm]
+                    algorithm, order, *mapping = _RENAMED[algorithm]
                     inputs = tuple(inputs[i] if i < len(inputs) else None for i in order)
-                p.stages.append(AlgoStage(int(d["id"]), algorithm, dict(d.get("values", {})), inputs,
+                    if mapping:
+                        values = _renamed_values(values, mapping[0])
+                p.stages.append(AlgoStage(int(d["id"]), algorithm, values, inputs,
                                           str(d.get("name", "")), bool(d.get("enabled", True))))
             else:
                 raise PipelineError(f"unknown stage kind {d['kind']!r}")

@@ -63,7 +63,8 @@ def test_chart_ramps_stay_smooth_and_keep_hue(light, chart, tone_curve, values):
         assert np.diff(uniform_filter1d(lab[:, 0], 25)).min() > -1e-3
         # Hue is untouched wherever colour remains.
         c_in, c_out = np.hypot(*lab_in[:, 1:].T), np.hypot(*lab[:, 1:].T)
-        keep = (c_in > 0.04) & (c_out > 0.02)
+        # (Near-black colours, which Blacks crushes, are left out: their hue is float noise.)
+        keep = (c_in > 0.04) & (c_out > 0.02) & (lab[:, 0] > 0.1)
         h_in, h_out = np.arctan2(lab_in[keep, 2], lab_in[keep, 1]), np.arctan2(lab[keep, 2], lab[keep, 1])
         assert np.degrees(np.abs((h_out - h_in + np.pi) % (2 * np.pi) - np.pi)).max() < 0.5
 
@@ -77,6 +78,22 @@ def test_no_crease_where_a_ramp_meets_the_gamut_edge(light, chart):
         c = uniform_filter1d(np.hypot(lab[:, 1], lab[:, 2]), 15)
         assert np.abs(np.diff(c, 2)).max() < 4e-3
 
+
+
+@pytest.mark.parametrize("values", [
+    {"contrast": 100}, {"contrast": -100}, {"whites": 100}, {"whites": -100},
+    {"blacks": 100}, {"blacks": -100},
+])
+def test_curves_leave_no_crease_in_colour_ramps(light, chart, values):
+    # Whites used to scale chroma by its slope, which drops to 0 where it clips: bright
+    # saturated colours went pale in a step just short of white.
+    out = run(light, chart, tone_curve="none", **values)
+    for y in (160, 238, 318):
+        lab = color.rgb_to_oklab(out[y, 10:1430])
+        c = uniform_filter1d(np.hypot(lab[:, 1], lab[:, 2]), 15)
+        L = uniform_filter1d(lab[:, 0], 15)
+        assert np.abs(np.diff(c, 2)).max() < 4e-3
+        assert np.abs(np.diff(L, 2)).max() < 4e-3
 
 # --- tone response on greys --------------------------------------------------------
 
@@ -122,10 +139,19 @@ def test_exposure_multiplies_before_everything(light):
 
 # --- which tones Shadows and Highlights reach ------------------------------------------
 
-def shift_on(light, L, **values):
-    """Change in OKLab lightness of a uniform grey patch of lightness L."""
-    img = np.full((4, 4, 3), np.float32(L) ** 3, np.float32)
-    return float(lightness(run(light, img, tone_curve="none", **values))[2, 2] - L)
+def tone(rgb):
+    """Toe-corrected lightness Lr, the scale Light's sliders work on."""
+    return color.toe(lightness(rgb))
+
+
+def grey(Lr, shape=(4, 4)):
+    """A uniform grey patch of toe-corrected lightness Lr."""
+    return np.full((*shape, 3), color.toe_inv(np.float32(Lr)) ** 3, np.float32)
+
+
+def shift_on(light, Lr, **values):
+    """Change in toe-corrected lightness of a uniform grey patch of lightness Lr."""
+    return float(tone(run(light, grey(Lr), tone_curve="none", **values))[2, 2] - Lr)
 
 
 def test_shadows_and_highlights_mirror_each_other(light):
@@ -272,3 +298,88 @@ def test_shoulder_is_identity_without_positive_exposure(light):
     np.testing.assert_array_equal(g["_shoulder"](x, 1.0), x)
     y = g["_shoulder"](np.linspace(0, 2 ** (1 / 3), 501, dtype=np.float32), 2 ** (1 / 3))
     assert np.all(np.diff(y) > 0) and y[-1] == pytest.approx(1.0, abs=1e-6)
+
+
+# --- Contrast, Whites and Blacks: strong enough to see, smooth, reversible ---------------
+
+@pytest.mark.parametrize("values", [
+    {"contrast": 100}, {"contrast": -100}, {"whites": 100}, {"whites": -100},
+    {"blacks": 100}, {"blacks": -100}, {"shadows": 100}, {"shadows": -100},
+    {"highlights": 100}, {"highlights": -100},
+])
+def test_every_slider_at_full_strength_is_clearly_visible(light, values):
+    # A grey ramp even on screen (sRGB): somewhere along it the slider moves a tone by at
+    # least 30 of 255 levels (each did no more than a handful in the old Lighting).
+    levels = np.linspace(0, 1, 256, dtype=np.float32)
+    img = np.repeat(color.srgb_to_linear(levels)[None, :, None], 3, axis=2).repeat(4, axis=0)
+    out = run(light, img, tone_curve="none", **values)
+    shown = color.linear_to_srgb(np.clip(out[0, :, 0], 0, 1))
+    assert np.abs(shown - levels).max() > 30 / 255
+
+
+def test_whites_moves_the_white_point(light):
+    wp = 1 - light.run.__globals__["WHITES_RANGE"]
+    assert shift_on(light, wp, whites=100) + wp > 0.98           # reaches white
+    assert shift_on(light, 1.0, whites=-100) + 1 == pytest.approx(wp, abs=2e-3)
+    for w in (100, -100):
+        assert shift_on(light, 0.0, whites=w) == pytest.approx(0, abs=1e-4)  # black stays
+        assert abs(shift_on(light, 0.2, whites=w)) < 0.01                    # shadows barely move
+
+
+def test_blacks_moves_the_black_point(light):
+    bp = light.run.__globals__["BLACKS_RANGE"]
+    assert shift_on(light, bp, blacks=-100) + bp < 0.02          # crushed to black
+    assert shift_on(light, 0.0, blacks=100) == pytest.approx(bp, abs=2e-3)
+    for b in (100, -100):
+        assert shift_on(light, 1.0, blacks=b) == pytest.approx(0, abs=1e-4)  # white stays
+        assert abs(shift_on(light, 0.8, blacks=b)) < 0.01                    # highlights barely move
+
+
+def test_opposite_curve_settings_undo_each_other(light):
+    g = light.run.__globals__
+    x = np.linspace(0, 1, 501, dtype=np.float32)
+    for v in (30, 100):
+        np.testing.assert_allclose(g["_contrast"](g["_contrast"](x, v), -v), x, atol=1e-4)
+        inside = x < 0.9  # whites + clips softly just below white
+        np.testing.assert_allclose(g["_whites"](g["_whites"](x, -v), v)[inside], x[inside], atol=1e-3)
+        inside = x > 0.1  # blacks - clips softly just above black
+        np.testing.assert_allclose(g["_blacks"](g["_blacks"](x, v), -v)[inside], x[inside], atol=1e-3)
+
+
+@pytest.mark.parametrize("values", [
+    {"contrast": 70, "whites": 60, "blacks": -60}, {"contrast": -70, "whites": -60, "blacks": 60},
+    {"whites": 100, "blacks": -100}, {"contrast": 100, "whites": -100, "blacks": 100},
+])
+def test_curves_are_smooth_and_monotone(light, values):
+    g = light.run.__globals__
+    y = g["_global_curve"](values.get("contrast", 0), values.get("whites", 0), values.get("blacks", 0))
+    x = g["_GRID"]
+    slope = np.diff(y) / np.diff(x)
+    assert slope.min() >= -1e-4
+    assert np.abs(np.diff(slope)).max() < 0.05, "no kinks"
+
+
+def saturation(rgb):
+    return color.okhsv_saturation(color.rgb_to_oklab(np.clip(rgb, 0, 1)))
+
+
+def test_contrast_adds_colour_to_mid_tones_and_takes_it_away_when_negative(light):
+    # Mid-tone colours (sRGB 180,60,50 / 60,120,180 / 90,140,70), as a per-channel S-curve
+    # would: Lightroom's Contrast saturates too.
+    cols = color.srgb_to_linear(np.array([[180, 60, 50], [60, 120, 180], [90, 140, 70]], np.float32) / 255)
+    img = cols[None].repeat(2, axis=0)
+    s0 = saturation(img)[0]
+    more = saturation(run(light, img, tone_curve="none", contrast=60))[0]
+    less = saturation(run(light, img, tone_curve="none", contrast=-60))[0]
+    assert np.all(more > s0 + 0.05) and np.all(less < s0 - 0.05)
+
+
+def test_whites_keeps_bright_saturated_colours_saturated(light, chart):
+    # Up to the green primary, the green ramp keeps its chroma under Whites +100 (it was
+    # scaled by the curve's slope, which drops to 0 where Whites clips: pale in a step).
+    row = chart[238, 10:1430]
+    lab_in = color.rgb_to_oklab(row)
+    lab = color.rgb_to_oklab(run(light, chart, tone_curve="none", whites=100)[238, 10:1430])
+    upto = (lab_in[:, 0] > 0.4) & (lab_in[:, 0] < 0.86) & (np.arange(len(row)) < 800)
+    kept = np.hypot(lab[upto, 1], lab[upto, 2]) / np.hypot(lab_in[upto, 1], lab_in[upto, 2])
+    assert kept.min() > 0.85

@@ -551,6 +551,20 @@ def test_saved_over_stages_become_composite():
     assert stage.algorithm == "composite" and stage.inputs == (2, 1) and stage.values == {"align": "fit"}
 
 
+def test_saved_lighting_stages_become_light():
+    data = {"version": 3, "output": 2, "stages": [
+        {"id": 1, "kind": "file", "path": "photo.jpg"},
+        {"id": 2, "kind": "algorithm", "algorithm": "lighting", "inputs": [1],
+         "values": {"exposure": 0.5, "contrast": 20, "tone_map": "display"}},
+        {"id": 3, "kind": "algorithm", "algorithm": "lighting", "inputs": [1], "values": {"tone_map": "scene"}},
+    ]}
+    p = Pipeline.from_json(data)
+    stage = p.stage(2)
+    assert stage.algorithm == "light" and stage.inputs == (1,)
+    assert stage.values == {"exposure": 0.5, "contrast": 20, "tone_curve": "none"}
+    assert p.stage(3).values == {"tone_curve": "adobe raw"}
+
+
 def test_a_choice_of_output_types_feeds_any_input_that_takes_one_of_them(photo):
     found, _ = algos()
     found["mix"] = make_alg("mix", lambda image, ctx: image, ["image"], ["image"], output="rgba|scalar")

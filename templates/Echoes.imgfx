@@ -70,7 +70,7 @@
    "name": "Light",
    "values": {
     "exposure": 0.6,
-    "contrast": -30,
+    "contrast": -20,
     "highlights": 0,
     "shadows": 0,
     "whites": 0,

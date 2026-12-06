@@ -1,10 +1,12 @@
 """Light: Lightroom-style light controls on perceptual lightness.
 
-Every tonal adjustment changes only OKLab lightness L (0 = black, 1 = white,
-perceptually even). Colour keeps its hue exactly; its chroma follows the change in
-lightness, so saturation is kept, and any colour that would leave the target gamut
-has its chroma reduced until it fits. Nothing is clipped per channel, so ramps stay
-smooth and hues never shift at any slider setting.
+Replaces the earlier Light and Lighting operators (saved Lighting stages load as this
+one). Every tonal adjustment works on toe-corrected OKLab lightness Lr (imgfx.color.toe:
+0 = black, 1 = white, close to CIE L*/100, so it is perceptually even right down to
+black, where OKLab's own L is squeezed and shifts there hardly show). Hue never changes;
+chroma follows the tone changes as a per-channel curve would (steeper tones, more
+colour), and any colour that would leave the gamut has its chroma reduced until it fits.
+Nothing is clipped per channel, so ramps stay smooth and hues never shift.
 
 Steps:
 1. Exposure multiplies scene-linear light by 2**stops.
@@ -12,19 +14,33 @@ Steps:
    default raw rendering (DNG SDK exposure ramp + ACR3 curve, imgfx.acr3) to each
    pixel's lightness, and takes the chroma Adobe's per-channel rendering would give
    (its saturation boost) while keeping the hue. "none" (the default for JPEGs and
-   other already-rendered images) leaves the pixel as it is. The default is picked
-   when an image is loaded; the setting always shows which one is in use.
-3. Highlights and Shadows shift L by up to ±SHIFT at ±100. How much a pixel moves
-   is set by an edge-aware smooth version of L (imgfx.filters), so regions move
-   together and fine detail keeps its contrast. The masks are mirror-image bumps on
-   L: zero at black (Shadows keeps the black point), and Highlights pulled down keeps
-   full strength up to and past white so blown areas are recovered.
-4. Contrast (S-curve about the middle of L), Whites and Blacks are curves on L.
-5. Back to linear RGB, inside the gamut without changing hue: colours too
-   bright for it are scaled down as a whole (keeping their saturation, as a clipped
-   channel would), and colours too saturated for it get soft chroma compression at
-   constant lightness, rolling smoothly into the edge so gradients don't crease. Fully
-   saturated colours lose ~2-3 % chroma. The output is display-referred (0..1).
+   other already-rendered images) leaves the pixel as it is, except that positive
+   Exposure rolls the brightest tones smoothly into white.
+3. Highlights and Shadows shift Lr by up to ±SHIFT at ±100. How much a pixel moves is
+   set by an edge-aware smooth version of Lr (imgfx.filters), so regions move together
+   and fine detail keeps its contrast. The masks are mirror-image bumps: zero at black
+   (Shadows keeps the black point), and Highlights pulled down keeps full strength up
+   to and past white so blown areas are recovered.
+4. Global curves on Lr, in this order:
+   - Contrast: an S-curve about the middle of Lr (about sRGB 119), slope
+     2**(±CONTRAST_POWER) there at ±100.
+   - Whites moves the white point: +100 brings Lr = 1 - WHITES_RANGE to white (the
+     tones above it clip, through a short soft knee), -100 brings white down to
+     1 - WHITES_RANGE. The change fades towards black as (x / white point)**3, so
+     mid-tones move a little and the black point not at all.
+   - Blacks moves the black point the same way: -100 crushes Lr = BLACKS_RANGE to black,
+     +100 lifts black to BLACKS_RANGE; the change fades towards white.
+   Opposite settings of each are exact inverses (apart from what + clips).
+5. Chroma: Contrast scales chroma by its slope (in OKLab L) to the power CHROMA_SLOPE,
+   as a per-channel curve does, so it adds colour where it steepens tones and takes it
+   away where it flattens them. Highlights, Shadows, Whites and Blacks carry chroma
+   along with lightness, partly (CHROMA_FOLLOW); by slope, colours that Whites clips
+   would turn pale just short of white.
+6. Back to linear RGB, inside the gamut without changing hue: colours too bright for it
+   are scaled down as a whole (keeping their saturation, as a clipped channel would),
+   and colours too saturated for it get soft chroma compression at constant lightness,
+   rolling smoothly into the edge so gradients don't crease. Fully saturated colours
+   lose ~2-3 % chroma. The output is display-referred (0..1).
 
 The constants below are the knobs to experiment with: edit, save, Ctrl+R.
 """
@@ -33,7 +49,7 @@ import numpy as np
 from scipy.ndimage import map_coordinates
 
 from imgfx.acr3 import acr3, exposure_ramp, rgb_tone
-from imgfx.color import LUMINANCE_WEIGHTS, oklab_to_rgb, rgb_to_oklab
+from imgfx.color import LUMINANCE_WEIGHTS, oklab_to_rgb, rgb_to_oklab, toe, toe_inv
 from imgfx.filters import edge_aware_base
 
 NAME = "Light"
@@ -52,26 +68,30 @@ PARAMS = {
                    "default_for": {"display": "none"}},
 }
 
-# Highlights / Shadows: masks are bumps L**a * (1 - L)**b scaled to peak at 1 (peak at
-# a / (a + b)); the two are mirror images, so the sliders mirror each other.
-SHADOW_SHIFT = 0.22         # largest change in L at shadows = ±100
-HIGHLIGHT_SHIFT = 0.22      # largest change in L at highlights = ±100
-SHADOW_BUMP = (1.5, 3.5)    # peak at L = 0.3
-HIGHLIGHT_BUMP = (3.5, 1.5)  # peak at L = 0.7
+# Highlights / Shadows: masks are bumps x**a * (1 - x)**b on Lr scaled to peak at 1 (peak
+# at a / (a + b)); the two are mirror images, so the sliders mirror each other.
+SHADOW_SHIFT = 0.22         # largest change in Lr at shadows = ±100
+HIGHLIGHT_SHIFT = 0.22      # largest change in Lr at highlights = ±100
+SHADOW_BUMP = (1.5, 3.5)    # peak at Lr = 0.3
+HIGHLIGHT_BUMP = (3.5, 1.5)  # peak at Lr = 0.7
 MIN_SLOPE = 0.3             # Shadows + Highlights together never flatten tones more than this
 SHOULDER_START = 0.75       # tone curve "none" with Exposure > 0: lightness above this rolls into white
 BASE_EPS = 0.01             # edge-aware base: lightness edges above ~0.1 are kept
 BASE_RADIUS = 0.015         # neighbourhood radius, fraction of the long side
 
-# Global curves on L
-CONTRAST_POWER = 1.25       # contrast = ±100 sets the S-curve's slope at the pivot to 2**±CONTRAST_POWER
-CONTRAST_PIVOT = 0.5        # middle of the lightness scale
-WHITES_SHIFT = 0.12         # largest change in L at whites = ±100 (at white)
-BLACKS_SHIFT = 0.08         # largest change in L at blacks = ±100 (at black)
+# Global curves on Lr
+CONTRAST_POWER = 1.75       # contrast = ±100 sets the S-curve's slope at the pivot to 2**±CONTRAST_POWER
+CONTRAST_PIVOT = 0.5        # middle of the lightness scale (about sRGB 119)
+WHITES_RANGE = 0.25         # whites = +100 clips Lr above 1 - this; -100 brings white down to 1 - this
+BLACKS_RANGE = 0.18         # blacks = -100 crushes Lr below this; +100 lifts black to this
+END_FADE = 3                # Whites / Blacks fade towards the other end as a power of the distance
+CLIP_KNEE = 0.05            # half-width of the soft knee where Whites + / Blacks - clip, at ±100
 
 # Colour
-CHROMA_FOLLOW = 0.5         # chroma scales with (new L / old L) ** CHROMA_FOLLOW; 0 keeps chroma as is.
-                            # 1 keeps saturation fully but also amplifies chroma noise in lifted shadows.
+CHROMA_SLOPE = 0.4          # Contrast scales chroma by its slope ** this (1 = a per-channel curve)
+CHROMA_SLOPE_GAIN = (0.3, 2.5)  # limits on that scale
+CHROMA_FOLLOW = 0.5         # Highlights, Shadows, Whites, Blacks: chroma scales with (new L / old L) ** this; 0 keeps
+                            # chroma as is, 1 keeps saturation but amplifies chroma noise in lifted shadows.
 CHROMA_MAX_GAIN = 2.0       # cap on that scale, so lifted near-blacks don't turn garish
 CURVE_CHROMA_MAX_GAIN = 4.0  # cap on the tone curve's chroma change
 GAMUT_KNEE = 0.9            # chroma above this fraction of the maximum (at that lightness and hue) is compressed
@@ -80,6 +100,8 @@ GAMUT_TOLERANCE = 0.015     # relative to luminance: OKLab's constant-hue lines 
 _CMAX_L, _CMAX_H = 129, 361  # resolution of the max-chroma table (lightness × hue)
 
 _CURVE_LUT_N = 4096
+_GRID_TOP = 2.0             # the global curves are tabulated on Lr 0.._GRID_TOP; above it they are shifted lines
+_GRID = np.linspace(0, _GRID_TOP, 4001, dtype=np.float32)
 
 
 def run(image, exposure, contrast, highlights, shadows, whites, blacks, tone_curve, ctx):
@@ -94,22 +116,36 @@ def run(image, exposure, contrast, highlights, shadows, whites, blacks, tone_cur
 
     lab = rgb_to_oklab(rgb)
     l0 = lab[..., 0].copy()
-    lightness = _tone_curve(l0, tone_curve, exposure)
-    l_curve = lightness.copy()
+    l_curve = _tone_curve(l0, tone_curve, exposure)
+    chroma = _tone_curve_chroma_gain(rgb, lab, l0, l_curve, tone_curve)
+    tone = toe(l_curve)
 
     if highlights or shadows:
-        smooth = edge_aware_base(lightness, BASE_EPS, BASE_RADIUS, weight=alpha)
-        lightness = lightness + _local_shift(smooth, shadows, highlights)
+        smooth = edge_aware_base(tone, BASE_EPS, BASE_RADIUS, weight=alpha)
+        tone += _local_shift(smooth, shadows, highlights)
         del smooth
+        # Chroma follows the local change in lightness, partly (lifting noisy shadows with
+        # full chroma amplifies colour noise).
+        l_local = toe_inv(tone)
+        gain = np.divide(l_local, l_curve, out=np.ones_like(l0), where=l_curve > 1e-4)
+        chroma *= np.clip(gain, 0, CHROMA_MAX_GAIN) ** np.float32(CHROMA_FOLLOW)
+    else:
+        l_local = np.maximum(l_curve, 0)
 
-    lightness = _curves(lightness, contrast, whites, blacks)
-    np.maximum(lightness, 0, out=lightness)  # past white is left to the gamut step
+    if contrast:
+        curve = _global_curve(contrast, 0, 0)
+        tone = _apply_curve(tone, curve)
+        chroma *= _chroma_slope(curve, l_local)
+    if whites or blacks:
+        # Not by slope: where Whites clips, the slope drops to 0, and bright saturated
+        # colours would turn pale just short of white.
+        before = toe_inv(tone)
+        tone = _apply_curve(tone, _global_curve(0, whites, blacks))
+        gain = np.divide(toe_inv(tone), before, out=np.ones_like(l0), where=before > 1e-4)
+        chroma *= np.clip(gain, 0, CHROMA_MAX_GAIN) ** np.float32(CHROMA_FOLLOW)
+    lightness = toe_inv(tone)
+    # Past white is left to the gamut step; toe_inv maps negatives to black.
 
-    # Chroma: the tone curve sets it (see _tone_curve_chroma_gain); the sliders' change in L
-    # then carries it along partly (lifting noisy shadows with full chroma amplifies
-    # colour noise).
-    rest_gain = np.divide(lightness, l_curve, out=np.ones_like(l0), where=l_curve > 1e-4)
-    chroma = _tone_curve_chroma_gain(rgb, lab, l0, l_curve, tone_curve) * np.clip(rest_gain, 0, CHROMA_MAX_GAIN) ** np.float32(CHROMA_FOLLOW)
     lab[..., 0] = lightness
     lab[..., 1:] *= chroma[..., None]
     rgb[...] = _to_rgb_in_gamut(lab)
@@ -121,7 +157,7 @@ def run(image, exposure, contrast, highlights, shadows, whites, blacks, tone_cur
     return out
 
 
-# --- lightness ------------------------------------------------------------------
+# --- tone curve (OKLab L) ---------------------------------------------------------
 
 def _tone_curve(l0, tone_curve, exposure):
     """Scene lightness -> displayed lightness. Past white it keeps rising (slope 1),
@@ -156,10 +192,10 @@ def _tone_curve_chroma_gain(rgb, lab, l0, l_curve, tone_curve):
     "adobe raw": the chroma Adobe's own per-channel rendering (RGBTone) gives the pixel.
     Curving the strongest and weakest channel separately raises saturation where the
     curve is steep, e.g. in dark dusk blues; following lightness alone can't do that.
-    Only its chroma is used: lightness and hue stay Light's own. "none": unchanged.
+    Only its chroma is used: lightness and hue stay Light's own. "none": chroma follows
+    the shoulder's compression of lightness, partly.
     """
     if tone_curve == "none":
-        # The shoulder compresses lightness near white; chroma follows (partly) as for the sliders.
         gain = np.divide(l_curve, l0, out=np.ones_like(l0), where=l0 > 1e-4)
         return np.clip(gain, 0, CHROMA_MAX_GAIN) ** np.float32(CHROMA_FOLLOW)
     grid = np.linspace(0, 1, _CURVE_LUT_N, dtype=np.float32)
@@ -169,6 +205,8 @@ def _tone_curve_chroma_gain(rgb, lab, l0, l_curve, tone_curve):
     c0 = np.hypot(lab[..., 1], lab[..., 2])
     return np.clip(np.divide(c_adobe, c0, out=np.ones_like(c0), where=c0 > 1e-5), 0, CURVE_CHROMA_MAX_GAIN)
 
+
+# --- Highlights and Shadows (local, on Lr) -------------------------------------------
 
 def _bump(x, a, b):
     """x**a * (1 - x)**b scaled to peak at 1, zero at x <= 0 and x >= 1."""
@@ -181,7 +219,7 @@ _SHIFT_GRID = np.linspace(0, 1.5, 3001, dtype=np.float32)
 
 
 def _shift_tables():
-    """Full-strength (±100) shift curves on L, as (grid, shift) tables.
+    """Full-strength (±100) shift curves on Lr, as (grid, shift) tables.
 
     Lifting shadows and pulling highlights down add a bump-shaped amount. Their
     opposites are the exact inverses of the matching curves (not the bump subtracted,
@@ -203,7 +241,7 @@ def _shift_tables():
 
 
 def _local_shift(smooth, shadows, highlights):
-    """Change in L from Shadows and Highlights, both driven by the same smooth lightness.
+    """Change in Lr from Shadows and Highlights, both driven by the same smooth lightness.
 
     Each slider's shift is its full-strength curve scaled by |value| / 100, i.e. a blend
     of that curve with no change, which stays monotone.
@@ -220,7 +258,7 @@ def _local_shift(smooth, shadows, highlights):
 def _overlap_scale(shift):
     """1, or less when Shadows and Highlights together would squeeze the mid-tones so hard
     that tones reverse (e.g. shadows +100 with highlights -100): the largest scale
-    that keeps the slope of L + shift at least MIN_SLOPE."""
+    that keeps the slope of Lr + shift at least MIN_SLOPE."""
     dx = np.diff(_SHIFT_GRID)
 
     def min_slope(k):
@@ -235,20 +273,19 @@ def _overlap_scale(shift):
     return lo
 
 
-def _smoothstep(e0, e1, x):
-    t = np.clip((x - np.float32(e0)) / np.float32(e1 - e0), 0, 1)
-    return t * t * (3 - 2 * t)
-
+# --- Contrast, Whites and Blacks (global curves on Lr) ----------------------------------
 
 def _contrast(x, contrast):
     """S-curve through (0, 0), (pivot, pivot), (1, 1); Schlick bias curve on each side.
 
     Monotone; slope 2**(±CONTRAST_POWER) at the pivot and its reciprocal at the ends,
-    so black and white bend smoothly. Values above 1 are left alone.
+    so black and white bend smoothly. Past white it goes on as a line with the slope it
+    has at white, so values there (raw highlights) don't meet a kink.
     """
     if contrast == 0:
         return x
-    k = np.float32(2.0 ** (CONTRAST_POWER * contrast / 100) - 1)
+    g = np.float32(2.0 ** (CONTRAST_POWER * contrast / 100))
+    k = g - 1
     p = np.float32(CONTRAST_PIVOT)
 
     def bias(t):
@@ -256,16 +293,80 @@ def _contrast(x, contrast):
 
     lo = p * bias(np.clip(x / p, 0, 1))
     hi = 1 - (1 - p) * bias(np.clip((1 - x) / (1 - p), 0, 1))
-    return np.where(x < p, lo, np.where(x <= 1, hi, x))
+    return np.where(x < p, lo, np.where(x <= 1, hi, 1 + (x - 1) / g))
 
 
-def _curves(x, contrast, whites, blacks):
-    x = _contrast(x, contrast)
-    if whites:
-        x = x + np.float32(whites / 100 * WHITES_SHIFT) * _smoothstep(0.5, 1.0, x)
-    if blacks:
-        x = x + np.float32(blacks / 100 * BLACKS_SHIFT) * (1 - _smoothstep(0.0, 0.5, x))
-    return x
+def _soft_ceiling(y, k):
+    """min(y, 1) with a quadratic knee of half-width k: smooth and monotone."""
+    if k <= 0:
+        return np.minimum(y, 1)
+    y = np.asarray(y, np.float32)
+    knee = y - (y - (1 - k)) ** 2 / np.float32(4 * k)
+    return np.where(y < 1 - k, y, np.where(y > 1 + k, np.float32(1), knee))
+
+
+def _soft_floor(y, k):
+    """max(y, 0) with a quadratic knee of half-width k: smooth and monotone."""
+    return 1 - _soft_ceiling(1 - np.asarray(y, np.float32), k)
+
+
+def _whites(x, whites):
+    """Move the white point. The + curve, x + (1 - wp)(x / wp)**END_FADE, brings Lr = wp
+    to 1 (and is then clipped softly); - is its exact inverse, which brings 1 down to wp."""
+    if whites == 0:
+        return x
+    w = abs(whites) / 100
+    wp = np.float32(1 - WHITES_RANGE * w)
+
+    def lift(v):
+        return v + (1 - wp) * (np.maximum(v, 0) / wp) ** END_FADE
+
+    if whites > 0:
+        return _soft_ceiling(lift(x), CLIP_KNEE * w)
+    g = _GRID * np.float32(1.5)  # lift(g) must reach past the largest input
+    return np.interp(x, lift(g), g).astype(np.float32)
+
+
+def _blacks(x, blacks):
+    """Move the black point. The - curve, x - bp((1 - x) / (1 - bp))**END_FADE, brings Lr = bp
+    to 0 (and is then clipped softly); + is its exact inverse, which lifts 0 to bp."""
+    if blacks == 0:
+        return x
+    b = abs(blacks) / 100
+    bp = np.float32(BLACKS_RANGE * b)
+
+    def crush(v):
+        return v - bp * (np.maximum(1 - v, 0) / (1 - bp)) ** END_FADE
+
+    if blacks < 0:
+        return _soft_floor(crush(x), CLIP_KNEE * b)
+    return np.interp(x, crush(_GRID), _GRID).astype(np.float32)
+
+
+def _global_curve(contrast, whites, blacks):
+    """Contrast, then Whites, then Blacks, tabulated on _GRID (Lr)."""
+    return _blacks(_whites(_contrast(_GRID, contrast), whites), blacks).astype(np.float32)
+
+
+def _apply_curve(x, curve):
+    """The tabulated curve at x; beyond the table, a line of slope 1 from its end."""
+    y = np.interp(x, _GRID, curve).astype(np.float32)
+    past = x > _GRID_TOP
+    if past.any():
+        y[past] = curve[-1] + (x[past] - _GRID_TOP)
+    return y
+
+
+_L_GRID = np.linspace(0, 1.5, 3001, dtype=np.float32)
+
+
+def _chroma_slope(curve, lightness):
+    """Chroma scale from the curves' slope in OKLab L at each pixel's lightness, as a
+    per-channel curve would give: steeper tones, more colour."""
+    out_l = toe_inv(_apply_curve(toe(_L_GRID), curve))
+    slope = np.gradient(out_l, _L_GRID)
+    gain = np.clip(slope, *CHROMA_SLOPE_GAIN) ** np.float32(CHROMA_SLOPE)
+    return np.interp(lightness, _L_GRID, gain).astype(np.float32)
 
 
 # --- colour -----------------------------------------------------------------------

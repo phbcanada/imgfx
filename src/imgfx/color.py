@@ -200,6 +200,32 @@ def oklab_to_rgb(lab: np.ndarray) -> np.ndarray:
     return apply_in_strips(lambda block: ((block @ m1) ** 3) @ m2, lab)
 
 
+# --- toe-corrected lightness ---------------------------------------------------------
+# Björn Ottosson's "toe" (https://bottosson.github.io/posts/colorpicker/, MIT licence),
+# reimplemented: OKLab lightness L remapped to Lr, which follows CIE L*/100 closely,
+# including near black, where L itself is compressed (L = 0.08 is only 2/255 on screen,
+# Lr = 0.08 is about 20/255). Both are 0 at black and 1 at white, and the toe keeps
+# rising past 1. Okhsl uses it for its lightness.
+
+_TOE_K1, _TOE_K2 = 0.206, 0.03
+_TOE_K3 = (1 + _TOE_K1) / (1 + _TOE_K2)
+
+
+def toe(L: np.ndarray) -> np.ndarray:
+    """OKLab lightness L -> toe-corrected lightness Lr (negative L counts as 0)."""
+    x = np.maximum(np.asarray(L, np.float32), 0)
+    k1, k2, k3 = np.float32(_TOE_K1), np.float32(_TOE_K2), np.float32(_TOE_K3)
+    u = k3 * x - k1
+    return (np.float32(0.5) * (u + np.sqrt(u * u + 4 * k2 * k3 * x))).astype(np.float32)
+
+
+def toe_inv(Lr: np.ndarray) -> np.ndarray:
+    """Toe-corrected lightness Lr -> OKLab lightness L (negative Lr counts as 0)."""
+    x = np.maximum(np.asarray(Lr, np.float32), 0)
+    k1, k2, k3 = np.float32(_TOE_K1), np.float32(_TOE_K2), np.float32(_TOE_K3)
+    return ((x * x + k1 * x) / (k3 * (x + k2))).astype(np.float32)
+
+
 # --- Okhsv saturation --------------------------------------------------------------
 # Björn Ottosson's Okhsv (https://bottosson.github.io/posts/colorpicker/, MIT licence),
 # reimplemented here, vectorised. Its saturation works like HSV's: 0 for greys, 1 on the
