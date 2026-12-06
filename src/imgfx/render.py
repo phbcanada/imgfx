@@ -137,10 +137,11 @@ def render_snapshot(
         raise StageError(0, "The network has no stages")
     order = needed_stages(snap, stage_id)
     needed = set(order)
-    first = snap.canvas_file()
+    # The canvas file sets the canvas size, so it loads first (it has no inputs), even
+    # when the output doesn't use its pixels. If it is missing (and the output doesn't
+    # need it, see check_renderable), the next file stands in, as in the preview.
+    first = next((f for f in snap.canvas_candidates() if f.path is not None and f.path.exists()), None)
     if first is not None:
-        # The canvas file sets the canvas size, so it loads first (it has no inputs), even
-        # when the output doesn't use its pixels.
         order = [first.id] + [sid for sid in order if sid != first.id]
     # How many later stages still need each result; a result is dropped at zero.
     uses = dict.fromkeys(order, 0)

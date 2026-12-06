@@ -481,6 +481,56 @@ def test_file_overrides_canvas_size(photo, tmp_path):
     assert (c.full_width, c.full_height) == (40, 30)
 
 
+
+def test_missing_canvas_file_does_not_block_other_stages(photo, tmp_path, write_img):
+    """A network opened with its canvas file missing: stages that don't use that file
+    still evaluate (on the next readable file's canvas, else the canvas size), and the
+    ones that do fail naming it."""
+    def ramp(ctx):
+        return np.zeros((ctx.height, ctx.width), np.float32)
+
+    found, _ = algos()
+    found["ramp"] = make_alg("ramp", ramp, output="scalar")
+    p = Pipeline()
+    p.set_canvas_size(400, 100)
+    missing = p.add_file(tmp_path / "gone.png")
+    g = p.add_algorithm(found["gain"], found)
+    r = p.add_algorithm(found["ramp"], found)
+    ev = Evaluator(found, StageCache(), max_long_side=200, cache_dir=tmp_path)
+    c = ev.canvas(p.snapshot())
+    assert (c.full_width, c.full_height, c.source, c.unreadable) == (400, 100, None, missing)
+    assert ev.evaluate(p.snapshot(), r).array.shape == (50, 200)
+    assert ev.cached(p.snapshot(), r) is not None  # thumbnails find it
+    with pytest.raises(StageError, match="gone.png") as info:
+        ev.evaluate(p.snapshot(), g)
+    assert info.value.stage_id == missing
+
+    second = p.add_file(write_img(tmp_path / "other.png", np.zeros((60, 100, 3), np.uint8)))
+    c = ev.canvas(p.snapshot())
+    assert (c.full_width, c.full_height, c.source, c.unreadable) == (100, 60, second, missing)
+    assert ev.evaluate(p.snapshot(), r).array.shape == (60, 100)
+
+    p.set_path(missing, photo)  # Replace File…: the canvas file sets the canvas again
+    c = ev.canvas(p.snapshot())
+    assert (c.full_width, c.full_height, c.source, c.unreadable) == (40, 30, missing, None)
+    assert ev.evaluate(p.snapshot(), g).array.shape == (30, 40, 3)
+
+
+def test_unreadable_canvas_file_falls_back_in_cached_lookups_too(tmp_path):
+    def ramp(ctx):
+        return np.zeros((ctx.height, ctx.width), np.float32)
+
+    found = {"ramp": make_alg("ramp", ramp, output="scalar")}
+    bad = tmp_path / "bad.png"
+    bad.write_bytes(b"not an image")
+    p = Pipeline()
+    p.add_file(bad)
+    r = p.add_algorithm(found["ramp"], found)
+    ev = Evaluator(found, StageCache(), max_long_side=200, cache_dir=tmp_path)
+    ev.evaluate(p.snapshot(), r)
+    assert ev.cached(p.snapshot(), r) is not None
+
+
 def test_canvas_size_round_trip_and_default():
     p = Pipeline()
     p.set_canvas_size(1234, 567)

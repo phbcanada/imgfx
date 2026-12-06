@@ -100,6 +100,23 @@ def test_canvas_file_sets_size_even_when_output_ignores_it(big_photo):
     assert render.render_snapshot(p.snapshot(), found).result.array.shape == (80, 120)
 
 
+
+def test_missing_canvas_file_the_output_doesnt_need(big_photo, tmp_path):
+    def gen(ctx):
+        return np.zeros((ctx.height, ctx.width), np.float32)
+
+    found = {"gen": make_alg("gen", gen, output="scalar")}
+    p = Pipeline()
+    p.set_canvas_size(30, 20)
+    p.add_file(tmp_path / "gone.png")
+    g = p.add_algorithm(found["gen"], found)
+    p.set_output(g)
+    assert render.check_renderable(p.snapshot(), found) == []
+    assert render.render_snapshot(p.snapshot(), found).result.array.shape == (20, 30)
+    p.add_file(big_photo)  # the next file stands in for the canvas, as in the preview
+    assert render.render_snapshot(p.snapshot(), found).result.array.shape == (80, 120)
+
+
 def test_errors_and_cancel(big_photo):
     found, _ = algos()
     found["bad"] = make_alg("bad", lambda image, ctx: 1 / 0, ["image"], ["image"])

@@ -1085,11 +1085,21 @@ class MainWindow(QMainWindow):
         size = (c.full_width, c.full_height)
         self.viewer.set_image(rendered.image, keep_view=size == self._canvas_size)
         self._canvas_size = size
-        self.canvas_label.setText(f"Canvas: {c.full_width} × {c.full_height}")
+        self.canvas_label.setText(f"Canvas: {c.full_width} × {c.full_height}{self._canvas_note(c)}")
         self._info_label.setText(f"proxy {c.width} × {c.height}  ·  scale {c.scale:.3f}")
         sid = self._selected()
         if sid is not None and isinstance(self.pipeline.stage(sid), FileStage):
             self._show_panel()  # file info is known now
+
+    def _canvas_note(self, c) -> str:
+        """Says so when the canvas file can't be read and another file (or the network's
+        canvas size) stands in for it."""
+        if c.unreadable is None or not any(s.id == c.unreadable for s in self.pipeline.stages):
+            return ""
+        n = self.pipeline.index(c.unreadable) + 1
+        if c.source is not None and any(s.id == c.source for s in self.pipeline.stages):
+            return f"  (from stage {self.pipeline.index(c.source) + 1}: stage {n}, the canvas file, can't be read)"
+        return f"  (stage {n}, the canvas file, can't be read)"
 
     def _on_failed(self, error, thumbs: dict) -> None:
         self._run_ids.clear()

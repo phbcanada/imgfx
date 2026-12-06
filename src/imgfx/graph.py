@@ -130,6 +130,15 @@ class Snapshot:
         files = [s for s in self.stages if isinstance(s, FileStage)]
         return next((s for s in files if s.id == self.canvas_id), files[0] if files else None)
 
+    def canvas_candidates(self) -> list[FileStage]:
+        """The canvas file, then the other file stages in list order: when the canvas
+        file can't be read (missing, empty slot), the first readable one stands in, so
+        stages that don't use the unreadable file still evaluate."""
+        first = self.canvas_file()
+        if first is None:
+            return []
+        return [first] + [s for s in self.stages if isinstance(s, FileStage) and s.id != first.id]
+
 
 class Pipeline:
     """The editable stage list. Every edit keeps inputs pointing at earlier stages."""
@@ -712,6 +721,8 @@ class Canvas:
     scale: float
     full_width: int
     full_height: int
+    source: int | None = None      # the file stage that set it; None: the network's canvas size
+    unreadable: int | None = None  # the canvas file, when it couldn't be read and another stood in
 
 
 class Evaluator:
@@ -733,17 +744,26 @@ class Evaluator:
         self.cache = cache
         self.max_long_side = max_long_side
         self.cache_dir = cache_dir
+        self._unreadable: dict[str, str] = {}  # file key -> why it failed to load
 
     def canvas(self, snap: Snapshot, cached_only: bool = False) -> Canvas:
-        first = snap.canvas_file()
-        if first is None:
-            fw, fh = snap.canvas_size
-            scale = min(1.0, self.max_long_side / max(fw, fh))
-            return Canvas(max(1, round(fw * scale)), max(1, round(fh * scale)), scale, fw, fh)
-        _, r = self._file(first, None, cached_only)
-        h, w = r.array.shape[:2]
-        fw, fh = r.full_size
-        return Canvas(w, h, w / fw if fw else 1.0, fw, fh)
+        """The canvas set by the canvas file; if that can't be read, by the first readable
+        file stage after it (`Snapshot.canvas_candidates`), else by the network's canvas
+        size. Stages that use the unreadable file still fail, naming it."""
+        unreadable = None
+        for f in snap.canvas_candidates():
+            try:
+                _, r = self._file(f, None, cached_only)
+            except StageError:
+                if unreadable is None:
+                    unreadable = f.id
+                continue
+            h, w = r.array.shape[:2]
+            fw, fh = r.full_size
+            return Canvas(w, h, w / fw if fw else 1.0, fw, fh, f.id, unreadable)
+        fw, fh = snap.canvas_size
+        scale = min(1.0, self.max_long_side / max(fw, fh))
+        return Canvas(max(1, round(fw * scale)), max(1, round(fh * scale)), scale, fw, fh, None, unreadable)
 
     def evaluate(self, snap: Snapshot, stage_id: int, run: frozenset[int] = frozenset()) -> StageResult:
         """The result of `stage_id`. Stages with LIVE = False run only if listed in `run`
@@ -767,26 +787,25 @@ class Evaluator:
     def _file(self, stage: FileStage, scale: float | None, cached_only: bool) -> tuple[str, StageResult]:
         """A file's proxy: the canvas file's at `max_long_side` (scale None), others at `scale`."""
         if stage.path is None:
-            if cached_only:
-                raise _NotCached()
             hint = f" ({stage.hint})" if stage.hint else ""
             raise StageError(stage.id, f"Slot {stage.slot or 'File'!r} is empty: choose a file{hint} with Replace File…")
         try:
             st = stage.path.stat()
         except OSError as e:
-            if cached_only:
-                raise _NotCached() from e
             raise StageError(stage.id, f"Cannot open {stage.path}: {e.strerror}") from e
         key = _key("file", str(stage.path.resolve()), st.st_mtime_ns, st.st_size, self.max_long_side,
                    None if scale is None else f"{scale:.6f}")
         hit = self.cache.get(key)
         if hit is not None:
             return key, hit
+        if key in self._unreadable:  # (so cached-only lookups fail the same way)
+            raise StageError(stage.id, self._unreadable[key])
         if cached_only:
             raise _NotCached()
         try:
             proxy = get_proxy(stage.path, self.max_long_side, self.cache_dir, scale=scale)
         except Exception as e:
+            self._unreadable[key] = str(e)
             raise StageError(stage.id, str(e)) from e
         result = StageResult(proxy.image, proxy.referred, (proxy.full_width, proxy.full_height))
         self.cache.put(key, result)
@@ -801,7 +820,7 @@ class Evaluator:
             memo[stage_id] = self._eval(snap, bypass_source(snap, stage), canvas, run, memo, cached_only)
             return memo[stage_id]
         if isinstance(stage, FileStage):
-            is_canvas = stage.id == snap.canvas_file().id
+            is_canvas = stage.id == canvas.source
             memo[stage_id] = self._file(stage, None if is_canvas else canvas.scale, cached_only)
             return memo[stage_id]
 
