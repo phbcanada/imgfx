@@ -43,7 +43,11 @@ def main(argv: list[str] | None = None) -> int:
     window = MainWindow(max_long_side=args.proxy_size)
     window.show()
     if args.image:
-        window.open_image(args.image)
+        # Open once the event loop runs: a modal dialog (e.g. "file(s) not found") run
+        # before app.exec() leaves a macOS app half-launched, with dead menus and a
+        # window that can't be activated.
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, lambda: window.open_image(args.image))
     return app.exec()
 
 
