@@ -18,7 +18,7 @@ def thin():
     return load("thin_edges")
 
 
-DEFAULTS = dict(find="ridges", smooth=2.0, thresholds=(0.05, 0.2), min_length=0.0, width=2.0, strength=False)
+DEFAULTS = dict(find="ridges", smooth=2.0, thresholds=(0.05, 0.2), min_length=0.0, width=2.0, softness=0.0, strength=False)
 
 
 def run(alg, field, at=1.0, **values):
@@ -101,3 +101,15 @@ def test_edges_of_soft_step_same_at_every_scale(thin):
         positions.append((centroid(row) + 0.5) / size)       # fraction of the canvas width
         assert abs(positions[-1] - 0.5) < 8 / 400              # within the soft step
     assert abs(positions[0] - positions[1]) < 0.3 / 400
+
+
+def test_softness(thin):
+    solid = run(thin, ridge(60.0), width=8.0)[20]
+    soft = run(thin, ridge(60.0), width=8.0, softness=1.0)[20]
+    half = run(thin, ridge(60.0), width=8.0, softness=0.5)[20]
+    assert solid[57:64].min() == 1                            # solid core
+    assert soft[60] > 0.97 and soft[57] < 0.75 and soft[63] < 0.75
+    assert np.all(np.diff(soft[60:68]) <= 0) and np.all(np.diff(soft[52:61]) >= 0)  # rolls off from the centre
+    assert abs(centroid(soft) - 60.0) < 0.1
+    assert soft.sum() < half.sum() < solid.sum()
+    assert abs(soft.sum() - (8.0 / 2 + 0.5)) < 0.3            # about half as heavy

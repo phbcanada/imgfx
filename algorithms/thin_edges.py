@@ -23,6 +23,11 @@ scalar (Depth, Distance, a mask...).
 
 With Strength, a line's brightness is the field's value on its crest (1 − field for
 Valleys) instead of 1.
+
+Softness shapes a line across its width: at 0 it is solid with a one-pixel
+anti-aliased edge; higher values move the start of the fade towards the centre, so
+at 1 the opacity rolls off smoothly (a smoothstep) all the way from the centre line
+to the edge, and a soft line looks about half as heavy as a solid one.
 """
 
 import cv2
@@ -43,6 +48,7 @@ PARAMS = {
                    "label": "Min length (px)"},
     "width":      {"type": "float", "default": 2.0, "min": 0.5, "max": 100.0, "step": 0.5, "spatial": True,
                    "label": "Width (px)"},
+    "softness":   {"type": "float", "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.05},
     "strength":   {"type": "bool", "default": False},
 }
 
@@ -50,7 +56,7 @@ MIN_SIGMA = 0.5   # pixels at the current scale; below this the smoothing does n
 MIN_CURVE = 1e-6  # the field must curve down at least this much: flat plateaus have no crest
 
 
-def run(field, find, smooth, thresholds, min_length, width, strength, ctx):
+def run(field, find, smooth, thresholds, min_length, width, softness, strength, ctx):
     f = np.asarray(field, np.float32)
     if find == "valleys":
         f = 1 - f
@@ -95,7 +101,13 @@ def run(field, find, smooth, thresholds, min_length, width, strength, ctx):
     along = np.maximum(np.abs(dx * cy - dy * cx) - 0.5, 0)  # beyond the crest pixel: line ends
     d = np.hypot(across, along)
     # Width at least about a pixel, so thin lines don't vanish at proxy scale (as Skeleton).
-    out = np.clip(max(width, 1.0) / 2 + 0.5 - d, 0, 1)
+    # Opacity fades from `inner` to `outer`: the last pixel only (anti-aliasing) at
+    # Softness 0, from the centre line at Softness 1.
+    half = max(width, 1.0) / 2
+    outer = half + 0.5
+    inner = (half - 0.5) * (1 - softness)
+    t = np.clip((outer - d) / (outer - inner), 0, 1)
+    out = t * t * (3 - 2 * t)
     if strength:
         out *= np.clip(f[iy, ix], 0, 1)
     return out.astype(np.float32)
