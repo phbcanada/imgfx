@@ -58,6 +58,28 @@ def test_rotate_90_is_counter_clockwise(alg):
     np.testing.assert_allclose(out, np.rot90(img), atol=1e-4)
 
 
+def test_flips_mirror_exactly(alg):
+    img = noise(30, 40, 4)
+    np.testing.assert_allclose(run(alg, img, flip_h=True), img[:, ::-1], atol=1e-5)
+    np.testing.assert_allclose(run(alg, img, flip_v=True), img[::-1], atol=1e-5)
+    np.testing.assert_allclose(run(alg, img, flip_h=True, flip_v=True), img[::-1, ::-1], atol=1e-5)
+    assert run(alg, img[..., 0], flip_h=True, edges="clamp").shape == (30, 40)
+
+
+def test_flip_comes_before_rotate(alg):
+    img = noise(40, 40, 4)
+    out = run(alg, img, flip_h=True, rotate=90.0)
+    np.testing.assert_allclose(out, np.rot90(img[:, ::-1]), atol=1e-4)
+
+
+def test_flip_with_shrinking_and_tilt_matches_unflipped_mirror(alg):
+    # The filtered path (footprints larger than a pixel) works with mirrored derivatives.
+    img = noise(60, 60, 4)
+    out = run(alg, img, flip_h=True, scale=0.3, yaw=0.0)
+    ref = run(alg, img[:, ::-1].copy(), scale=0.3)
+    np.testing.assert_allclose(out, ref, atol=1e-4)
+
+
 def test_shrinking_averages_and_keeps_coverage(alg):
     img = np.zeros((64, 64, 3), np.float32)
     img[:, ::2] = 1  # one-pixel stripes: point sampling would alias

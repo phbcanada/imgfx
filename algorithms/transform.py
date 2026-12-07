@@ -6,6 +6,11 @@ perspective transform), and Position is where its centre lands on the canvas. Wi
 Pitch and Yaw at 0 the transform is an ordinary scale, rotate and translate, and
 Field of view has no effect.
 
+Flip horizontal and Flip vertical mirror the image on the card itself, before it is
+turned or tilted, so Rotate, Pitch and Yaw act on the flipped card as they would on
+the original (Yaw still turns the card's right edge on screen away). Flipped alone,
+the image is mirrored exactly, without resampling.
+
 Pitch tips the top edge away from the camera (positive) or the bottom edge
 (negative); Yaw turns the right edge away (positive) or the left edge (negative).
 Field of view is the camera's angle across the canvas's long side: wide angles
@@ -41,13 +46,15 @@ PARAMS = {
     "yaw":      {"type": "angle", "default": 0.0, "min": -85.0, "max": 85.0, "step": 1.0},
     "fov":      {"type": "float", "default": 50.0, "min": 5.0, "max": 150.0, "step": 1.0,
                  "label": "Field of view"},
+    "flip_h":   {"type": "bool", "default": False, "label": "Flip horizontal"},
+    "flip_v":   {"type": "bool", "default": False, "label": "Flip vertical"},
     "edges":    {"type": "enum", "default": "transparent", "options": ["transparent", *warp.EDGES]},
 }
 
 _SHARP = 2 ** 0.5  # footprints up to this read the source directly (see warp.Pyramid)
 
 
-def homography(w, h, position, scale, rotate, pitch, yaw, fov):
+def homography(w, h, position, scale, rotate, pitch, yaw, fov, flip_h=False, flip_v=False):
     """3×3 matrix taking source positions (u, v, 1) to output positions, both in
     continuous pixel coordinates (pixel i covers [i, i + 1)), x right, y down."""
     f = (max(w, h) / 2) / np.tan(np.radians(fov) / 2)
@@ -57,15 +64,17 @@ def homography(w, h, position, scale, rotate, pitch, yaw, fov):
     tip = np.array([[1, 0, 0], [0, np.cos(p), np.sin(p)], [0, -np.sin(p), np.cos(p)]])     # top edge away (-y → +z)
     turn = np.array([[np.cos(q), 0, -np.sin(q)], [0, 1, 0], [np.sin(q), 0, np.cos(q)]])   # right edge away (+x → +z)
     rot = tip @ turn @ roll
-    centre = np.array([[scale, 0, -scale * w / 2], [0, scale, -scale * h / 2], [0, 0, 1]])
+    sx = -scale if flip_h else scale  # a flip mirrors the card about its centre
+    sy = -scale if flip_v else scale
+    centre = np.array([[sx, 0, -sx * w / 2], [0, sy, -sy * h / 2], [0, 0, 1]])
     card = np.column_stack([rot[:, 0], rot[:, 1], [0, 0, f]])  # (a, b, 1) → point on the card, f in front
     camera = np.array([[f, 0, position[0] * w], [0, f, position[1] * h], [0, 0, 1]])
     return camera @ card @ centre
 
 
-def run(image, position, scale, rotate, pitch, yaw, fov, edges, ctx):
+def run(image, position, scale, rotate, pitch, yaw, fov, flip_h, flip_v, edges, ctx):
     h, w = image.shape[:2]
-    inv = np.linalg.inv(homography(w, h, position, scale, rotate, pitch, yaw, fov)).astype(np.float32)
+    inv = np.linalg.inv(homography(w, h, position, scale, rotate, pitch, yaw, fov, flip_h, flip_v)).astype(np.float32)
     x = np.arange(w, dtype=np.float32)[None, :] + 0.5
     y = np.arange(h, dtype=np.float32)[:, None] + 0.5
     nu = inv[0, 0] * x + inv[0, 1] * y + inv[0, 2]
