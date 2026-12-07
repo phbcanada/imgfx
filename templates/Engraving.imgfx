@@ -154,6 +154,7 @@
    "name": "Composite",
    "values": {
     "mode": "over",
+    "opacity": 1.0,
     "align": "fill"
    },
    "inputs": [
@@ -168,6 +169,7 @@
    "name": "Composite",
    "values": {
     "mode": "over",
+    "opacity": 1.0,
     "align": "fill"
    },
    "inputs": [

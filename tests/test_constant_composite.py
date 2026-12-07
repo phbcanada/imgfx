@@ -137,3 +137,19 @@ def test_add_a_matte_brightens_the_image(algs):
     assert np.allclose(composite(algs, matte, photo, mode="add")[0, 0], [0.65, 0.45, 0.35, 1])
     two = composite(algs, matte, np.full((4, 4), 0.9, np.float32), mode="add")
     assert two.shape == (4, 4) and np.allclose(two, 1.15)
+
+
+def test_opacity_fades_the_foreground(algs):
+    fg = rgba(1, 0, 0, 1)
+    bg = rgba(0, 0, 1, 1)
+    assert np.allclose(composite(algs, fg, bg, opacity=0.25)[0, 0], [0.25, 0, 0.75, 1])
+    assert np.allclose(composite(algs, fg, bg, opacity=0.0), bg)
+    assert np.allclose(composite(algs, fg, bg, mode="add", opacity=0.5)[0, 0], [0.5, 0, 1, 1])
+    a = np.full((4, 4, 3), 0.5, np.float32)
+    b = np.full((4, 4, 3), 0.8, np.float32)
+    # Multiply fades evenly between the background and the full product.
+    assert np.allclose(composite(algs, a, b, mode="multiply", opacity=0.5)[0, 0, :3], 0.5 * 0.8 + 0.5 * 0.4)
+    m, n = np.full((4, 4), 0.5, np.float32), np.full((4, 4), 0.8, np.float32)
+    assert np.allclose(composite(algs, m, n, mode="multiply", opacity=0.5), 0.6)
+    assert np.allclose(composite(algs, m, n, opacity=0.5), 0.25 + 0.8 * 0.75)  # soft union
+    assert np.allclose(composite(algs, fg, bg, mode="inside", opacity=0.5)[0, 0], [0.5, 0, 0, 0.5])

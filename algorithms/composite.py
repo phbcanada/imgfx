@@ -27,6 +27,12 @@ Multiply and add are the exception: there a matte is an opaque grey of its value
 halves it) or brightened by it, rather than covered by black, which would be the same
 as over. Two mattes multiply to their product, or add to their sum (not clipped).
 
+Opacity fades the foreground as a layer's opacity does: its premultiplied colour and
+alpha (a matte's coverage) are scaled by Opacity before compositing, so 0 leaves the
+background unchanged in every mode except inside and outside (which keep only the
+foreground, so 0 gives nothing), and for multiply and add the result fades evenly
+between the background and the full blend.
+
 Both inputs are fitted to the canvas (Align); the area a fitted or centred input
 doesn't cover is transparent. Mask Merge composites through a mask instead.
 """
@@ -43,6 +49,7 @@ INPUTS = {"foreground": ["image", "scalar"], "background": ["image", "scalar"]}
 OUTPUT = ["rgba", "scalar"]  # scalar when both inputs are mattes
 PARAMS = {
     "mode":  {"type": "enum", "default": "over", "options": ["over", "inside", "outside", "atop", "multiply", "add"]},
+    "opacity": {"type": "float", "default": 1.0, "min": 0.0, "max": 1.0, "step": 0.01},
     "align": {"type": "enum", "default": "fill", "options": list(MODES)},
 }
 
@@ -62,16 +69,18 @@ def _rgba(image, ctx, align, grey=False):
     return image
 
 
-def run(foreground, background, mode, align, ctx):
+def run(foreground, background, mode, opacity, align, ctx):
     mattes = foreground.ndim == 2 and background.ndim == 2
     grey = mode in ("multiply", "add") and not mattes
     fg, bg = _rgba(foreground, ctx, align, grey), _rgba(background, ctx, align, grey)
     if mattes:  # only coverage matters: compose the alpha channels alone
         fg, bg = fg[..., 3:4], bg[..., 3:4]
+    if mattes and mode == "multiply":  # the matte is a grey: fade towards no change
+        return (bg * (1 - np.float32(opacity) + np.float32(opacity) * fg))[..., 0].astype(np.float32)
+    if opacity < 1:
+        fg = fg * np.float32(opacity)
     a_fg, a_bg = fg[..., -1:], bg[..., -1:]
     if mode == "multiply":
-        if mattes:
-            return (fg * bg)[..., 0].astype(np.float32)
         # Colour: fg bg + fg (1 - aB) + bg (1 - aF); alpha: the same with aF aB, i.e. as over.
         both = fg * bg
         both[..., 3:] = a_fg * a_bg
