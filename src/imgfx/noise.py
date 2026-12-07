@@ -46,3 +46,46 @@ def perlin(px: np.ndarray, py: np.ndarray, salt: int) -> np.ndarray:
 def octave_salt(seed: int, octave: int, channel: int = 0) -> int:
     """Salt for one octave (and channel) of a seeded fractal sum."""
     return (seed * 0x9E3779B1 + octave * 0x632BE5AB + channel * 0x85EBCA77) & 0xFFFFFFFF
+
+
+def fbm_canvas(width: int, height: int, cell: float, octaves: int, roughness: float, seed: int,
+               channel: int = 0, max_points: int = 1024) -> np.ndarray:
+    """Smooth fractal noise over a width × height canvas, normalised to standard
+    deviation about 1 (H×W float32).
+
+    `cell` is the coarsest noise cell as a fraction of the canvas's long side; each
+    further octave halves it and is weighted by `roughness`. The noise is evaluated on a
+    grid whose points lie at fixed fractions of the long side (about 8 per finest cell,
+    at most `max_points` along the long side) and interpolated to the pixels, so proxy
+    and full render sample the same function at the same points. Octaves finer than
+    2 grid points are left out but still count towards the normalisation."""
+    import cv2
+
+    long_px = max(width, height)
+    finest = 1 / max_points
+    weights = [roughness ** o for o in range(octaves)]
+    used = [o for o in range(octaves) if weights[o] > 0 and cell / 2**o >= 2 * finest]
+    if not used:
+        return np.zeros((height, width), np.float32)
+    step = max(cell / 2**used[-1] / 8, finest)
+    gw = int(np.ceil(width / long_px / step)) + 3
+    gh = int(np.ceil(height / long_px / step)) + 3
+    u = ((np.arange(gw, dtype=np.float64) - 1) * step)[None, :]
+    v = ((np.arange(gh, dtype=np.float64) - 1) * step)[:, None]
+    grid = np.zeros((gh, gw), np.float32)
+    for o in used:
+        c = cell / 2**o
+        grid += np.float32(weights[o]) * perlin(u / c, v / c, octave_salt(seed, o, channel))
+    grid /= np.float32(STD * float(np.sqrt(sum(w * w for w in weights))))
+    px = 1 / (long_px * step)  # grid points per pixel
+    if px > 1:  # a small canvas: soften the grid over about a pixel
+        grid = cv2.GaussianBlur(grid, (0, 0), 0.5 * px, borderType=cv2.BORDER_REPLICATE)
+    gx = ((np.arange(width, dtype=np.float64) + 0.5) / long_px / step + 1).astype(np.float32)
+    gy = ((np.arange(height, dtype=np.float64) + 0.5) / long_px / step + 1).astype(np.float32)
+    out = np.empty((height, width), np.float32)
+    for r0 in range(0, height, 512):  # in bands, to bound the coordinate maps' memory
+        r1 = min(height, r0 + 512)
+        mx = np.ascontiguousarray(np.broadcast_to(gx, (r1 - r0, width)))
+        my = np.ascontiguousarray(np.broadcast_to(gy[r0:r1, None], (r1 - r0, width)))
+        out[r0:r1] = cv2.remap(grid, mx, my, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    return out

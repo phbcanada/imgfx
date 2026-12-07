@@ -1,0 +1,118 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 3,
+ "kind": "template",
+ "name": "Light Rays",
+ "description": "Shafts of light streaming from the bright parts of the picture, fanned out from a source above the frame (Range Mask → Smear along a Wind Field with Spread).",
+ "category": "Light & Depth",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "with bright highlights against darker areas"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "range_mask",
+   "name": "Range Mask",
+   "values": {
+    "lightness": [
+     0.62,
+     1.0
+    ],
+    "lightness_soft": 0.15,
+    "saturation": [
+     0.0,
+     100.0
+    ],
+    "saturation_soft": 5.0,
+    "hue": 30.0,
+    "hue_width": 360.0,
+    "hue_soft": 20.0,
+    "smooth": 6.0,
+    "invert": false
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "inside",
+    "align": "fill"
+   },
+   "inputs": [
+    1,
+    2
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "wind_field",
+   "name": "Wind Field",
+   "values": {
+    "direction": -60.0,
+    "spread": 35.0,
+    "amount": 18.0,
+    "turbulence": 4.0,
+    "gust_size": 8.0,
+    "detail": 2,
+    "seed": 1,
+    "follow": 0.0,
+    "blur": 2.0,
+    "smooth": 16.0,
+    "strength": 4.0
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "smear",
+   "name": "Smear",
+   "values": {
+    "amount": 1.0,
+    "samples": 96,
+    "shape": "trail",
+    "falloff": "linear",
+    "edges": "clamp"
+   },
+   "inputs": [
+    3,
+    4
+   ]
+  },
+  {
+   "id": 6,
+   "kind": "algorithm",
+   "algorithm": "mask_merge",
+   "name": "Mask Merge",
+   "values": {
+    "opacity": 0.9,
+    "softness": 0.0,
+    "invert": false,
+    "align": "fill"
+   },
+   "inputs": [
+    1,
+    5,
+    5
+   ]
+  }
+ ]
+}

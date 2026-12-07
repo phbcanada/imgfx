@@ -1,0 +1,61 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 3,
+ "kind": "template",
+ "name": "Windswept",
+ "description": "The picture blown into streaks by a gusty wind that slides along its edges (Wind Field → Smear).",
+ "category": "Warp",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": ""
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "wind_field",
+   "name": "Wind Field",
+   "values": {
+    "direction": 10.0,
+    "spread": 0.0,
+    "amount": 3.0,
+    "turbulence": 40.0,
+    "gust_size": 20.0,
+    "detail": 3,
+    "seed": 1,
+    "follow": 0.9,
+    "blur": 2.0,
+    "smooth": 24.0,
+    "strength": 12.0
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "smear",
+   "name": "Smear",
+   "values": {
+    "amount": 1.0,
+    "samples": 32,
+    "shape": "trail",
+    "falloff": "linear",
+    "edges": "clamp"
+   },
+   "inputs": [
+    1,
+    2
+   ]
+  }
+ ]
+}
