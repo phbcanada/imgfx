@@ -35,18 +35,27 @@ def test_parallel_wind_has_direction_and_length(wind):
 
 
 def test_spread_fans_out_across_the_canvas(wind):
-    out = run(wind, flat(201, 201), direction=0.0, spread=60.0)
+    out = run(wind, flat(201, 301), direction=0.0, spread=60.0)
     a = angles(out)
-    # Rays at the top and bottom of the canvas (on the wind's centre line x = 100.5)
-    # differ by the spread, symmetric about the direction.
-    assert a[0, 100] == pytest.approx(30, abs=0.5)
-    assert a[200, 100] == pytest.approx(-30, abs=0.5)
-    assert a[100, 100] == pytest.approx(0, abs=0.5)
-    assert np.allclose(np.hypot(out[..., 0], out[..., 1]), 2.01, atol=1e-3)  # even length
-    # Converging: the same rays reversed in angle, still blowing right.
-    conv = angles(run(wind, flat(201, 201), direction=0.0, spread=-60.0))
-    assert conv[0, 100] == pytest.approx(-30, abs=0.5)
-    assert conv[200, 100] == pytest.approx(30, abs=0.5)
+    # Rays at the two ends of the upwind (left) edge differ by the spread, symmetric
+    # about the direction; further downwind the fan is narrower.
+    assert a[0, 0] == pytest.approx(30, abs=0.5)
+    assert a[200, 0] == pytest.approx(-30, abs=0.5)
+    assert a[100, 150] == pytest.approx(0, abs=0.5)
+    assert 10 < a[0, 300] < 25
+    assert np.allclose(np.hypot(out[..., 0], out[..., 1]), 3.01, atol=1e-3)  # even length
+    # Converging: the same fan mirrored, at the downwind edge, still blowing right.
+    conv = angles(run(wind, flat(201, 301), direction=0.0, spread=-60.0))
+    assert conv[0, 300] == pytest.approx(-30, abs=0.5)
+    assert conv[200, 300] == pytest.approx(30, abs=0.5)
+
+
+@pytest.mark.parametrize("direction", [0.0, 90.0, 30.0, -135.0])
+def test_the_source_is_outside_the_canvas_at_any_spread(wind, direction):
+    out = run(wind, flat(120, 300), direction=direction, spread=170.0)
+    a = np.radians(direction)
+    # Every ray has a positive component along the wind: the source is behind the canvas.
+    assert (out[..., 0] * np.cos(a) - out[..., 1] * np.sin(a) > 0).all()
 
 
 def test_turbulence_turns_by_about_the_set_angle(wind):

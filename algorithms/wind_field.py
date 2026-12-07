@@ -1,13 +1,15 @@
 """Wind Field: offsets that blow one way across the canvas, fanned, gusty and bent by edges.
 
 Direction is where the wind blows (counter-clockwise on screen from the right, as
-every direction here). Spread fans the wind out of a distant point behind the
-canvas: it is the angle between the rays at the two sides of the canvas (measured
-across the wind), so 0 is parallel wind and 60° a fan like light rays from a source
-just out of frame; the source is at distance (extent across the wind / 2) /
-tan(Spread / 2) behind the canvas centre. A negative Spread makes the rays converge
-on a point that far ahead instead. At ±90° the point lies on the canvas's border.
-Every ray is straight; only the direction varies, never the length.
+every direction here). Spread fans the wind out of a point behind the canvas: it is
+the angle between the rays at the two ends of the canvas's upwind edge (the extent
+of the canvas across the wind, on the side the wind comes from), so 0 is parallel
+wind and 60° a fan like light rays from a source just out of frame. The source is
+on the canvas's centre line, at distance (extent across the wind / 2) /
+tan(Spread / 2) behind that edge, so it is always outside the canvas; near ±180° it
+approaches the edge. A negative Spread makes the rays converge on a point that far
+beyond the downwind edge instead. Every ray is straight; only the direction varies,
+never the length.
 
 Turbulence turns each offset by fractal noise: about 95 % of offsets are turned
 by less than Turbulence (in degrees). Gust size is the coarsest noise cell, as a
@@ -50,7 +52,7 @@ INPUTS = {"guide": ["image", "scalar"]}
 OUTPUT = "vector"
 PARAMS = {
     "direction":  {"type": "angle", "default": 0.0, "step": 1.0},
-    "spread":     {"type": "angle", "default": 0.0, "min": -90.0, "max": 90.0, "step": 1.0},
+    "spread":     {"type": "angle", "default": 0.0, "min": -170.0, "max": 170.0, "step": 1.0},
     "amount":     {"type": "float", "default": 1.0, "min": 0.0, "max": 25.0, "step": 0.05,
                    "label": "Amount (% of long side)"},
     "turbulence": {"type": "float", "default": 0.0, "min": 0.0, "max": 180.0, "step": 1.0,
@@ -78,7 +80,8 @@ def wind_directions(w: int, h: int, direction: float, spread: float) -> tuple[np
     if abs(spread) < 1e-3:
         return np.full((h, w), dx, np.float32), np.full((h, w), dy, np.float32)
     across = (abs(dy) * w + abs(dx) * h) / 2  # half the canvas's extent across the wind
-    dist = across / np.tan(np.radians(abs(spread)) / 2)
+    along = (abs(dx) * w + abs(dy) * h) / 2   # half its extent along the wind
+    dist = along + across / np.tan(np.radians(abs(spread)) / 2)  # from the centre
     side = -1.0 if spread > 0 else 1.0  # source behind the canvas, or focus ahead of it
     ox, oy = w / 2 + side * dx * dist, h / 2 + side * dy * dist
     x = (np.arange(w, dtype=np.float32) + 0.5)[None, :]

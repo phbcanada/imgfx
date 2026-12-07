@@ -66,7 +66,7 @@
    "name": "Wind Field",
    "values": {
     "direction": -60.0,
-    "spread": 35.0,
+    "spread": 60.0,
     "amount": 18.0,
     "turbulence": 4.0,
     "gust_size": 8.0,
