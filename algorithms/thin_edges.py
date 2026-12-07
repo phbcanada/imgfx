@@ -21,7 +21,7 @@ scalar (Depth, Distance, a mask...).
    positions are sub-pixel and Width is spatial, so proxies match full renders, apart
    from crests near the low threshold, which may come and go.
 
-With Strength, a line's brightness is the field's value on its crest (1 − field for
+With Strength (on by default), a line's brightness is the field's value on its crest (1 − field for
 Valleys) instead of 1.
 
 Softness shapes a line across its width: at 0 it is solid with a one-pixel
@@ -49,7 +49,7 @@ PARAMS = {
     "width":      {"type": "float", "default": 2.0, "min": 0.5, "max": 100.0, "step": 0.5, "spatial": True,
                    "label": "Width (px)"},
     "softness":   {"type": "float", "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.05},
-    "strength":   {"type": "bool", "default": False},
+    "strength":   {"type": "bool", "default": True},
 }
 
 MIN_SIGMA = 0.5   # pixels at the current scale; below this the smoothing does nothing
