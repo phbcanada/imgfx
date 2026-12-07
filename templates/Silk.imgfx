@@ -3,7 +3,7 @@
  "version": 3,
  "kind": "template",
  "name": "Silk",
- "description": "Bands of colour carried up by a gusty wind into flowing folds, then smoothed along it like silk (two Constants through a mirrored Gradient → Advect and Smear along a Wind Field). No files needed.",
+ "description": "Bands of colour carried up by a gusty wind into flowing folds, then smoothed along it like silk (a mirrored Gradient through a Gradient Map → Advect and Smear along a Wind Field). No files needed.",
  "category": "Patterns",
  "canvas": [
   2000,
@@ -11,36 +11,6 @@
  ],
  "output": null,
  "stages": [
-  {
-   "id": 1,
-   "kind": "algorithm",
-   "algorithm": "constant",
-   "name": "Constant",
-   "values": {
-    "color": [
-     0.06,
-     0.12,
-     0.35
-    ],
-    "opacity": 1.0
-   },
-   "inputs": []
-  },
-  {
-   "id": 2,
-   "kind": "algorithm",
-   "algorithm": "constant",
-   "name": "Constant",
-   "values": {
-    "color": [
-     1.0,
-     0.62,
-     0.25
-    ],
-    "opacity": 1.0
-   },
-   "inputs": []
-  },
   {
    "id": 3,
    "kind": "algorithm",
@@ -55,7 +25,7 @@
     ],
     "size": 0.1,
     "repeat": "mirror",
-    "falloff": "ease in",
+    "falloff": "linear",
     "invert": false
    },
    "inputs": []
@@ -63,17 +33,45 @@
   {
    "id": 4,
    "kind": "algorithm",
-   "algorithm": "mask_merge",
-   "name": "Mask Merge",
+   "algorithm": "gradient_map",
+   "name": "Gradient Map",
    "values": {
-    "opacity": 1.0,
-    "softness": 0.0,
-    "invert": false,
-    "align": "fill"
+    "stops": 5,
+    "color_1": [
+     0.04,
+     0.03,
+     0.14
+    ],
+    "color_2": [
+     0.33,
+     0.08,
+     0.45
+    ],
+    "color_3": [
+     0.85,
+     0.24,
+     0.3
+    ],
+    "color_4": [
+     0.99,
+     0.62,
+     0.2
+    ],
+    "color_5": [
+     0.99,
+     0.97,
+     0.75
+    ],
+    "space": "oklab",
+    "input_range": [
+     0.0,
+     1.0
+    ],
+    "repeat": "clamp",
+    "bands": 0,
+    "reverse": false
    },
    "inputs": [
-    1,
-    2,
     3
    ]
   },

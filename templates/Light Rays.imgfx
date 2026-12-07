@@ -3,7 +3,7 @@
  "version": 3,
  "kind": "template",
  "name": "Light Rays",
- "description": "Shafts of light streaming from the bright parts of the picture, fanned out from a source above the frame (Range Mask → Smear along a Wind Field with Spread).",
+ "description": "Shafts of light streaming from the bright parts of the picture, fanned out from a source above the frame (Range Mask → Smear along a Wind Field with Spread → added with Composite).",
  "category": "Light & Depth",
  "canvas": [
   2000,
@@ -25,7 +25,7 @@
    "name": "Range Mask",
    "values": {
     "lightness": [
-     0.62,
+     0.7,
      1.0
     ],
     "lightness_soft": 0.15,
@@ -100,18 +100,15 @@
   {
    "id": 6,
    "kind": "algorithm",
-   "algorithm": "mask_merge",
-   "name": "Mask Merge",
+   "algorithm": "composite",
+   "name": "Composite",
    "values": {
-    "opacity": 0.9,
-    "softness": 0.0,
-    "invert": false,
+    "mode": "add",
     "align": "fill"
    },
    "inputs": [
-    1,
     5,
-    5
+    1
    ]
   }
  ]

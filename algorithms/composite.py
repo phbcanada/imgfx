@@ -9,6 +9,9 @@ is out = fg * a + bg * b, where (a, b) is
 Multiply is the W3C blend mode instead: out = fg * bg + fg * (1 - aB) + bg * (1 - aF)
 for colour, alpha as over. Where both are opaque it is fg * bg; where either is
 transparent the other shows unchanged.
+Add is Porter-Duff "plus" (W3C plus-lighter): out = fg + bg on premultiplied colour,
+alpha min(1, aF + aB), for glows and light. Colour isn't clipped: sums above 1 stay
+(scene-referred), and a later Light stage can roll them off.
 An rgb image counts as opaque, so inside an opaque background is the whole
 foreground and outside it nothing is left.
 
@@ -19,10 +22,10 @@ intersection (ab), outside a minus b (a(1 - b)), atop just b. Otherwise the resu
 is rgba, since inside, outside and atop give transparency; a matte foreground over
 an image darkens it like a shadow.
 
-Multiply is the exception: there a matte is an opaque grey of its value (clipped to
-0..1, not sRGB-decoded), so the image is scaled by the matte (a 0.5 matte halves
-it) rather than covered by black, which would be the same as over. Two mattes
-multiply to their product.
+Multiply and add are the exception: there a matte is an opaque grey of its value
+(clipped to 0..1, not sRGB-decoded), so the image is scaled by the matte (a 0.5 matte
+halves it) or brightened by it, rather than covered by black, which would be the same
+as over. Two mattes multiply to their product, or add to their sum (not clipped).
 
 Both inputs are fitted to the canvas (Align); the area a fitted or centred input
 doesn't cover is transparent. Mask Merge composites through a mask instead.
@@ -35,11 +38,11 @@ from imgfx.align import MODES, place
 NAME = "Composite"
 CATEGORY = "Merge"
 ALIGNS = True  # inputs arrive at their own size; Align fits them
-DESCRIPTION = "Combine a foreground with a background (images or mattes): over, inside, outside, atop or multiply."
+DESCRIPTION = "Combine a foreground with a background (images or mattes): over, inside, outside, atop, multiply or add."
 INPUTS = {"foreground": ["image", "scalar"], "background": ["image", "scalar"]}
 OUTPUT = ["rgba", "scalar"]  # scalar when both inputs are mattes
 PARAMS = {
-    "mode":  {"type": "enum", "default": "over", "options": ["over", "inside", "outside", "atop", "multiply"]},
+    "mode":  {"type": "enum", "default": "over", "options": ["over", "inside", "outside", "atop", "multiply", "add"]},
     "align": {"type": "enum", "default": "fill", "options": list(MODES)},
 }
 
@@ -61,7 +64,7 @@ def _rgba(image, ctx, align, grey=False):
 
 def run(foreground, background, mode, align, ctx):
     mattes = foreground.ndim == 2 and background.ndim == 2
-    grey = mode == "multiply" and not mattes
+    grey = mode in ("multiply", "add") and not mattes
     fg, bg = _rgba(foreground, ctx, align, grey), _rgba(background, ctx, align, grey)
     if mattes:  # only coverage matters: compose the alpha channels alone
         fg, bg = fg[..., 3:4], bg[..., 3:4]
@@ -73,6 +76,12 @@ def run(foreground, background, mode, align, ctx):
         both = fg * bg
         both[..., 3:] = a_fg * a_bg
         return (both + fg * (1 - a_bg) + bg * (1 - a_fg)).astype(np.float32)
+    if mode == "add":
+        if mattes:
+            return (fg + bg)[..., 0].astype(np.float32)
+        out = (fg + bg).astype(np.float32)
+        np.minimum(out[..., 3], 1, out=out[..., 3])
+        return out
     if mode == "over":
         a, b = np.float32(1), 1 - a_fg
     elif mode == "inside":
