@@ -245,6 +245,8 @@ Implement one at a time. Each one should leave the app runnable. Done: (1) proxy
 
 Not committed to. Each needs a plan and approval like any other milestone.
 
+- **Reuse identical stages in the full render** (small, no GUI): the preview cache is keyed by content (algorithm, file hash, values, scale, input keys), so identical stages already run once there, but `render_snapshot` keys results by stage id and runs duplicates (after Import Network, Append Template or Duplicate) again at full resolution. Compute the same content keys for the needed stages, run each distinct one once, and count users per key so results are still freed. Ordering the render depth-first to lower peak memory is a possible extra, only if memory becomes a problem.
+- **Tidy Network command**: merge identical stages (same algorithm, values and inputs, to a fixed point; users re-pointed), merge file stages showing the same image, remove disabled stages (reconnecting past them, as `remove` does) and stages the output doesn't need (`needed_stages`). There is no undo and unused or disabled stages are often deliberate (alternatives, A/B bypasses), so it should be a dialog listing the changes with a checkbox per kind, by default merging only. Fusing algorithms (e.g. two Transforms into one) was considered and not recommended.
 - **More consumers**: a Poisson (membrane) method for Seamless Merge (a harmonic colour correction solved on a fixed ~512 px grid).
 - **Click-to-segment**: a `points` parameter type entered on the viewer, and SAM 2.
 - **More ML**: RAFT optical flow between two images (warp one toward the other), feature layers of VGG/ResNet as fields, optimisation-based transfer (style/texture/image analogies, `LIVE = False`).
