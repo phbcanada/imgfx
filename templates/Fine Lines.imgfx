@@ -1,0 +1,86 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 3,
+ "kind": "template",
+ "name": "Fine Lines",
+ "description": "Fine ink lines along the centres of the photo's edges, even soft ones, on warm paper (Edges thinned by Thin Edges, over a Constant; faint edges give lighter lines, and Thresholds choose which edges are drawn).",
+ "category": "Paint & Draw",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "soft or blurry subjects work well: jellyfish, flowers, smoke"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "edges",
+   "name": "Edges",
+   "values": {
+    "blur": 8.0,
+    "strength": 2.0,
+    "threshold": 0.0
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "thin_edges",
+   "name": "Thin Edges",
+   "values": {
+    "find": "ridges",
+    "smooth": 2.0,
+    "thresholds": [
+     0.1,
+     0.35
+    ],
+    "min_length": 40.0,
+    "width": 4.0,
+    "softness": 0.5,
+    "strength": true
+   },
+   "inputs": [
+    2
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     0.97,
+     0.95,
+     0.9
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "align": "fill"
+   },
+   "inputs": [
+    3,
+    4
+   ]
+  }
+ ]
+}
