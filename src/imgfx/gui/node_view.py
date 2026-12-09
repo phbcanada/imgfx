@@ -29,7 +29,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QGraphicsItem, QGraphicsPathItem, QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView, QHBoxLayout,
-    QMenu, QPushButton, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
+    QLabel, QMenu, QPushButton, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
 from imgfx import fields, layout
@@ -604,6 +604,77 @@ class _View(QGraphicsView):
                 self.owner.file_dropped.emit(path, (at.x(), at.y() + n * 110))
 
 
+class _ElidedLabel(QLabel):
+    """A one-line label that shortens its text with … to fit; the full text is its tooltip."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._full = ""
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+
+    def set_full_text(self, text: str) -> None:
+        self._full = text
+        self.setToolTip(text)
+        self._elide()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._elide()
+
+    def _elide(self) -> None:
+        m = self.contentsMargins()
+        width = self.width() - m.left() - m.right()
+        one_line = " ".join(self._full.split())
+        self.setText(self.fontMetrics().elidedText(one_line, Qt.TextElideMode.ElideRight, max(width, 0)))
+
+    def sizeHint(self) -> QSize:
+        hint = super().sizeHint()
+        m = self.contentsMargins()
+        return QSize(self.fontMetrics().horizontalAdvance(" ".join(self._full.split())) + m.left() + m.right() + 2,
+                     hint.height())
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(40, super().minimumSizeHint().height())
+
+
+class _MessageArea(QWidget):
+    """The bar's left half: the current error or note, right-aligned beside + File…,
+    with a Run It button when the note is a slow stage waiting to be run."""
+
+    run_requested = Signal(int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._stage: int | None = None
+        self._label = _ElidedLabel()
+        self._label.setStyleSheet("color: #c0392b; background: #fbeaea; padding: 2px 6px; border-radius: 4px;")
+        self._run = QPushButton("Run It")
+        self._run.setToolTip("Run the slow stage now")
+        self._run.clicked.connect(self._on_run)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 8, 0)
+        row.addStretch(1)
+        row.addWidget(self._label)
+        row.addWidget(self._run)
+        self.clear()
+
+    def show_message(self, text: str, run_stage: int | None) -> None:
+        self._stage = run_stage
+        self._label.set_full_text(text)
+        self._label.updateGeometry()
+        self._label.show()
+        self._run.setVisible(run_stage is not None)
+
+    def clear(self) -> None:
+        self._stage = None
+        self._label.hide()
+        self._run.hide()
+
+    def _on_run(self) -> None:
+        if self._stage is not None:
+            self.run_requested.emit(self._stage)
+
+
 class NodeView(QWidget):
     """Shows the pipeline as a network. Emits requests; the main window edits the pipeline."""
 
@@ -622,6 +693,7 @@ class NodeView(QWidget):
     duplicate_requested = Signal()         # copy the selected stages
     canvas_requested = Signal(int)         # use this file stage as the canvas
     import_requested = Signal(str)         # a network file dropped with ⌥: add its stages
+    run_requested = Signal(int)            # run this slow stage (the message's Run It)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -657,9 +729,9 @@ class NodeView(QWidget):
         arrange = tool("Arrange", "Lay out all stages automatically (L)", self.arrange_requested)
         fit = tool("Home", "Scroll to the stages: centred if they all fit, else from the first ones (Shift+F)",
                    self.fit)
-        # + File…, the category menus, ★ and 🗑 centred on the bar; Arrange and Home
-        # at the right, balanced by an equally wide space at the left; the Render…
-        # button (set_render_bar) centred in the gap between 🗑 and Arrange.
+        # The bar: the message area (left half), then + File…, the category menus, ★ and
+        # 🗑, then Render… (set_render_bar) midway to Arrange and Home (right half). The
+        # two halves are equally wide whatever they hold, so the middle stays centred.
         centre = QWidget()
         row = QHBoxLayout(centre)
         row.setContentsMargins(0, 0, 0, 0)
@@ -667,22 +739,22 @@ class NodeView(QWidget):
         row.addWidget(self._categories)
         row.addWidget(self._output)
         row.addWidget(self._remove)
+        self._message = _MessageArea()
+        self._message.run_requested.connect(self.run_requested)
         self._right = QWidget()
-        row = QHBoxLayout(self._right)
+        self._right_row = row = QHBoxLayout(self._right)
         row.setContentsMargins(0, 0, 0, 0)
+        row.addStretch(1)
+        row.addStretch(1)
         row.addWidget(arrange)
         row.addWidget(fit)
-        self._left = QWidget()
-        self._left.setFixedWidth(self._right.sizeHint().width())
-        self._bar = bar = QHBoxLayout()
+        for half in (self._message, self._right):
+            half.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        bar = QHBoxLayout()
         bar.setContentsMargins(0, 0, 0, 0)
-        bar.setSpacing(6)
-        bar.addWidget(self._left)
-        bar.addStretch(2)
+        bar.addWidget(self._message, 1)
         bar.addWidget(centre)
-        bar.addStretch(1)
-        bar.addStretch(1)
-        bar.addWidget(self._right)
+        bar.addWidget(self._right, 1)
 
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
@@ -692,12 +764,16 @@ class NodeView(QWidget):
         self._update_buttons()
 
     def set_render_bar(self, widget: QWidget) -> None:
-        """Put the Render… button (fixed width) midway between 🗑 and Arrange.
+        """Put the Render… button midway between 🗑 and Arrange."""
+        self._right_row.insertWidget(1, widget)  # between the two stretches
 
-        The space at the left grows by its width, so the centre group stays centred."""
-        i = self._bar.indexOf(self._right) - 1  # between the two single stretches
-        self._bar.insertWidget(i, widget)
-        self._left.setFixedWidth(self._right.sizeHint().width() + widget.width() + self._bar.spacing())
+    def show_message(self, text: str, run_stage: int | None = None) -> None:
+        """An error or note at the left of the bar; with run_stage, a Run It button
+        beside it that emits run_requested(run_stage)."""
+        self._message.show_message(text, run_stage)
+
+    def clear_message(self) -> None:
+        self._message.clear()
 
     # --- contents ---
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QSignalBlocker, Signal
 from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from imgfx import fields
@@ -49,12 +49,6 @@ class StagePanel(QWidget):
                               "selection. The viewer shows this stage's first input meanwhile. (I; Esc ends)")
         self._pick.toggled.connect(self.pick_toggled)
 
-        self._error = QLabel()
-        self._error.setWordWrap(True)
-        self._error.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self._error.setStyleSheet("color: #c0392b; background: #fbeaea; padding: 6px; border-radius: 4px;")
-        self._error.hide()
-
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._title)
@@ -66,8 +60,6 @@ class StagePanel(QWidget):
         layout.addWidget(self._params)
         layout.addWidget(self._run)
         layout.addWidget(self._replace)
-        layout.addSpacing(8)
-        layout.addWidget(self._error)
         layout.addStretch(1)
         self.show_stage(None, None, {})
 
@@ -178,13 +170,6 @@ class StagePanel(QWidget):
         """While a requested run is in progress the Run button is disabled and says so."""
         self._run.setEnabled(not running)
         self._run.setText("Running…" if running else "Run")
-
-    def show_error(self, message: str) -> None:
-        self._error.setText(message)
-        self._error.show()
-
-    def clear_error(self) -> None:
-        self._error.hide()
 
 
 # Shown after a stage in an input's drop-down when it reaches the input through a conversion.

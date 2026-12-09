@@ -100,6 +100,7 @@ class MainWindow(QMainWindow):
         self.node_view.duplicate_requested.connect(self.duplicate_stages)
         self.node_view.canvas_requested.connect(self.set_canvas_file)
         self.node_view.import_requested.connect(self.import_network)
+        self.node_view.run_requested.connect(self._run_stage)
         self.setAcceptDrops(True)  # images and .imgfx files dropped anywhere in the window
 
         # Top right: the selected stage
@@ -845,10 +846,17 @@ class MainWindow(QMainWindow):
     def _on_run(self) -> None:
         sid = self._selected()
         if sid is not None:
-            self._run_ids.add(sid)
+            self._run_stage(sid)
+
+    def _run_stage(self, sid: int) -> None:
+        """Run a slow (LIVE = False) stage: its panel's Run, or Run It beside the note."""
+        if not any(s.id == sid for s in self.pipeline.stages):
+            return
+        self._run_ids.add(sid)
+        if sid == self._selected():
             self.stage_panel.set_running(True)
-            self.stage_panel.clear_error()  # "click Run" no longer applies
-            self._request(side_run=None if self._feeds_output(sid) else sid)
+        self.node_view.clear_message()  # "click Run" no longer applies
+        self._request(side_run=None if self._feeds_output(sid) else sid)
 
     def _on_selected(self, sid) -> None:
         if self._picking is not None and sid != self._picking:
@@ -1074,7 +1082,7 @@ class MainWindow(QMainWindow):
         self.stage_panel.set_running(False)
         self._notes = {k: v for k, v in self._notes.items() if k not in thumbs}
         self._update_thumbs(thumbs)
-        self.stage_panel.clear_error()
+        self.node_view.clear_message()
         if rendered.stage_id != self._viewed():
             return  # a side run (see _request): the viewer keeps showing the output
         if self._picking is not None:
@@ -1112,11 +1120,11 @@ class MainWindow(QMainWindow):
         n = self.pipeline.index(sid) + 1 if known else None
         if isinstance(error, NeedsRun):
             self._notes[sid] = "needs Run"
-            self.stage_panel.show_error(f"Stage {n} is slow and runs only on request: select it and click Run.")
+            self.node_view.show_message(f"Stage {n} is slow and runs only on request.", run_stage=sid)
         else:
             if known:
                 self._notes[sid] = "error"
-            self.stage_panel.show_error(f"Stage {n}: {error}" if known else str(error))
+            self.node_view.show_message(f"Stage {n}: {error}" if known else str(error))
         self._update_thumbs(thumbs)
 
     def _update_thumbs(self, thumbs: dict) -> None:
