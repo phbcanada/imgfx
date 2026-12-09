@@ -658,7 +658,8 @@ class NodeView(QWidget):
         fit = tool("Home", "Scroll to the stages: centred if they all fit, else from the first ones (Shift+F)",
                    self.fit)
         # + File…, the category menus, ★ and 🗑 centred on the bar; Arrange and Home
-        # at the right, balanced by an equally wide space at the left.
+        # at the right, balanced by an equally wide space at the left; the Render…
+        # button (set_render_bar) centred in the gap between 🗑 and Arrange.
         centre = QWidget()
         row = QHBoxLayout(centre)
         row.setContentsMargins(0, 0, 0, 0)
@@ -666,20 +667,22 @@ class NodeView(QWidget):
         row.addWidget(self._categories)
         row.addWidget(self._output)
         row.addWidget(self._remove)
-        right = QWidget()
-        row = QHBoxLayout(right)
+        self._right = QWidget()
+        row = QHBoxLayout(self._right)
         row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(arrange)
         row.addWidget(fit)
-        left = QWidget()
-        left.setFixedWidth(right.sizeHint().width())
-        bar = QHBoxLayout()
+        self._left = QWidget()
+        self._left.setFixedWidth(self._right.sizeHint().width())
+        self._bar = bar = QHBoxLayout()
         bar.setContentsMargins(0, 0, 0, 0)
-        bar.addWidget(left)
-        bar.addStretch(1)
+        bar.setSpacing(6)
+        bar.addWidget(self._left)
+        bar.addStretch(2)
         bar.addWidget(centre)
         bar.addStretch(1)
-        bar.addWidget(right)
+        bar.addStretch(1)
+        bar.addWidget(self._right)
 
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
@@ -687,6 +690,14 @@ class NodeView(QWidget):
         box.addLayout(bar)
         box.addWidget(self.view, 1)
         self._update_buttons()
+
+    def set_render_bar(self, widget: QWidget) -> None:
+        """Put the Render… button (fixed width) midway between 🗑 and Arrange.
+
+        The space at the left grows by its width, so the centre group stays centred."""
+        i = self._bar.indexOf(self._right) - 1  # between the two single stretches
+        self._bar.insertWidget(i, widget)
+        self._left.setFixedWidth(self._right.sizeHint().width() + widget.width() + self._bar.spacing())
 
     # --- contents ---
 

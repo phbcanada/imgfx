@@ -130,7 +130,8 @@ class MainWindow(QMainWindow):
         self.render_bar = RenderBar()
         self.render_bar.render_requested.connect(self.render_dialog)
         self.render_bar.cancel_requested.connect(self.cancel_render)
-        center_layout.addWidget(self.render_bar)
+        self.render_bar.setFixedWidth(240)  # wide enough for "Stage 3 · Edges (3/7)"
+        self.node_view.set_render_bar(self.render_bar)
         self.renderer = RenderRunner(self)
         self.renderer.progress.connect(self._on_render_progress)
         self.renderer.finished.connect(self._on_render_finished)
