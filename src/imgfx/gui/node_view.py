@@ -25,11 +25,12 @@ from collections.abc import Callable
 import shiboken6
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
-    QAction, QBrush, QKeySequence, QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen, QPixmap,
+    QAction, QBrush, QKeySequence, QColor, QFont, QFontDatabase, QFontMetrics, QImage, QPainter, QPainterPath, QPen,
+    QPixmap,
 )
 from PySide6.QtWidgets import (
     QGraphicsItem, QGraphicsPathItem, QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView, QHBoxLayout,
-    QLabel, QMenu, QPushButton, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
+    QFrame, QLabel, QMenu, QPlainTextEdit, QPushButton, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
 from imgfx import fields, layout
@@ -605,17 +606,28 @@ class _View(QGraphicsView):
 
 
 class _ElidedLabel(QLabel):
-    """A one-line label that shortens its text with … to fit; the full text is its tooltip."""
+    """A one-line label that shortens its text with … to fit, and emits clicked."""
+
+    clicked = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._full = ""
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def set_full_text(self, text: str) -> None:
         self._full = text
-        self.setToolTip(text)
         self._elide()
+
+    def is_elided(self) -> bool:
+        return self.text() != " ".join(self._full.split())
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        else:
+            super().mousePressEvent(event)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -637,17 +649,52 @@ class _ElidedLabel(QLabel):
         return QSize(40, super().minimumSizeHint().height())
 
 
+class _MessageDetails(QFrame):
+    """The whole message and its traceback, in a popup under the bar's message; it
+    closes when clicked away from (or Esc). The text can be selected and copied."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent, Qt.WindowType.Popup)
+        self.setFrameShape(QFrame.Shape.StyledPanel)
+        self._text = QPlainTextEdit()
+        self._text.setReadOnly(True)
+        self._text.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self._text.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        box = QVBoxLayout(self)
+        box.setContentsMargins(4, 4, 4, 4)
+        box.addWidget(self._text)
+
+    def show_text(self, text: str, under: QWidget) -> None:
+        self._text.setPlainText(text)
+        width = 760
+        lines = text.count("\n") + 2
+        height = min(420, max(80, lines * self._text.fontMetrics().lineSpacing() + 24))
+        self.resize(width, height)
+        at = under.mapToGlobal(QPoint(0, under.height() + 2))
+        screen = under.screen().availableGeometry()
+        at.setX(max(screen.left(), min(at.x(), screen.right() - width)))
+        self.move(at)
+        self.show()
+        self._text.setFocus()
+
+
 class _MessageArea(QWidget):
     """The bar's left half: the current error or note, right-aligned beside + File…,
-    with a Run It button when the note is a slow stage waiting to be run."""
+    with a Run It button when the note is a slow stage waiting to be run. Clicking the
+    message selects its stage and, when there's more than fits, shows all of it."""
 
     run_requested = Signal(int)
+    stage_clicked = Signal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._stage: int | None = None
+        self._run_stage = False
+        self._details = ""
         self._label = _ElidedLabel()
         self._label.setStyleSheet("color: #c0392b; background: #fbeaea; padding: 2px 6px; border-radius: 4px;")
+        self._label.clicked.connect(self._on_clicked)
+        self._popup: _MessageDetails | None = None
         self._run = QPushButton("Run It")
         self._run.setToolTip("Run the slow stage now")
         self._run.clicked.connect(self._on_run)
@@ -658,17 +705,35 @@ class _MessageArea(QWidget):
         row.addWidget(self._run)
         self.clear()
 
-    def show_message(self, text: str, run_stage: int | None) -> None:
-        self._stage = run_stage
+    def show_message(self, text: str, stage: int | None, details: str, run: bool) -> None:
+        self._stage, self._details, self._run_stage = stage, details, run
         self._label.set_full_text(text)
         self._label.updateGeometry()
         self._label.show()
-        self._run.setVisible(run_stage is not None)
+        self._run.setVisible(run and stage is not None)
+        tips = []
+        if stage is not None:
+            tips.append("Click to select the stage")
+        if details:
+            tips.append("see the whole message and traceback" if tips else "Click to see the whole message")
+        self._label.setToolTip(" and ".join(tips) + "." if tips else text)
 
     def clear(self) -> None:
         self._stage = None
+        self._details = ""
         self._label.hide()
         self._run.hide()
+
+    def _on_clicked(self) -> None:
+        if self._stage is not None:
+            self.stage_clicked.emit(self._stage)
+        if self._details or self._label.is_elided():
+            if self._popup is None:
+                self._popup = _MessageDetails(self)
+            text = self._label._full
+            if self._details and self._details.strip() != text.strip():
+                text += "\n\n" + self._details.rstrip()
+            self._popup.show_text(text, self._label)
 
     def _on_run(self) -> None:
         if self._stage is not None:
@@ -741,6 +806,7 @@ class NodeView(QWidget):
         row.addWidget(self._remove)
         self._message = _MessageArea()
         self._message.run_requested.connect(self.run_requested)
+        self._message.stage_clicked.connect(self._on_message_clicked)
         self._right = QWidget()
         self._right_row = row = QHBoxLayout(self._right)
         row.setContentsMargins(0, 0, 0, 0)
@@ -767,13 +833,20 @@ class NodeView(QWidget):
         """Put the Render… button midway between 🗑 and Arrange."""
         self._right_row.insertWidget(1, widget)  # between the two stretches
 
-    def show_message(self, text: str, run_stage: int | None = None) -> None:
-        """An error or note at the left of the bar; with run_stage, a Run It button
-        beside it that emits run_requested(run_stage)."""
-        self._message.show_message(text, run_stage)
+    def show_message(self, text: str, stage: int | None = None, details: str = "", run: bool = False) -> None:
+        """An error or note at the left of the bar, about `stage` (clicking it selects the
+        stage and shows the whole text with `details`); with `run`, a Run It button beside
+        it that emits run_requested(stage)."""
+        self._message.show_message(text, stage, details, run)
 
     def clear_message(self) -> None:
         self._message.clear()
+
+    def _on_message_clicked(self, stage_id: int) -> None:
+        if stage_id in self.cards:
+            if self.current_id() != stage_id or len(self.selected_ids()) > 1:
+                self.select(stage_id)
+            self.show_stages([stage_id])
 
     # --- contents ---
 

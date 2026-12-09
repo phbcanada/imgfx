@@ -1120,11 +1120,12 @@ class MainWindow(QMainWindow):
         n = self.pipeline.index(sid) + 1 if known else None
         if isinstance(error, NeedsRun):
             self._notes[sid] = "needs Run"
-            self.node_view.show_message(f"Stage {n} is slow and runs only on request.", run_stage=sid)
+            self.node_view.show_message(f"Stage {n} is slow and runs only on request.", stage=sid, run=True)
         else:
             if known:
                 self._notes[sid] = "error"
-            self.node_view.show_message(f"Stage {n}: {error}" if known else str(error))
+            self.node_view.show_message(f"Stage {n}: {error}" if known else str(error),
+                                        stage=sid if known else None, details=getattr(error, "details", ""))
         self._update_thumbs(thumbs)
 
     def _update_thumbs(self, thumbs: dict) -> None:
