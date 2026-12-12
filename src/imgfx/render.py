@@ -433,12 +433,21 @@ def run_job_process(job_file: Path) -> int:
 
 def cli(argv: list[str] | None = None) -> int:
     """`imgfx render pipeline.imgfx out.exr [--also out.png] [--float]`: render without the GUI."""
+    parser = make_parser()
+    args = parser.parse_args(argv)
+    return _cli(args)
+
+
+def make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="imgfx render", description="Render a network at full resolution.")
     parser.add_argument("pipeline", metavar="NETWORK", help="a network file (.imgfx) or render sidecar (.json)")
-    parser.add_argument("output", help="the image to write (.exr or .tif); its sidecar is <output>.json")
+    parser.add_argument("output", metavar="OUTPUT", help="the image to write (.exr or .tif); its sidecar is <output>.json")
     parser.add_argument("--also", metavar="FILE", help="also write an 8-bit copy (.png or .jpg)")
     parser.add_argument("--float", action="store_true", help="write EXR as float32 instead of half")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def _cli(args: argparse.Namespace) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
         algorithms = load_algorithms()
