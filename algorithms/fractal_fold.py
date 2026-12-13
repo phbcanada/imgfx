@@ -1,141 +1,157 @@
-"""Fractal Fold: a kaleidoscopic IFS (KIFS): fold, turn and scale space again and again, then look the image up.
+"""Fractal Fold: a kaleidoscope nested inside itself (a kaleidoscopic IFS).
 
-Every output pixel's position goes through Iterations rounds of:
-  fold    mirror it into one part of the plane, around the Centre:
-            mirror x   across the vertical line through the Centre
-            mirror xy  across both the vertical and the horizontal line
-            wedge      into one half-wedge of Symmetry wedges (a kaleidoscope)
-            triangle   across the three sides of a triangle's fan of lines at 90°,
-                       210° and 330° (Sierpinski-like)
-  turn    by Rotate, counter-clockwise on screen
-  scale   by Scale about the Pivot (p → Scale·p − Pivot·(Scale − 1)), so the Pivot,
-          if it lies in the folded part, stays where it is
-and at the end the scaling is undone about the Pivot (÷ Scaleⁿ), so the image keeps
-its size round the Pivot and each round adds folds a factor Scale smaller: nested
-mirror images. Image size enlarges or shrinks the image within the folded space.
+The controls come in two groups: Pattern changes the geometry but keeps the same
+part of the image in use, and Source picks that part without changing the geometry.
 
-The folds are mirror reflections, so the result is continuous everywhere: no tears
-or seams, only creases where the image meets its mirror image. Iterations 0 gives
-the image back (at Image size 1). Edges says what is fetched where a position lands
-beyond the image; mirror (the default) keeps the result seamless there too.
+Pattern (the geometry, centred on the canvas):
+  Symmetry     how many mirrored wedge pairs go round the centre (2 mirrors left
+               to right and top to bottom; 1 a single mirror across the middle)
+  Levels       how many kaleidoscopes are nested: 1 is a plain kaleidoscope, each
+               further level adds a smaller one inside the last
+  Level size   how big each nested level is compared with the one outside it
+  Twist        how far each level is turned from the one outside it (the turns
+               add up over the levels, so a few degrees go a long way)
+  Spacing      how far from the centre the nested levels sit: 0 nests them all
+               round the centre (concentric), larger values spread them out along
+               the middle of each wedge
 
-Filtering: every step is a reflection, a rotation or a scale that is undone at
-the end, so the folds themselves never shrink the image, however many there are.
-Image size below 1 does; each pixel's footprint is tracked through the steps and
-the lookup then averages that area (`warp.Pyramid.sample_aniso`), so it doesn't
-shimmer.
+Source (which part of the image fills the pattern):
+  Source       the point of the image at the heart of the pattern (⌖ Pick it on
+               the image: Show source area helps)
+  Source zoom  how much the image is magnified: 2 uses a patch half as wide
 
-Resolution: the Centre and Pivot are fractions of the canvas and lengths are in
-units of half its short side, so proxy and full render match.
+Show source area shows the image itself instead, dimmed except for the pixels the
+pattern uses, so it is easy to see which part of the image Source and Source zoom
+pick out.
+
+How it works: every output position is folded into one half-wedge (mirror
+reflections, so the result is continuous: creases but no tears), then turned by
+Twist and enlarged by 1 / Level size, both about a pivot Spacing out along the
+middle of the wedge, Levels times over. The enlargement is then undone, so the
+image keeps its size and each level adds smaller mirror images, and so is one
+turn, which keeps the patch of image used from turning with Twist. The pivot is
+placed on Source; beyond the image the source is mirrored.
+
+Filtering: the folds never shrink the image; Source zoom below 1 does, and each
+pixel's footprint is tracked through the steps so that lookup averages the area it
+covers (`warp.Pyramid.sample_aniso`).
+
+Resolution: Source is a fraction of the canvas, lengths are in units of half its
+short side, so proxy and full render match.
 
 The idea of kaleidoscopic IFS comes from Knighty's fractal forum posts and many
 Shadertoy shaders; this is an independent implementation.
 """
 
+import cv2
 import numpy as np
 
 from imgfx import warp
 
 NAME = "Fractal Fold"
 CATEGORY = "Distort"
-DESCRIPTION = "Fold, turn and scale space again and again (a kaleidoscopic IFS): nested mirror images."
+DESCRIPTION = "A kaleidoscope nested inside itself: Pattern sets the geometry, Source the part of the image used."
 INPUTS = {"image": ["image", "scalar"]}
 OUTPUT = "same"
 PARAMS = {
-    "fold":       {"type": "enum", "default": "wedge", "options": ["mirror x", "mirror xy", "wedge", "triangle"]},
-    "symmetry":   {"type": "int", "default": 6, "min": 2, "max": 24, "label": "Symmetry (wedge)"},
-    "iterations": {"type": "int", "default": 4, "min": 0, "max": 12},
-    "scale":      {"type": "float", "default": 1.6, "min": 1.0, "max": 3.0, "step": 0.01},
-    "rotate":     {"type": "angle", "default": 0.0, "step": 1.0},
-    "center":     {"type": "point", "default": [0.5, 0.5], "label": "Centre"},
-    "pivot":      {"type": "point", "default": [0.75, 0.5]},
-    "image_size": {"type": "float", "default": 1.0, "min": 0.1, "max": 4.0, "step": 0.01},
-    "edges":      {"type": "enum", "default": "mirror", "options": list(warp.EDGES)},
+    "symmetry":    {"type": "int", "default": 6, "min": 1, "max": 16},
+    "levels":      {"type": "int", "default": 4, "min": 1, "max": 8},
+    "level_size":  {"type": "float", "default": 0.6, "min": 0.3, "max": 0.9, "step": 0.01},
+    "twist":       {"type": "angle", "default": 0.0, "min": -20.0, "max": 20.0, "step": 0.5},
+    "spacing":     {"type": "float", "default": 0.4, "min": 0.0, "max": 1.0, "step": 0.01},
+    "source":      {"type": "point", "default": [0.5, 0.5]},
+    "source_zoom": {"type": "float", "default": 1.0, "min": 0.25, "max": 4.0, "step": 0.01},
+    "show_source": {"type": "bool", "default": False, "label": "Show source area"},
 }
 
 _SHARP = 2 ** 0.5  # footprints up to this read the source directly (see warp.Pyramid)
-_TRIANGLE = [np.radians(a) for a in (90.0, 210.0, 330.0)]
+_DIM = 0.15        # brightness of unused pixels in Show source area
 
 
-class _Space:
-    """Positions q (x right, y up, in units of half the canvas's short side, around
-    the Centre) and their Jacobian J = dq / d(pixel), transformed together."""
-
-    def __init__(self, x, y, j00, j01, j10, j11):
-        self.x, self.y = x, y
-        self.j = [j00, j01, j10, j11]
-
-    def apply(self, m00, m01, m10, m11):
-        """q ← M q and J ← M J, for a 2 × 2 matrix M (scalars or per-pixel arrays)."""
-        x, y = self.x, self.y
-        self.x, self.y = m00 * x + m01 * y, m10 * x + m11 * y
-        a, b, c, d = self.j
-        self.j = [m00 * a + m01 * c, m00 * b + m01 * d, m10 * a + m11 * c, m10 * b + m11 * d]
-
-    def mirror(self, nx, ny):
-        """Reflect the positions on the negative side of the line through the origin
-        with normal (nx, ny) onto the positive side."""
-        neg = (self.x * nx + self.y * ny) < 0
-        # I - 2 n nᵀ where folded, I elsewhere
-        k = np.where(neg, np.float32(2), np.float32(0))
-        self.apply(1 - k * nx * nx, -k * nx * ny, -k * nx * ny, 1 - k * ny * ny)
-
-    def wedge(self, n):
-        """Fold into the half-wedge 0 ≤ angle ≤ π / n: turn back by whole wedges of
-        2π / n, then mirror the far half of the wedge across its middle."""
-        span = np.float32(2 * np.pi / n)
-        ang = np.arctan2(self.y, self.x)
-        turn = -np.floor(ang / span) * span  # rotation bringing the angle into [0, span)
-        c, s = np.cos(turn), np.sin(turn)
-        self.apply(c, -s, s, c)
-        mid = span / 2
-        self.mirror(np.sin(mid), -np.cos(mid))  # normal pointing towards angle 0's side
+def _fold(x, y, j, n):
+    """Fold positions (x, y) into the half-wedge 0 ≤ angle ≤ π / n, and their
+    Jacobian rows j = [j00, j01, j10, j11] with them: turn back by whole wedges
+    of 2π / n, then mirror the far half of the wedge across its middle."""
+    span = np.float32(2 * np.pi / n)
+    turn = -np.floor(np.arctan2(y, x) / span) * span
+    c, s = np.cos(turn), np.sin(turn)
+    x, y = c * x - s * y, s * x + c * y
+    j = [c * j[0] - s * j[2], c * j[1] - s * j[3], s * j[0] + c * j[2], s * j[1] + c * j[3]]
+    mid = span / 2
+    nx, ny = np.float32(np.sin(mid)), np.float32(-np.cos(mid))  # normal towards angle 0's side
+    k = np.where(x * nx + y * ny < 0, np.float32(2), np.float32(0))
+    m00, m01, m11 = 1 - k * nx * nx, -k * nx * ny, 1 - k * ny * ny
+    x, y = m00 * x + m01 * y, m01 * x + m11 * y
+    j = [m00 * j[0] + m01 * j[2], m00 * j[1] + m01 * j[3], m01 * j[0] + m11 * j[2], m01 * j[1] + m11 * j[3]]
+    return x, y, j
 
 
-def run(image, fold, symmetry, iterations, scale, rotate, center, pivot, image_size, edges, ctx):
+def _reflect(t, n):
+    """Positions t (pixel coordinates) mirrored into [0, n - 1], as OpenCV's
+    BORDER_REFLECT_101 does."""
+    if n == 1:
+        return np.zeros_like(t)
+    period = 2 * (n - 1)
+    t = np.abs(t) % period
+    return np.where(t > n - 1, period - t, t)
+
+
+def run(image, symmetry, levels, level_size, twist, spacing, source, source_zoom, show_source, ctx):
     h, w = image.shape[:2]
     unit = np.float32(min(w, h) / 2)
-    cx, cy = np.float32(center[0] * w), np.float32(center[1] * h)
-    px = (np.arange(w, dtype=np.float32)[None, :] + 0.5 - cx) / unit
-    py = -(np.arange(h, dtype=np.float32)[:, None] + 0.5 - cy) / unit
-    x, y = np.broadcast_arrays(px, py)
-    one = np.float32(1 / unit)
-    zero = np.float32(0)
-    sp = _Space(x.astype(np.float32), y.astype(np.float32), one, zero, zero, -one)
+    # Pattern space: x right, y up, in units of half the short side, around the canvas centre.
+    x = np.broadcast_to((np.arange(w, dtype=np.float32)[None, :] + 0.5 - w / 2) / unit, (h, w))
+    y = np.broadcast_to(-(np.arange(h, dtype=np.float32)[:, None] + 0.5 - h / 2) / unit, (h, w))
+    one, zero = np.float32(1 / unit), np.float32(0)
+    j = [one, zero, zero, -one]  # d(pattern position) / d(pixel)
 
-    ox = np.float32((pivot[0] * w - cx) / unit)
-    oy = np.float32(-(pivot[1] * h - cy) / unit)
-    s = np.float32(scale)
-    r = np.radians(rotate)
-    rc, rs = np.float32(np.cos(r)), np.float32(np.sin(r))
-    for _ in range(iterations):
-        if fold == "mirror x":
-            sp.mirror(1.0, 0.0)
-        elif fold == "mirror xy":
-            sp.mirror(1.0, 0.0)
-            sp.mirror(0.0, 1.0)
-        elif fold == "wedge":
-            sp.wedge(symmetry)
-        else:
-            for a in _TRIANGLE:
-                sp.mirror(np.float32(np.cos(a)), np.float32(np.sin(a)))
-        sp.apply(rc, -rs, rs, rc)
-        sp.apply(s, 0, 0, s)
-        sp.x, sp.y = sp.x - ox * (s - 1), sp.y - oy * (s - 1)
+    mid = np.pi / (2 * symmetry)  # the middle of the half-wedge
+    ox, oy = np.float32(spacing * np.cos(mid)), np.float32(spacing * np.sin(mid))
+    s = np.float32(1 / level_size)
+    a = np.radians(twist)
+    tc, ts = np.float32(np.cos(a)), np.float32(np.sin(a))
+    for _ in range(levels):
+        x, y, j = _fold(x, y, j, symmetry)
+        x, y = x - ox, y - oy  # turn about the pivot, so Twist doesn't move the source patch
+        x, y = tc * x - ts * y + ox, ts * x + tc * y + oy
+        j = [tc * j[0] - ts * j[2], tc * j[1] - ts * j[3], ts * j[0] + tc * j[2], ts * j[1] + tc * j[3]]
+        x, y = s * (x - ox) + ox, s * (y - oy) + oy
+        j = [s * v for v in j]
 
-    # Undo the overall scaling about the pivot, then place the image: q → source pixel.
-    back = np.float32(s ** -iterations)
-    qx = (sp.x - ox) * back + ox
-    qy = (sp.y - oy) * back + oy
-    k = unit / np.float32(image_size)
-    u = cx + qx * k - 0.5
-    v = cy - qy * k - 0.5
-    j00, j01, j10, j11 = (np.broadcast_to(np.asarray(j, np.float32), (h, w)) * back * k for j in sp.j)
+    # Undo the enlargement and one turn about the pivot (the patch of image used is
+    # the last fold's wedge after one turn, so this keeps Twist from turning it),
+    # and put the pivot on Source.
+    b = -a
+    bc, bs = np.float32(np.cos(b)), np.float32(np.sin(b))
+    x, y = x - ox, y - oy
+    x, y = bc * x - bs * y, bs * x + bc * y
+    j = [bc * j[0] - bs * j[2], bc * j[1] - bs * j[3], bs * j[0] + bc * j[2], bs * j[1] + bc * j[3]]
+    k = np.float32(s ** -levels) * unit / np.float32(source_zoom)
+    u = np.float32(source[0] * w) + x * k - 0.5
+    v = np.float32(source[1] * h) - y * k - 0.5
+    j00, j01, j10, j11 = (np.broadcast_to(np.asarray(c, np.float32), (h, w)) * k for c in j)
     du = np.stack([j00.ravel(), -j10.ravel()], axis=-1)  # source movement per output pixel right
     dv = np.stack([j01.ravel(), -j11.ravel()], axis=-1)  # ... and down
 
+    if show_source:
+        cols = np.rint(_reflect(u, w)).astype(np.int64).clip(0, w - 1)
+        rows = np.rint(_reflect(v, h)).astype(np.int64).clip(0, h - 1)
+        used = np.zeros(h * w, bool)
+        used[(rows * w + cols).ravel()] = True
+        used = used.reshape(h, w).astype(np.uint8)
+        gap = int(np.ceil(1 / source_zoom))  # minified lookups leave gaps this wide
+        if gap > 1:
+            used = cv2.dilate(used, np.ones((gap + 1, gap + 1), np.uint8))
+        gain = np.where(used > 0, np.float32(1), np.float32(_DIM))
+        if image.ndim == 2:
+            return image * gain
+        out = image * gain[..., None]
+        if image.shape[2] == 4:
+            out[..., 3] = image[..., 3]  # dim the colour only
+        return out
+
     reach = max(np.hypot(*du.T).max(), np.hypot(*dv.T).max())
     if reach <= _SHARP:
-        return warp.sample(image, u, v, edges)
-    out = warp.Pyramid(image, edges).sample_aniso(u.ravel(), v.ravel(), du, dv)
+        return warp.sample(image, u, v, "mirror")
+    out = warp.Pyramid(image, "mirror").sample_aniso(u.ravel(), v.ravel(), du, dv)
     return out.reshape(h, w, *image.shape[2:])

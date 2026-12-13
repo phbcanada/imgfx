@@ -2,8 +2,8 @@
  "format": "imgfx-pipeline",
  "version": 3,
  "kind": "template",
- "name": "Fractal Shards",
- "description": "The image folded across a triangle's lines seven times over: Sierpinski-like nested mirror shards (Fractal Fold).",
+ "name": "Fractal Triangles",
+ "description": "A three-fold kaleidoscope nested five times with a 15° twist: triangles inside triangles (Fractal Fold). Pick Source to choose the part of the photo used.",
  "category": "Warp",
  "canvas": [
   2000,
@@ -24,21 +24,17 @@
    "algorithm": "fractal_fold",
    "name": "Fractal Fold",
    "values": {
-    "fold": "triangle",
-    "symmetry": 6,
-    "iterations": 7,
-    "scale": 1.8,
-    "rotate": 8.0,
-    "center": [
+    "symmetry": 3,
+    "levels": 5,
+    "level_size": 0.5,
+    "twist": 15.0,
+    "spacing": 0.9,
+    "source": [
      0.5,
      0.5
     ],
-    "pivot": [
-     0.5,
-     0.2
-    ],
-    "image_size": 1.0,
-    "edges": "mirror"
+    "source_zoom": 1.0,
+    "show_source": false
    },
    "inputs": [
     1

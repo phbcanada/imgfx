@@ -1,4 +1,4 @@
-"""Fractal Fold: kaleidoscopic IFS remapping."""
+"""Fractal Fold: a kaleidoscope nested inside itself."""
 
 import cv2
 import numpy as np
@@ -28,35 +28,63 @@ def smooth(h, w):
     return np.stack([np.sin(x / 9) * 0.5 + 0.5, np.cos(y / 13) * 0.5 + 0.5, (x + y) / (h + w)], axis=-1)
 
 
-def test_zero_iterations_give_the_image_back(alg):
-    img = noise(30, 40, 4)
-    np.testing.assert_allclose(run(alg, img, iterations=0), img, atol=1e-5)
-    np.testing.assert_allclose(run(alg, img, iterations=0, center=[0.3, 0.7], pivot=[0.1, 0.2]), img, atol=1e-5)
-
-
-def test_mirror_x_reflects_the_left_half(alg):
-    img = noise(30, 40)
-    out = run(alg, img, fold="mirror x", iterations=1, scale=1.0)
-    np.testing.assert_allclose(out[:, 20:], img[:, 20:], atol=1e-5)
-    np.testing.assert_allclose(out[:, :20], img[:, 20:][:, ::-1], atol=1e-5)
-    # Folding again changes nothing more.
-    np.testing.assert_allclose(run(alg, img, fold="mirror x", iterations=5, scale=1.0), out, atol=1e-5)
-
-
-def test_wedge_has_the_chosen_symmetry(alg):
+def test_symmetry(alg):
     img = noise(40, 40)
-    out = run(alg, img, fold="wedge", symmetry=4, iterations=3, scale=1.5, rotate=17.0, pivot=[0.8, 0.4])
+    out = run(alg, img, symmetry=4, levels=3, level_size=0.6, twist=7.0, spacing=0.5)
     np.testing.assert_allclose(np.rot90(out), out, atol=1e-4)
     np.testing.assert_allclose(out[:, ::-1], out, atol=1e-4)  # each wedge is mirrored about its middle
+    two = run(alg, img, symmetry=2, levels=1)
+    np.testing.assert_allclose(two[:, ::-1], two, atol=1e-5)
+    np.testing.assert_allclose(two[::-1], two, atol=1e-5)
 
 
-def test_triangle_and_mirror_xy_are_symmetric(alg):
-    img = noise(40, 40)
-    xy = run(alg, img, fold="mirror xy", iterations=1, scale=1.0)
-    np.testing.assert_allclose(xy[:, ::-1], xy, atol=1e-5)
-    np.testing.assert_allclose(xy[::-1], xy, atol=1e-5)
-    tri = run(alg, img, fold="triangle", iterations=3)
-    assert tri.shape == img.shape and np.isfinite(tri).all()
+def test_one_level_is_a_plain_kaleidoscope(alg):
+    # With one level and no twist the enlargement is undone straight away: Level size does nothing.
+    img = noise(30, 40)
+    a = run(alg, img, levels=1, level_size=0.3)
+    b = run(alg, img, levels=1, level_size=0.9)
+    np.testing.assert_allclose(a, b, atol=1e-5)
+
+
+def test_source_is_shown_at_the_pivot(alg):
+    img = smooth(100, 100)
+    for source in ([0.3, 0.6], [0.7, 0.25]):
+        # Spacing 0.5 along the middle of a quarter-wedge (22.5° for symmetry 4).
+        out = run(alg, img, symmetry=4, levels=3, spacing=0.5, source=source)
+        a = np.radians(22.5)
+        px, py = 50 + 25 * np.cos(a), 50 - 25 * np.sin(a)
+        got = out[int(py), int(px)]
+        want = img[int(source[1] * 100 + (int(py) + 0.5 - py)), int(source[0] * 100 + (int(px) + 0.5 - px))]
+        np.testing.assert_allclose(got, want, atol=0.02)
+
+
+def test_pattern_controls_keep_the_source_patch(alg):
+    # Changing the pattern keeps the part of the image used in place: its centre
+    # moves by less than half its spread, and its area stays within a factor of 2.5.
+    img = noise(80, 120)
+
+    def patch(**values):
+        used = run(alg, img, show_source=True, **values)[..., 0] == img[..., 0]
+        ys, xs = np.nonzero(used)
+        return np.array([xs.mean(), ys.mean()]), np.hypot(xs.std(), ys.std()), used.mean()
+
+    centre, spread, area = patch()
+    for change in (dict(levels=2), dict(levels=6), dict(level_size=0.4), dict(level_size=0.8),
+                   dict(twist=10.0), dict(twist=-20.0)):
+        c, _, a = patch(**change)
+        assert np.hypot(*(c - centre)) < 0.5 * spread, change
+        assert 0.4 < a / area < 2.5, change
+
+
+def test_show_source_area(alg):
+    img = noise(60, 90, 4)
+    out = run(alg, img, show_source=True, source_zoom=4.0)
+    kept = np.isclose(out[..., :3], img[..., :3]).all(axis=-1)
+    assert 0.005 < kept.mean() < 0.2  # a small patch at 4× zoom
+    np.testing.assert_allclose(out[..., 3], img[..., 3])  # alpha untouched
+    np.testing.assert_allclose(out[~kept][:, :3], img[~kept][:, :3] * 0.15, atol=1e-6)
+    wide = run(alg, img, show_source=True, source_zoom=0.25)
+    assert np.isclose(wide, img).all(axis=-1).mean() > 0.5  # no gaps between minified lookups
 
 
 def test_types_are_kept(alg):
@@ -64,18 +92,17 @@ def test_types_are_kept(alg):
     assert run(alg, noise(20, 30)[..., 0]).shape == (20, 30)
 
 
-def test_small_image_size_is_filtered(alg):
+def test_small_source_zoom_is_filtered(alg):
     img = noise(60, 60, seed=3)
-    out = run(alg, img, iterations=2, image_size=0.15, edges="wrap")
+    out = run(alg, img, levels=2, source_zoom=0.25)
     assert np.isfinite(out).all()
-    # Averaged over many source pixels, the result is much flatter than the noise.
-    assert out.std() < 0.5 * img.std()
+    assert out.std() < 0.5 * img.std()  # averaged over many source pixels
 
 
 def test_proxy_matches_full_render(alg):
     full_img = smooth(200, 300)
     half_img = cv2.resize(full_img, (150, 100), interpolation=cv2.INTER_AREA)
-    values = dict(fold="wedge", symmetry=5, iterations=4, scale=1.7, rotate=25.0, pivot=[0.7, 0.4])
+    values = dict(symmetry=5, levels=4, level_size=0.6, twist=6.0, spacing=0.5, source=[0.4, 0.6])
     full = run(alg, full_img, **values)
     half = run(alg, half_img, at=0.5, **values)
     shrunk = cv2.resize(full, (150, 100), interpolation=cv2.INTER_AREA)

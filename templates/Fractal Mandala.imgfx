@@ -3,7 +3,7 @@
  "version": 3,
  "kind": "template",
  "name": "Fractal Mandala",
- "description": "Eight-fold mirror wedges nested six times inside each other, each round turned a little (Fractal Fold).",
+ "description": "An eight-fold kaleidoscope nested five times, each level a little smaller and turned 5° (Fractal Fold). Pick Source to choose the part of the photo used.",
  "category": "Warp",
  "canvas": [
   2000,
@@ -24,21 +24,17 @@
    "algorithm": "fractal_fold",
    "name": "Fractal Fold",
    "values": {
-    "fold": "wedge",
     "symmetry": 8,
-    "iterations": 6,
-    "scale": 1.4,
-    "rotate": 12.0,
-    "center": [
+    "levels": 5,
+    "level_size": 0.7,
+    "twist": 5.0,
+    "spacing": 0.3,
+    "source": [
      0.5,
      0.5
     ],
-    "pivot": [
-     0.62,
-     0.5
-    ],
-    "image_size": 1.0,
-    "edges": "mirror"
+    "source_zoom": 1.0,
+    "show_source": false
    },
    "inputs": [
     1
