@@ -1,0 +1,48 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 3,
+ "kind": "template",
+ "name": "Fractal Mandala",
+ "description": "Eight-fold mirror wedges nested six times inside each other, each round turned a little (Fractal Fold).",
+ "category": "Warp",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": ""
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "fractal_fold",
+   "name": "Fractal Fold",
+   "values": {
+    "fold": "wedge",
+    "symmetry": 8,
+    "iterations": 6,
+    "scale": 1.4,
+    "rotate": 12.0,
+    "center": [
+     0.5,
+     0.5
+    ],
+    "pivot": [
+     0.62,
+     0.5
+    ],
+    "image_size": 1.0,
+    "edges": "mirror"
+   },
+   "inputs": [
+    1
+   ]
+  }
+ ]
+}
