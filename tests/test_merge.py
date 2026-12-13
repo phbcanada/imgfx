@@ -1,4 +1,4 @@
-"""Seamless Merge (multiband blending through a mask) and Detail Transfer."""
+"""Seamless Merge (multiband blending through a mask), Detail Transfer and Detail Transfer 2."""
 
 import numpy as np
 import pytest
@@ -11,7 +11,7 @@ from imgfx.pipeline import evaluate
 @pytest.fixture(scope="module")
 def algs():
     found = {}
-    for name in ("seamless_merge", "mask_merge", "detail_transfer"):
+    for name in ("seamless_merge", "mask_merge", "detail_transfer", "detail_transfer_2"):
         a = algorithms.load_file(algorithms.default_algorithms_dir() / f"{name}.py")
         assert isinstance(a, algorithms.Algorithm), getattr(a, "message", a)
         found[name] = a
@@ -147,5 +147,72 @@ def test_detail_transfer_looks_the_same_at_proxy_and_full_resolution(algs, smoot
     values = {"radius": 4.0, "smoothing": smoothing}
     full = run(algs["detail_transfer"], [base, detail], **values)
     proxy = run(algs["detail_transfer"], [fields.resize(base, 100, 100), fields.resize(detail, 100, 100)], 0.25,
+                **values)
+    assert np.abs(oklab_l(fields.resize(full, 100, 100)) - oklab_l(proxy)).mean() < 0.02
+
+
+# Detail Transfer 2
+
+def step_with_stripes(h, w, period):
+    """Fine stripes (contrast 0.1) over a large step from dark to light halfway across."""
+    img = stripes(h, w, period, 0.0, 0.1)
+    img[:, w // 2:] += 0.5
+    return img + 0.1
+
+
+@pytest.mark.parametrize("keep", [0.0, 0.7])
+def test_detail_transfer_2_of_an_image_onto_itself_changes_nothing(algs, keep):
+    img = np.random.default_rng(1).random((80, 90, 3)).astype(np.float32) * 0.8 + 0.05
+    out = run(algs["detail_transfer_2"], [img, img], keep_outlines=keep, size=(0.5, 5.0))
+    np.testing.assert_allclose(out, img, rtol=1e-4, atol=1e-5)
+    np.testing.assert_array_equal(run(algs["detail_transfer_2"], [img, stripes(80, 90, 8)], mode="add", amount=0.0), img)
+
+
+def test_detail_transfer_2_size_selects_the_band(algs):
+    x = np.arange(400, dtype=np.float32)
+    wave = 0.4 + 0.15 * np.sin(2 * np.pi * x / 20)  # smooth stripes, period 5 % of the long side
+    base, detail = warm_ramp(200, 400), np.broadcast_to(wave[None, :, None], (200, 400, 3)).copy()
+
+    def strength(size):
+        out = run(algs["detail_transfer_2"], [base, detail], size=size, view="detail")
+        return (oklab_l(out) - 0.5)[:, 50:-50].std()  # detail view: lightness 0.5 + detail
+
+    assert strength((0.0, 4.0)) > 0.05           # the band covers the stripes
+    assert strength((0.0, 0.2)) < 0.1 * strength((0.0, 4.0))  # below their size
+    assert strength((8.0, 10.0)) < 0.1 * strength((0.0, 4.0))  # above their size
+
+
+def test_detail_transfer_2_keeps_texture_and_drops_outlines(algs):
+    detail = step_with_stripes(200, 400, 8)
+    base = flat(200, 400, 0.3)
+    values = dict(size=(0.0, 2.0), view="detail", keep_outlines=1.0, outline_contrast=0.2)
+    d = oklab_l(run(algs["detail_transfer_2"], [base, detail], **values)) - 0.5
+    plain = oklab_l(run(algs["detail_transfer_2"], [base, detail], **{**values, "keep_outlines": 0.0})) - 0.5
+    near, far = slice(190, 210), slice(20, 120)
+    assert np.abs(plain[:, near]).max() > 0.15         # without it, the step's halo comes through
+    assert np.abs(d[:, near]).max() < 0.03             # with it, the outline is gone
+    np.testing.assert_allclose(d[:, far], plain[:, far], atol=1e-3)  # the fine stripes are untouched
+    where = run(algs["detail_transfer_2"], [base, detail], **{**values, "view": "where"})
+    assert where[:, near, 0].max() < 0.05 and where[:, far, 0].min() > 0.99
+
+
+def test_detail_transfer_2_keeps_alpha_and_colour(algs):
+    base = np.concatenate([warm_ramp(60, 60), np.full((60, 60, 1), 0.5, np.float32)], axis=2)
+    base[..., :3] *= base[..., 3:]
+    out = run(algs["detail_transfer_2"], [base, stripes(60, 60, 6)], mode="add", size=(0.0, 10.0))
+    np.testing.assert_array_equal(out[..., 3], base[..., 3])
+    np.testing.assert_allclose(out[..., 1] / out[..., 0], 0.6, rtol=1e-4)
+    transparent = np.concatenate([stripes(60, 60, 6), np.zeros((60, 60, 1), np.float32)], axis=2)
+    np.testing.assert_allclose(run(algs["detail_transfer_2"], [base, transparent], mode="add"), base, rtol=1e-5)
+    for view in ("detail", "where"):
+        assert run(algs["detail_transfer_2"], [base, stripes(60, 60, 6)], view=view).shape == base.shape
+
+
+@pytest.mark.parametrize("keep", [0.0, 1.0])
+def test_detail_transfer_2_looks_the_same_at_proxy_and_full_resolution(algs, keep):
+    base, detail = warm_ramp(400, 400), step_with_stripes(400, 400, 40)
+    values = {"size": (0.5, 4.0), "keep_outlines": keep}
+    full = run(algs["detail_transfer_2"], [base, detail], **values)
+    proxy = run(algs["detail_transfer_2"], [fields.resize(base, 100, 100), fields.resize(detail, 100, 100)], 0.25,
                 **values)
     assert np.abs(oklab_l(fields.resize(full, 100, 100)) - oklab_l(proxy)).mean() < 0.02
