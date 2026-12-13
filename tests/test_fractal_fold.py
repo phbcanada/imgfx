@@ -107,3 +107,28 @@ def test_proxy_matches_full_render(alg):
     half = run(alg, half_img, at=0.5, **values)
     shrunk = cv2.resize(full, (150, 100), interpolation=cv2.INTER_AREA)
     assert np.abs(half - shrunk).mean() < 0.03
+
+
+def test_edges(alg):
+    img = smooth(60, 80)
+    # Source zoom 0.3 reaches far beyond the image: the edge modes differ there.
+    base = dict(symmetry=4, levels=2, source=[0.2, 0.3], source_zoom=0.3)
+    mirror, clamp = run(alg, img, **base), run(alg, img, **base, edges="clamp")
+    assert mirror.shape == clamp.shape == img.shape and not np.allclose(mirror, clamp, atol=1e-3)
+    clear = run(alg, img, **base, edges="transparent")
+    assert clear.shape == (60, 80, 4)  # rgb gains alpha
+    alpha = clear[..., 3]
+    assert alpha.min() == 0 and alpha.max() == pytest.approx(1)
+    assert ((alpha > 0.01) & (alpha < 0.99)).any()  # anti-aliased borders
+    # Where the pattern lands on the image, it matches the other modes (premultiplied colour).
+    full = alpha > 0.999
+    np.testing.assert_allclose(clear[..., :3][full], mirror[full], atol=1e-4)
+    assert np.all(clear[..., :3] <= alpha[..., None] + 1e-5)
+    # Scalars become 0 outside, rgba keeps its own alpha inside.
+    scalar = run(alg, img[..., 0], **base, edges="transparent")
+    assert scalar.ndim == 2 and scalar[alpha == 0].max() == 0
+    rgba = np.concatenate([img * 0.5, np.full((60, 80, 1), 0.5, np.float32)], axis=2)
+    out = run(alg, rgba, **base, edges="transparent")
+    np.testing.assert_allclose(out[..., 3], alpha * 0.5, atol=1e-4)
+    shown = run(alg, img, **base, edges="transparent", show_source=True)
+    assert shown.shape == img.shape

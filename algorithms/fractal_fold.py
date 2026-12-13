@@ -20,6 +20,11 @@ Source (which part of the image fills the pattern):
                the image: Show source area helps)
   Source zoom  how much the image is magnified: 2 uses a patch half as wide
 
+Edges says what the pattern shows where it reaches beyond the image: "mirror"
+reflects the image (seamless), "clamp" repeats its edge pixels, "wrap" tiles it,
+and "transparent" leaves those places empty, so an rgb image becomes rgba (a
+scalar becomes 0 there), with anti-aliased borders.
+
 Show source area shows the image itself instead, dimmed except for the pixels the
 pattern uses, so it is easy to see which part of the image Source and Source zoom
 pick out.
@@ -30,7 +35,7 @@ Twist and enlarged by 1 / Level size, both about a pivot Spacing out along the
 middle of the wedge, Levels times over. The enlargement is then undone, so the
 image keeps its size and each level adds smaller mirror images, and so is one
 turn, which keeps the patch of image used from turning with Twist. The pivot is
-placed on Source; beyond the image the source is mirrored.
+placed on Source; beyond the image, Edges decides.
 
 Filtering: the folds never shrink the image; Source zoom below 1 does, and each
 pixel's footprint is tracked through the steps so that lookup averages the area it
@@ -52,7 +57,7 @@ NAME = "Fractal Fold"
 CATEGORY = "Distort"
 DESCRIPTION = "A kaleidoscope nested inside itself: Pattern sets the geometry, Source the part of the image used."
 INPUTS = {"image": ["image", "scalar"]}
-OUTPUT = "same"
+OUTPUT = ["rgb", "rgba", "scalar"]  # the input's type; rgb becomes rgba with transparent edges
 PARAMS = {
     "symmetry":    {"type": "int", "default": 6, "min": 1, "max": 16},
     "levels":      {"type": "int", "default": 4, "min": 1, "max": 8},
@@ -61,6 +66,7 @@ PARAMS = {
     "spacing":     {"type": "float", "default": 0.4, "min": 0.0, "max": 1.0, "step": 0.01},
     "source":      {"type": "point", "default": [0.5, 0.5]},
     "source_zoom": {"type": "float", "default": 1.0, "min": 0.25, "max": 4.0, "step": 0.01},
+    "edges":       {"type": "enum", "default": "mirror", "options": ["mirror", "clamp", "wrap", "transparent"]},
     "show_source": {"type": "bool", "default": False, "label": "Show source area"},
 }
 
@@ -96,7 +102,7 @@ def _reflect(t, n):
     return np.where(t > n - 1, period - t, t)
 
 
-def run(image, symmetry, levels, level_size, twist, spacing, source, source_zoom, show_source, ctx):
+def run(image, symmetry, levels, level_size, twist, spacing, source, source_zoom, edges, show_source, ctx):
     h, w = image.shape[:2]
     unit = np.float32(min(w, h) / 2)
     # Pattern space: x right, y up, in units of half the short side, around the canvas centre.
@@ -133,11 +139,21 @@ def run(image, symmetry, levels, level_size, twist, spacing, source, source_zoom
     du = np.stack([j00.ravel(), -j10.ravel()], axis=-1)  # source movement per output pixel right
     dv = np.stack([j01.ravel(), -j11.ravel()], axis=-1)  # ... and down
 
+    transparent = edges == "transparent"
+    mode = "clamp" if transparent else edges
+
     if show_source:
-        cols = np.rint(_reflect(u, w)).astype(np.int64).clip(0, w - 1)
-        rows = np.rint(_reflect(v, h)).astype(np.int64).clip(0, h - 1)
+        if edges == "mirror":
+            cu, cv = _reflect(u, w), _reflect(v, h)
+        elif edges == "wrap":
+            cu, cv = u % w, v % h
+        else:
+            cu, cv = u, v
+        cols = np.rint(cu).astype(np.int64).clip(0, w - 1)
+        rows = np.rint(cv).astype(np.int64).clip(0, h - 1)
+        inside = ((u > -0.5) & (u < w - 0.5) & (v > -0.5) & (v < h - 0.5)) if transparent else np.ones((h, w), bool)
         used = np.zeros(h * w, bool)
-        used[(rows * w + cols).ravel()] = True
+        used[(rows * w + cols)[inside]] = True
         used = used.reshape(h, w).astype(np.uint8)
         gap = int(np.ceil(1 / source_zoom))  # minified lookups leave gaps this wide
         if gap > 1:
@@ -152,6 +168,22 @@ def run(image, symmetry, levels, level_size, twist, spacing, source, source_zoom
 
     reach = max(np.hypot(*du.T).max(), np.hypot(*dv.T).max())
     if reach <= _SHARP:
-        return warp.sample(image, u, v, "mirror")
-    out = warp.Pyramid(image, "mirror").sample_aniso(u.ravel(), v.ravel(), du, dv)
-    return out.reshape(h, w, *image.shape[2:])
+        out = warp.sample(image, u, v, mode)
+    else:
+        out = warp.Pyramid(image, mode).sample_aniso(u.ravel(), v.ravel(), du, dv).reshape(h, w, *image.shape[2:])
+    if not transparent:
+        return out
+
+    # Fraction of each output pixel that lands on the image, from the distance to its
+    # edges measured in output pixels (the image spans -0.5 .. n - 0.5).
+    def side(t, n, gx, gy):
+        inside = np.minimum(t + 0.5, n - 0.5 - t) / np.maximum(np.hypot(gx, gy), 1e-12)
+        return np.clip(inside + 0.5, 0, 1)
+    cover = (side(u.ravel(), w, du[:, 0], dv[:, 0]) * side(v.ravel(), h, du[:, 1], dv[:, 1]))
+    cover = cover.reshape(h, w).astype(np.float32)
+    if image.ndim == 2:
+        return out * cover
+    out = out * cover[..., None]
+    if image.shape[2] == 3:
+        return np.concatenate([out, cover[..., None]], axis=2)  # rgb gains alpha (premultiplied)
+    return out
