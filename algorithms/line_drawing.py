@@ -18,6 +18,13 @@ Threshold a contrast: edges weaker than it get no line. Ink is
 tanh(Sharpness × (contrast beyond the threshold)), from 0 (paper) to 1 (ink): high
 Sharpness gives solid lines, low gives lines that fade with the edge's contrast.
 
+Softness shapes a line across its width, apart from how dark it is. At 0 the
+cross-section is the tanh above, so high Sharpness makes lines both dark and
+hard-sided. Towards 1 a line's darkness is set by the contrast at its centre (the
+strongest response within reach across the line, 2 × Width either side), and the
+ink falls away from there with the response itself (a smoothstep of its fraction of
+that peak): a dark core that rolls off gradually all the way to the line's sides.
+
 The output is rgba ink: Color, with coverage (alpha) 1 where there is ink and 0 on
 the paper. Composite it over an image or paper; connected to a mask (scalar) input,
 it counts as its alpha, so it works as a line mask too. Width, Smooth and Length are spatial, so
@@ -48,6 +55,7 @@ PARAMS = {
                   "label": "Smooth (px)"},
     "threshold": {"type": "float", "default": 0.03, "min": 0.0, "max": 0.5, "step": 0.005},
     "sharpness": {"type": "float", "default": 25.0, "min": 1.0, "max": 200.0, "step": 1.0},
+    "softness":  {"type": "float", "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.05},
     "color":     {"type": "color", "default": [0.0, 0.0, 0.0]},
 }
 
@@ -78,7 +86,21 @@ def _axis_direction(doubled, x, y, px, py):
     return tx * sign, ty * sign
 
 
-def run(image, width, length, smooth, threshold, sharpness, color, ctx):
+def _soft_ink(contrast, xs, ys, gx, gy, sc, threshold, sharpness):
+    """Ink with the darkness of the line's centre and a cross-section that follows the
+    response: the peak contrast within 2 × sc either side across the line sets the
+    darkness, and a smoothstep of contrast / peak the fade towards the sides."""
+    _, offsets = _gaussian_taps(sc, 2.0)
+    peak = np.array(contrast)
+    for t in offsets:
+        if t != 0:
+            np.maximum(peak, warp.sample(contrast, xs + t * gx, ys + t * gy), out=peak)
+    dark = np.tanh(np.float32(sharpness) * np.maximum(peak - np.float32(threshold), 0))
+    r = np.clip(np.divide(contrast, peak, out=np.zeros_like(peak), where=peak > 1e-6), 0, 1)
+    return (dark * r * r * (3 - 2 * r)).astype(np.float32)
+
+
+def run(image, width, length, smooth, threshold, sharpness, softness, color, ctx):
     if image.ndim == 2:
         plane, alpha = np.asarray(image, np.float32), None
     else:
@@ -122,6 +144,8 @@ def run(image, width, length, smooth, threshold, sharpness, color, ctx):
 
     contrast = -dog / np.float32(_PEAK)
     ink = np.tanh(np.float32(sharpness) * np.maximum(contrast - np.float32(threshold), 0)).astype(np.float32)
+    if softness > 0:
+        ink += np.float32(softness) * (_soft_ink(contrast, xs, ys, gx, gy, sc, threshold, sharpness) - ink)
     if alpha is not None:
         ink *= alpha
     out = np.empty((h, w, 4), np.float32)

@@ -83,6 +83,17 @@ def test_line_drawing_looks_the_same_at_proxy_and_full_resolution(algs):
     assert np.abs(fields.resize(full, 200, 200) - proxy).mean() < 0.02
 
 
+def test_line_drawing_softness_keeps_the_core_dark_and_rolls_off_the_sides(algs):
+    img = np.full((60, 120, 3), 0.6, np.float32)
+    img[:, 60:] = 0.05
+    hard = run(algs["line_drawing"], [img], width=4.0, sharpness=100)[30, :, 3]
+    soft = run(algs["line_drawing"], [img], width=4.0, sharpness=100, softness=1.0)[30, :, 3]
+    assert hard.max() > 0.99 and soft.max() > 0.99         # just as dark at the centre
+    assert ((hard > 0.05) & (hard < 0.9)).sum() <= 1          # hard-sided
+    assert ((soft > 0.05) & (soft < 0.9)).sum() >= 5          # a gradual fade
+    assert soft.sum() < hard.sum()
+
+
 def test_line_drawing_ink_is_premultiplied_colour(algs):
     img, r = disc()
     out = run(algs["line_drawing"], [img], width=1.5, color=[1.0, 0.5, 0.0])

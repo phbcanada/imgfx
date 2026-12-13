@@ -29,6 +29,7 @@
     "smooth": 16.0,
     "threshold": 0.03,
     "sharpness": 25.0,
+    "softness": 0.0,
     "color": [
      0.0,
      0.0,
