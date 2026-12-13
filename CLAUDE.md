@@ -110,7 +110,7 @@ One JSON document (`imgfx.document`, built on `Pipeline.to_json`) serves pipelin
   - *Pixel Sort*: Glitch Sort, Radial Sort, Liquid Sort (Flow Sort along Edge Flow), Wind Sort (Flow Sort along a gusty Wind Field bent by edges).
   - *3D Objects* (Wrap Solid and Wrap Revolved, most on a soft floor shadow: a flat ellipsoid's alpha, feathered, through Mask Merge): Photo Sphere, Photo Box, Tin Can (side + caps), Photo Donut (even Repeats with mirror edges, so the torus has no seams), Crystal Ball (around 180°, rolled over: the scene upside down as in a lens), Cushion (top mapping), Gift Box (two slots), and the generator-only Planet and Saturn (a washer ring split by a Gradient into the half behind the planet and the half in front).
   - *Light & Depth*: Side Light (ml: Depth → Relight, a low warm light with long shadows), Depth Shading (ml: Depth → Depth Darkening → Kuwahara), Light Rays (the highlights smeared along a fanned Wind Field and added back with Composite's add at 0.7 opacity).
-  - *Combine*: Subject into Scene (ml), Texture Swap (Detail Transfer; two slots).
+  - *Combine*: Subject into Scene (ml), Texture Swap (Detail Transfer 2; two slots).
   - *Patterns* (no files): Marble, Coral Ink, Silk (a mirrored Gradient through a Gradient Map, Advected and Smeared along a turbulent Wind Field).
   `tests/test_templates.py` checks that every built-in template is valid and evaluates.
 
