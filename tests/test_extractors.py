@@ -68,6 +68,17 @@ def test_range_mask_selects_hue_and_leaves_out_greys(algs):
     assert wrap.min() > 0.99  # hue distance wraps around 360°
 
 
+def test_range_mask_greys_can_match_any_hue(algs):
+    red, blue, grey = oklch(0.6, 0.15, 30), oklch(0.6, 0.15, 265), oklch(0.6, 0.0, 0)
+    img = np.concatenate([red, blue, grey], axis=1)
+    out = run(algs["range_mask"], [img], hue=30.0, hue_width=40.0, hue_soft=10.0, greys_any_hue=True)
+    assert out[:, :8].min() > 0.99 and out[:, 8:16].max() < 1e-3 and out[:, 16:].min() > 0.99
+    # The Saturation range still leaves them out.
+    out = run(algs["range_mask"], [img], hue=30.0, hue_width=40.0, saturation=[20.0, 100.0],
+              saturation_soft=0.0, greys_any_hue=True)
+    assert out[:, 16:].max() < 1e-3
+
+
 def test_range_mask_saturation_alpha_and_invert(algs):
     vivid = oklch(0.6, 0.2, 140)
     rgba = np.concatenate([vivid, np.ones((8, 8, 1), np.float32)], axis=2)

@@ -12,7 +12,10 @@ Lightness and Saturation are ranges (one slider with two thumbs). Each of the th
 gives 1 inside its range and fades to 0 over its Soft margin outside it; the mask is
 their product. A Hue width of 360 accepts every hue. Hue means little for nearly grey
 pixels, so with a narrower hue range they fade out of the mask as their OKLab chroma
-falls below about 0.04. As in HSV, tinted shadows can be fairly saturated (a little
+falls below about 0.04. With Greys match any hue they fade in instead, so only the
+Saturation range decides whether greys are selected: use it when the hue range should
+not cut out the blends along edges between opposite hues (orange against blue sky
+passes through grey, leaving a pale outline) or very pale areas (blocky in a JPEG). As in HSV, tinted shadows can be fairly saturated (a little
 colour noise is a real share of the little colour there), so combine a Saturation
 range with a Lightness range to leave them out. Smooth blurs the mask
 (alpha-weighted, a spatial parameter); the result is multiplied by the input's alpha.
@@ -45,6 +48,7 @@ PARAMS = {
                         "label": "Hue width (°)"},
     "hue_soft":        {"type": "float", "default": 20.0, "min": 0.0, "max": 180.0, "step": 1.0,
                         "label": "Hue soft (°)"},
+    "greys_any_hue":   {"type": "bool", "default": False, "label": "Greys match any hue"},
     "smooth":          {"type": "float", "default": 0.0, "min": 0.0, "max": 100.0, "step": 0.5, "spatial": True,
                         "label": "Smooth (px)"},
     "invert":          {"type": "bool", "default": False},
@@ -72,8 +76,8 @@ def _band(x, lo, hi, soft):
     return _smoothstep(lo - soft, lo, x) * (1 - _smoothstep(hi, hi + soft, x))
 
 
-def run(image, lightness, lightness_soft, saturation, saturation_soft, hue, hue_width, hue_soft, smooth,
-        invert, ctx):
+def run(image, lightness, lightness_soft, saturation, saturation_soft, hue, hue_width, hue_soft, greys_any_hue,
+        smooth, invert, ctx):
     rgb, alpha = unpremultiply(image)
     lab = rgb_to_oklab(np.maximum(rgb, 0))
     chroma = np.hypot(lab[..., 1], lab[..., 2])
@@ -83,8 +87,10 @@ def run(image, lightness, lightness_soft, saturation, saturation_soft, hue, hue_
     if hue_width < 360:
         h = np.degrees(np.arctan2(lab[..., 2], lab[..., 1]))
         dist = np.abs((h - hue + 180) % 360 - 180)  # 0..180 degrees from the centre hue
-        m *= 1 - _smoothstep(hue_width / 2, hue_width / 2 + hue_soft, dist)
-        m *= _smoothstep(0, _GREY_CHROMA, chroma)
+        in_hue = 1 - _smoothstep(hue_width / 2, hue_width / 2 + hue_soft, dist)
+        coloured = _smoothstep(0, _GREY_CHROMA, chroma)
+        # Greys have no hue: they fade out of the mask, or (greys_any_hue) into it.
+        m *= 1 - (1 - in_hue) * coloured if greys_any_hue else in_hue * coloured
     if smooth > 0.3:
         m = weighted_gaussian(m, alpha, smooth)
     if invert:

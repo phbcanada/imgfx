@@ -54,6 +54,7 @@
     "hue": 30.0,
     "hue_width": 360.0,
     "hue_soft": 20.0,
+    "greys_any_hue": false,
     "smooth": 4.0,
     "invert": false
    },
