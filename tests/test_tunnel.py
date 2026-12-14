@@ -64,11 +64,16 @@ def test_open_end_fades_to_the_image_mean(alg):
     np.testing.assert_allclose(fogged[29:31, 29:31], 1, atol=0.02)
 
 
-def test_end_wall_filling_the_view_shows_the_image(alg):
-    # Field of view 90° on 40 px: the end wall at 1 (Length 0.5 tube widths) spans the canvas exactly.
+def test_end_wall_shows_the_image_face_on(alg):
+    # Field of view 90° on 40 px: the walls come into view at depth 1 (the canvas
+    # corners); a square tube's wall is 2 wide, so a square image's copies are 2 long
+    # and Length 0.1 puts the end at 1.2, where it shows the image shrunk by 1.2.
+    from imgfx import warp
     img = smooth(40, 40)
-    out = run(alg, img, end="image", length=0.5, fov=90.0, shading=0.0)
-    np.testing.assert_allclose(out, img, atol=1e-4)
+    out = run(alg, img, end="image", length=0.1, fov=90.0, shading=0.0)
+    x = (np.arange(40, dtype=np.float32) + 0.5 - 20) * 1.2 + 20 - 0.5
+    expect = warp.sample(img, x[None, :].repeat(40, 0), x[:, None].repeat(40, 1))
+    np.testing.assert_allclose(out[8:32, 8:32], expect[8:32, 8:32], atol=1e-3)
 
 
 def test_transparent_end_leaves_a_hole(alg):
@@ -90,21 +95,25 @@ def test_proxy_matches_full_render(alg):
     assert np.abs(small - proxy).mean() < 0.02
 
 
-def test_once_shows_the_image_once_per_wall(alg):
-    # A vertical ramp: with Along "once" each wall runs from the bottom row (nearest
-    # the camera) to the top row (at the end wall), however long the tube.
-    ramp = np.repeat(np.linspace(0, 1, 60, dtype=np.float32)[:, None, None], 90, axis=1).repeat(3, axis=2)
-    for length in (1.0, 5.0):
-        out = run(alg, ramp, along="once", end="transparent", length=length, shading=0.0, sides=4)
-        walls = out[out[..., 3] == 1][:, 0]  # the end is a transparent hole: opaque pixels are walls
-        # A long tube's far end is a few pixels wide, so the top rows are averaged there.
-        assert walls.min() < 0.25 and walls.max() > 0.9
-    assert np.abs(run(alg, ramp, along="once", length=1.0) - run(alg, ramp, along="once", length=3.0)).mean() > 0.05
+def test_length_counts_copies_along_the_walls(alg):
+    # A vertical ramp, wrapped: along the middle row, from the canvas edge (where the
+    # side wall comes into view) to the end wall, each copy runs from 1 down to 0.
+    ramp = np.repeat(np.linspace(0, 1, 120, dtype=np.float32)[:, None, None], 180, axis=1).repeat(3, axis=2)
+    for length, copies in ((1.0, 1), (2.0, 2), (3.0, 3)):
+        out = run(alg, ramp, end="transparent", length=length, repeat="wrap", shading=0.0)
+        row = out[60, :, :]
+        wall = row[row[:, 3] == 1][:, 0]
+        wall = wall[: np.flatnonzero(row[:, 3] < 1)[0]]  # left wall, up to the end wall
+        assert wall[0] > 0.8  # the bottom of a copy at the canvas edge
+        # Where one copy meets the next the ramp jumps back up (over a pixel or two
+        # far away, where filtering spreads it).
+        d = np.diff(wall)
+        runs = np.split(d, np.flatnonzero(np.diff((d > 0.02).astype(int))) + 1)
+        assert sum(r.sum() > 0.4 for r in runs if r[0] > 0.02) == copies - 1
 
 
-def test_once_with_an_open_end_stops_the_walls_there(alg):
-    img = noise(40, 60)
-    out = run(alg, img, along="once", length=2.0)
-    assert out.shape == (40, 60, 4)
-    assert out[20, 30, 3] == 0 and out[0, 0, 3] == pytest.approx(1)
-    assert run(alg, img, along="once", end="image").shape == (40, 60, 3)
+def test_open_end_starts_with_a_whole_copy(alg):
+    ramp = np.repeat(np.linspace(0, 1, 120, dtype=np.float32)[:, None, None], 180, axis=1).repeat(3, axis=2)
+    for length in (1.0, 2.5):
+        out = run(alg, ramp, length=length, repeat="wrap", shading=0.0)
+        assert out[60, 0, 0] > 0.8

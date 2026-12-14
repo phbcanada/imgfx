@@ -23,13 +23,9 @@ Tiling:
                perimeter (seamless with a whole number of Tiles across, an even
                number with mirror repeats)
   Tiles across how many image widths span a wall (or the perimeter, for
-               "around")
-  Along        "repeat" tiles the image down the tube, keeping its proportions;
-               "once" shows it a single time on each wall, stretched from where
-               the walls enter the view to the end at Length (the walls stop
-               there: with End open, what lies beyond is transparent)
+               "around"); down the tube the image keeps its proportions
   Travel       slides the tiles along the tube, in tiles (increasing values move
-               them toward the camera, as if flying in); "repeat" only
+               them toward the camera, as if flying in)
   Repeat       how the image repeats, across and along: "mirror" (seamless) or
                "wrap"
 
@@ -38,8 +34,10 @@ End:
                it with a wall showing the image (its short side across the
                polygon, turned with Roll), "transparent" leaves a hole there, so
                an rgb image becomes rgba and anything can be composited behind
-  Length       how far away the end is, in tube widths (with End open, it
-               matters only with Along "once")
+  Length       how many copies of the image run along each wall, from where the
+               walls come into view (the edge of the canvas) to the end wall:
+               1 is one copy, 1.5 one and a half. With End open the tube has no
+               end, and a whole copy starts at the edge of the canvas
 
 Look:
   Shading      walls darken as they turn away from the camera (a light at the
@@ -77,11 +75,10 @@ PARAMS = {
     "mapping":    {"type": "enum", "default": "mirrored", "options": ["each face", "mirrored", "around"]},
     "tiles":      {"type": "float", "default": 1.0, "min": 0.25, "max": 8.0, "step": 0.05,
                    "label": "Tiles across"},
-    "along":      {"type": "enum", "default": "repeat", "options": ["repeat", "once"]},
     "travel":     {"type": "float", "default": 0.0, "min": 0.0, "max": 2.0, "step": 0.01},
     "repeat":     {"type": "enum", "default": "mirror", "options": ["mirror", "wrap"]},
     "end":        {"type": "enum", "default": "open", "options": ["open", "image", "transparent"]},
-    "length":     {"type": "float", "default": 4.0, "min": 0.1, "max": 50.0, "step": 0.1},
+    "length":     {"type": "float", "default": 3.0, "min": 0.1, "max": 50.0, "step": 0.1},
     "shading":    {"type": "float", "default": 0.3, "min": 0.0, "max": 1.0, "step": 0.01},
     "fog":        {"type": "float", "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.01},
     "fog_color":  {"type": "color", "default": [0.0, 0.0, 0.0], "label": "Fog colour"},
@@ -115,7 +112,35 @@ def _footprint(t, c, ex, ey, n):
     return out
 
 
-def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, along, travel, repeat,
+def _nearest_wall(c, o, nx, ny):
+    """Distance t along rays c (3 arrays, the tube's frame) from o to the nearest wall
+    in front, and that wall's index; t is inf for rays along the axis."""
+    t = np.full(np.shape(c[0]), np.inf)
+    idx = np.zeros(np.shape(c[0]), np.int32)
+    for k in range(len(nx)):
+        dn = c[0] * nx[k] + c[1] * ny[k]
+        tk = np.where(dn > _EPS, (1 - (o[0] * nx[k] + o[1] * ny[k])) / np.maximum(dn, _EPS), np.inf)
+        better = tk < t
+        t = np.where(better, tk, t)
+        idx[better] = k
+    return t, idx
+
+
+def _near_depth(m, f, w, h, o, nx, ny):
+    """The depth at which the walls first come into view: the nearest wall hit by a
+    ray through the canvas's border (measured on the continuous border, so the
+    same at every scale)."""
+    a = np.linspace(-0.5, 0.5, 1025)
+    xs = np.concatenate([a * w, a * w, np.full_like(a, -w / 2), np.full_like(a, w / 2)])
+    ys = np.concatenate([np.full_like(a, -h / 2), np.full_like(a, h / 2), a * h, a * h])
+    c = [m[i, 0] * xs + m[i, 1] * ys + m[i, 2] * f for i in range(3)]
+    t, _ = _nearest_wall(c, o, nx, ny)
+    z = t * c[2]
+    z = z[np.isfinite(z)]
+    return max(float(z.min()), 0.0) if z.size else 0.0
+
+
+def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, travel, repeat,
         end, length, shading, fog, fog_color, ctx):
     h, w = image.shape[:2]
     n_sides = int(sides)
@@ -141,14 +166,7 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, 
     # Walls: the plane p·n = 1, n at screen angle roll − 90° + k·360°/Sides.
     phi = np.radians(roll - 90.0 + 360.0 * np.arange(n_sides) / n_sides)
     nx, ny = np.cos(phi), -np.sin(phi)
-    t = np.full((h, w), np.inf)
-    idx = np.zeros((h, w), np.int32)
-    for k in range(n_sides):
-        dn = c[0] * nx[k] + c[1] * ny[k]
-        tk = np.where(dn > _EPS, (1 - (o[0] * nx[k] + o[1] * ny[k])) / np.maximum(dn, _EPS), np.inf)
-        better = tk < t
-        t = np.where(better, tk, t)
-        idx[better] = k
+    t, idx = _nearest_wall(c, o, nx, ny)
     t = np.minimum(t, tmax)
     wn = [nx[idx], ny[idx], np.zeros((h, w))]
 
@@ -174,15 +192,12 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, 
     start = -0.5 if repeat == "wrap" else 0.0
     su, sv = span_u / tile_w, span_v / tile_h
     u = across * su + start
-    if along == "once":
-        # One image per wall, its top at the end (z = 2·Length) and its bottom where
-        # the walls first appear on the canvas.
-        z_far = 2 * length
-        z_near = min(max(float(pz.min()), 0.0), 0.95 * z_far)
-        sv = span_v / (z_far - z_near)
-        v = (z_far - pz) * sv + start
-    else:
-        v = -(pz / tile_h + travel) * span_v + start
+    # Copies run from where the walls come into view to the end, Length of them, the
+    # image's top toward the end; an open tube starts with a whole copy.
+    z_near = _near_depth(m, f, w, h, o, nx, ny)
+    z_end = z_near + length * tile_h
+    anchor = z_end if end != "open" else z_near + tile_h
+    v = ((anchor - pz) / tile_h - travel) * span_v + start
     du = np.stack([sign * ds_x * su, -dxz * sv], axis=-1)
     dv = np.stack([sign * ds_y * su, -dyz * sv], axis=-1)
     u = np.mod(u, _period(w, repeat))
@@ -192,11 +207,11 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, 
     lit_wall = 1 - shading * (1 - np.clip(np.abs(c[0] * wn[0] + c[1] * wn[1]) / clen, 0, 1))
     fade_wall = 2.0 ** (-fog * t * clen / 2)
 
-    # End wall at z = 2·Length (Length in tube widths); cover is the fraction of each
-    # pixel it covers, from its signed distance to the polygon in output pixels.
+    # End wall at the end of the copies; cover is the fraction of each pixel it
+    # covers, from its signed distance to the polygon in output pixels.
     cover = np.zeros((h, w))
-    if end != "open" or along == "once":
-        zc = 2 * length
+    if end != "open":
+        zc = z_end
         front = c[2] > _EPS
         tc = np.where(front, zc / np.where(front, c[2], 1), 0)
         qx, qy = o[0] + tc * c[0], o[1] + tc * c[1]
@@ -254,7 +269,6 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, 
             result[sel] += vals * (weight if image.ndim == 2 else weight[:, None])
 
     result = result.reshape(h, w, *shape)
-    hole = end == "transparent" or (end == "open" and along == "once")
-    if hole and rgb:
+    if end == "transparent" and rgb:
         return np.concatenate([result, (1 - cover).astype(np.float32)[..., None]], axis=2)
     return result
