@@ -1,0 +1,55 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 3,
+ "kind": "template",
+ "name": "Tunnel",
+ "description": "The photo tiled over the walls of a six-sided tunnel, mirrored at the corners, with the photo again on the end wall (Tunnel).",
+ "category": "Warp",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": ""
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "tunnel",
+   "name": "Tunnel",
+   "values": {
+    "sides": 6,
+    "fov": 90.0,
+    "vanishing": [
+     0.5,
+     0.5
+    ],
+    "roll": 0.0,
+    "off_centre": 0.0,
+    "toward": -90.0,
+    "mapping": "mirrored",
+    "tiles": 1.0,
+    "travel": 0.0,
+    "repeat": "mirror",
+    "end": "image",
+    "length": 6.0,
+    "shading": 0.3,
+    "fog": 0.1,
+    "fog_color": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "inputs": [
+    1
+   ]
+  }
+ ]
+}
