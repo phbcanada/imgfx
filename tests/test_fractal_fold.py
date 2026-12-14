@@ -132,3 +132,13 @@ def test_edges(alg):
     np.testing.assert_allclose(out[..., 3], alpha * 0.5, atol=1e-4)
     shown = run(alg, img, **base, edges="transparent", show_source=True)
     assert shown.shape == img.shape
+
+
+def test_source_rotate_turns_the_patch_about_source(alg):
+    # The patch turned 90° counter-clockwise, on the image turned the same way, reads the same pixels.
+    img = smooth(80, 80)
+    base = dict(symmetry=5, levels=3, twist=4.0, spacing=0.4, source=[0.5, 0.5], source_zoom=1.5)
+    a = run(alg, img, **base)
+    b = run(alg, np.ascontiguousarray(np.rot90(img)), **base, source_rotate=90.0)
+    np.testing.assert_allclose(a, b, atol=1e-3)
+    assert not np.allclose(a, run(alg, img, **base, source_rotate=30.0), atol=1e-2)

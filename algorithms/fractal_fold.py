@@ -19,6 +19,8 @@ Source (which part of the image fills the pattern):
   Source       the point of the image at the heart of the pattern (⌖ Pick it on
                the image: Show source area helps)
   Source zoom  how much the image is magnified: 2 uses a patch half as wide
+  Source rotate  turns the patch about Source (counter-clockwise on the image,
+               so the image appears turned the other way in the pattern)
 
 Edges says what the pattern shows where it reaches beyond the image: "mirror"
 reflects the image (seamless), "clamp" repeats its edge pixels, "wrap" tiles it,
@@ -66,6 +68,7 @@ PARAMS = {
     "spacing":     {"type": "float", "default": 0.4, "min": 0.0, "max": 1.0, "step": 0.01},
     "source":      {"type": "point", "default": [0.5, 0.5]},
     "source_zoom": {"type": "float", "default": 1.0, "min": 0.25, "max": 4.0, "step": 0.01},
+    "source_rotate": {"type": "angle", "default": 0.0, "step": 1.0},
     "edges":       {"type": "enum", "default": "mirror", "options": ["mirror", "clamp", "wrap", "transparent"]},
     "show_source": {"type": "bool", "default": False, "label": "Show source area"},
 }
@@ -102,7 +105,7 @@ def _reflect(t, n):
     return np.where(t > n - 1, period - t, t)
 
 
-def run(image, symmetry, levels, level_size, twist, spacing, source, source_zoom, edges, show_source, ctx):
+def run(image, symmetry, levels, level_size, twist, spacing, source, source_zoom, source_rotate, edges, show_source, ctx):
     h, w = image.shape[:2]
     unit = np.float32(min(w, h) / 2)
     # Pattern space: x right, y up, in units of half the short side, around the canvas centre.
@@ -126,8 +129,8 @@ def run(image, symmetry, levels, level_size, twist, spacing, source, source_zoom
 
     # Undo the enlargement and one turn about the pivot (the patch of image used is
     # the last fold's wedge after one turn, so this keeps Twist from turning it),
-    # and put the pivot on Source.
-    b = -a
+    # turn by Source rotate, and put the pivot on Source.
+    b = np.radians(source_rotate) - a
     bc, bs = np.float32(np.cos(b)), np.float32(np.sin(b))
     x, y = x - ox, y - oy
     x, y = bc * x - bs * y, bs * x + bc * y
