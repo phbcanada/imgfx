@@ -51,7 +51,9 @@ End:
 Look:
   Shading      walls darken as they turn away from the camera (a light at the
                camera), so the facets read as 3D
-  Fog          fades into Fog colour with distance: at 1, by half every tube width
+  Fog          fades into Fog colour with distance, little at first and then
+               faster (a squared exponential, as OpenGL's EXP2 fog): at 1, half
+               way one tube width from the camera, 1/16 two widths away
 
 How it works: each wall is a plane, so every output pixel's ray hits the nearest
 wall in front of it exactly (no ray marching) and the wall's texture position is a
@@ -106,6 +108,12 @@ def _period(size, repeat):
 def _cycle(repeat):
     """Tiles per period: a mirrored period holds the image and its mirror image."""
     return 1 if repeat == "wrap" else 2
+
+
+def _fade(fog, distance):
+    """How much of a surface shows through the fog at `distance` (world units; a
+    tube width is 2): 2^−(Fog × widths)², so the fog thickens with distance."""
+    return 2.0 ** (-(fog * distance / 2) ** 2)
 
 
 def _footprint(t, c, ex, ey, n):
@@ -221,7 +229,7 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, 
 
     # Lighting along each ray: shading by the angle to the wall, fog by distance.
     lit_wall = 1 - shading * (1 - np.clip(np.abs(c[0] * wn[0] + c[1] * wn[1]) / clen, 0, 1))
-    fade_wall = 2.0 ** (-fog * t * clen / 2)
+    fade_wall = _fade(fog, t * clen)
 
     def plane(zp):
         """Where each ray crosses the plane z = zp across the tube: the distance t,
@@ -289,7 +297,7 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, 
         vals = pyramid.sample_aniso(fu.ravel()[sel], fv.ravel()[sel],
                                     fdu.reshape(-1, 2)[sel], fdv.reshape(-1, 2)[sel])
         lit = 1 - shading * (1 - np.clip(c[2] / clen, 0, 1))
-        fade = 2.0 ** (-fog * pl["t"] * clen / 2)
+        fade = _fade(fog, pl["t"] * clen)
         vals = finish(vals, lit.ravel()[sel], fade.ravel()[sel])
         return np.where(pl["ahead"].ravel()[sel].reshape(-1, *([1] * (vals.ndim - 1))), vals, fill)
 
