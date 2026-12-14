@@ -88,3 +88,23 @@ def test_proxy_matches_full_render(alg):
     proxy = run(alg, cv2.resize(img, (120, 80), interpolation=cv2.INTER_AREA), at=0.5, **values)
     small = cv2.resize(full, (120, 80), interpolation=cv2.INTER_AREA)
     assert np.abs(small - proxy).mean() < 0.02
+
+
+def test_once_shows_the_image_once_per_wall(alg):
+    # A vertical ramp: with Along "once" each wall runs from the bottom row (nearest
+    # the camera) to the top row (at the end wall), however long the tube.
+    ramp = np.repeat(np.linspace(0, 1, 60, dtype=np.float32)[:, None, None], 90, axis=1).repeat(3, axis=2)
+    for length in (1.0, 5.0):
+        out = run(alg, ramp, along="once", end="transparent", length=length, shading=0.0, sides=4)
+        walls = out[out[..., 3] == 1][:, 0]  # the end is a transparent hole: opaque pixels are walls
+        # A long tube's far end is a few pixels wide, so the top rows are averaged there.
+        assert walls.min() < 0.25 and walls.max() > 0.9
+    assert np.abs(run(alg, ramp, along="once", length=1.0) - run(alg, ramp, along="once", length=3.0)).mean() > 0.05
+
+
+def test_once_with_an_open_end_stops_the_walls_there(alg):
+    img = noise(40, 60)
+    out = run(alg, img, along="once", length=2.0)
+    assert out.shape == (40, 60, 4)
+    assert out[20, 30, 3] == 0 and out[0, 0, 3] == pytest.approx(1)
+    assert run(alg, img, along="once", end="image").shape == (40, 60, 3)

@@ -35,6 +35,7 @@
     "toward": -90.0,
     "mapping": "mirrored",
     "tiles": 1.0,
+    "along": "repeat",
     "travel": 0.0,
     "repeat": "mirror",
     "end": "image",

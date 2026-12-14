@@ -23,9 +23,13 @@ Tiling:
                perimeter (seamless with a whole number of Tiles across, an even
                number with mirror repeats)
   Tiles across how many image widths span a wall (or the perimeter, for
-               "around"); the image keeps its proportions down the tube
+               "around")
+  Along        "repeat" tiles the image down the tube, keeping its proportions;
+               "once" shows it a single time on each wall, stretched from where
+               the walls enter the view to the end at Length (the walls stop
+               there: with End open, what lies beyond is transparent)
   Travel       slides the tiles along the tube, in tiles (increasing values move
-               them toward the camera, as if flying in)
+               them toward the camera, as if flying in); "repeat" only
   Repeat       how the image repeats, across and along: "mirror" (seamless) or
                "wrap"
 
@@ -34,7 +38,8 @@ End:
                it with a wall showing the image (its short side across the
                polygon, turned with Roll), "transparent" leaves a hole there, so
                an rgb image becomes rgba and anything can be composited behind
-  Length       how far away the end is, in tube widths
+  Length       how far away the end is, in tube widths (with End open, it
+               matters only with Along "once")
 
 Look:
   Shading      walls darken as they turn away from the camera (a light at the
@@ -72,6 +77,7 @@ PARAMS = {
     "mapping":    {"type": "enum", "default": "mirrored", "options": ["each face", "mirrored", "around"]},
     "tiles":      {"type": "float", "default": 1.0, "min": 0.25, "max": 8.0, "step": 0.05,
                    "label": "Tiles across"},
+    "along":      {"type": "enum", "default": "repeat", "options": ["repeat", "once"]},
     "travel":     {"type": "float", "default": 0.0, "min": 0.0, "max": 2.0, "step": 0.01},
     "repeat":     {"type": "enum", "default": "mirror", "options": ["mirror", "wrap"]},
     "end":        {"type": "enum", "default": "open", "options": ["open", "image", "transparent"]},
@@ -109,7 +115,7 @@ def _footprint(t, c, ex, ey, n):
     return out
 
 
-def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, travel, repeat,
+def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, along, travel, repeat,
         end, length, shading, fog, fog_color, ctx):
     h, w = image.shape[:2]
     n_sides = int(sides)
@@ -168,7 +174,15 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, 
     start = -0.5 if repeat == "wrap" else 0.0
     su, sv = span_u / tile_w, span_v / tile_h
     u = across * su + start
-    v = -(pz / tile_h + travel) * span_v + start
+    if along == "once":
+        # One image per wall, its top at the end (z = 2·Length) and its bottom where
+        # the walls first appear on the canvas.
+        z_far = 2 * length
+        z_near = min(max(float(pz.min()), 0.0), 0.95 * z_far)
+        sv = span_v / (z_far - z_near)
+        v = (z_far - pz) * sv + start
+    else:
+        v = -(pz / tile_h + travel) * span_v + start
     du = np.stack([sign * ds_x * su, -dxz * sv], axis=-1)
     dv = np.stack([sign * ds_y * su, -dyz * sv], axis=-1)
     u = np.mod(u, _period(w, repeat))
@@ -181,7 +195,7 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, 
     # End wall at z = 2·Length (Length in tube widths); cover is the fraction of each
     # pixel it covers, from its signed distance to the polygon in output pixels.
     cover = np.zeros((h, w))
-    if end != "open":
+    if end != "open" or along == "once":
         zc = 2 * length
         front = c[2] > _EPS
         tc = np.where(front, zc / np.where(front, c[2], 1), 0)
@@ -240,6 +254,7 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, 
             result[sel] += vals * (weight if image.ndim == 2 else weight[:, None])
 
     result = result.reshape(h, w, *shape)
-    if end == "transparent" and rgb:
+    hole = end == "transparent" or (end == "open" and along == "once")
+    if hole and rgb:
         return np.concatenate([result, (1 - cover).astype(np.float32)[..., None]], axis=2)
     return result
