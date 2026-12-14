@@ -35,10 +35,11 @@
     "toward": -90.0,
     "mapping": "mirrored",
     "tiles": 1.0,
+    "repeats": 5.0,
     "travel": 0.0,
     "repeat": "mirror",
     "end": "image",
-    "length": 3.0,
+    "length": 2.0,
     "shading": 0.3,
     "fog": 0.1,
     "fog_color": [

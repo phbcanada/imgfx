@@ -23,7 +23,10 @@ Tiling:
                perimeter (seamless with a whole number of Tiles across, an even
                number with mirror repeats)
   Tiles across how many image widths span a wall (or the perimeter, for
-               "around"); down the tube the image keeps its proportions
+               "around")
+  Repeats      how many copies of the image run along each wall within Length
+               (1.5 is one and a half); each copy is Length / Repeats long, so
+               the image is stretched or squashed down the tube to fit
   Travel       slides the tiles along the tube, in tiles (increasing values move
                them toward the camera, as if flying in)
   Repeat       how the image repeats, across and along: "mirror" (seamless) or
@@ -34,10 +37,10 @@ End:
                it with a wall showing the image (its short side across the
                polygon, turned with Roll), "transparent" leaves a hole there, so
                an rgb image becomes rgba and anything can be composited behind
-  Length       how many copies of the image run along each wall, from where the
-               walls come into view (the edge of the canvas) to the end wall:
-               1 is one copy, 1.5 one and a half. With End open the tube has no
-               end, and a whole copy starts at the edge of the canvas
+  Length       how deep the tunnel is, in tube widths, from where the walls come
+               into view (the edge of the canvas) to the end wall. With End open
+               the tube carries on past it, the copies keeping the same spacing,
+               and a whole copy starts at the edge of the canvas
 
 Look:
   Shading      walls darken as they turn away from the camera (a light at the
@@ -75,6 +78,7 @@ PARAMS = {
     "mapping":    {"type": "enum", "default": "mirrored", "options": ["each face", "mirrored", "around"]},
     "tiles":      {"type": "float", "default": 1.0, "min": 0.25, "max": 8.0, "step": 0.05,
                    "label": "Tiles across"},
+    "repeats":    {"type": "float", "default": 4.0, "min": 0.25, "max": 50.0, "step": 0.05},
     "travel":     {"type": "float", "default": 0.0, "min": 0.0, "max": 2.0, "step": 0.01},
     "repeat":     {"type": "enum", "default": "mirror", "options": ["mirror", "wrap"]},
     "end":        {"type": "enum", "default": "open", "options": ["open", "image", "transparent"]},
@@ -140,7 +144,7 @@ def _near_depth(m, f, w, h, o, nx, ny):
     return max(float(z.min()), 0.0) if z.size else 0.0
 
 
-def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, travel, repeat,
+def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, repeats, travel, repeat,
         end, length, shading, fog, fog_color, ctx):
     h, w = image.shape[:2]
     n_sides = int(sides)
@@ -185,17 +189,18 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, 
         tile_w = 2 * half / tiles
         sign = np.where((idx % 2 == 1) & (mapping == "mirrored"), -1.0, 1.0)
         across = sign * s + half
-    tile_h = tile_w * h / w
+    # Copies run from where the walls come into view to the end, Repeats of them in
+    # Length tube widths, the image's top toward the end; an open tube starts with a
+    # whole copy.
+    z_near = _near_depth(m, f, w, h, o, nx, ny)
+    z_end = z_near + 2 * length
+    tile_h = 2 * length / repeats
     # One tile spans half the edge mode's period (exactly, so whole tiles meet without
     # seams): pixel centres 0 … w − 1 with mirror, edges −0.5 … w − 0.5 with wrap.
     span_u, span_v = _period(w, repeat) / _cycle(repeat), _period(h, repeat) / _cycle(repeat)
     start = -0.5 if repeat == "wrap" else 0.0
     su, sv = span_u / tile_w, span_v / tile_h
     u = across * su + start
-    # Copies run from where the walls come into view to the end, Length of them, the
-    # image's top toward the end; an open tube starts with a whole copy.
-    z_near = _near_depth(m, f, w, h, o, nx, ny)
-    z_end = z_near + length * tile_h
     anchor = z_end if end != "open" else z_near + tile_h
     v = ((anchor - pz) / tile_h - travel) * span_v + start
     du = np.stack([sign * ds_x * su, -dxz * sv], axis=-1)

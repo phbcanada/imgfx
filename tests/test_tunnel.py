@@ -66,8 +66,8 @@ def test_open_end_fades_to_the_image_mean(alg):
 
 def test_end_wall_shows_the_image_face_on(alg):
     # Field of view 90° on 40 px: the walls come into view at depth 1 (the canvas
-    # corners); a square tube's wall is 2 wide, so a square image's copies are 2 long
-    # and Length 0.1 puts the end at 1.2, where it shows the image shrunk by 1.2.
+    # corners) and Length 0.1 tube widths (0.2) puts the end at 1.2, where it shows the
+    # image shrunk by 1.2.
     from imgfx import warp
     img = smooth(40, 40)
     out = run(alg, img, end="image", length=0.1, fov=90.0, shading=0.0)
@@ -95,16 +95,16 @@ def test_proxy_matches_full_render(alg):
     assert np.abs(small - proxy).mean() < 0.02
 
 
-def test_length_counts_copies_along_the_walls(alg):
+def test_repeats_counts_copies_whatever_the_length(alg):
     # A vertical ramp, wrapped: along the middle row, from the canvas edge (where the
     # side wall comes into view) to the end wall, each copy runs from 1 down to 0.
     ramp = np.repeat(np.linspace(0, 1, 120, dtype=np.float32)[:, None, None], 180, axis=1).repeat(3, axis=2)
-    for length, copies in ((1.0, 1), (2.0, 2), (3.0, 3)):
-        out = run(alg, ramp, end="transparent", length=length, repeat="wrap", shading=0.0)
+    for length, copies in ((1.0, 1), (1.0, 2), (3.0, 2), (1.0, 3)):
+        out = run(alg, ramp, end="transparent", length=length, repeats=float(copies), repeat="wrap", shading=0.0)
         row = out[60, :, :]
         wall = row[row[:, 3] == 1][:, 0]
         wall = wall[: np.flatnonzero(row[:, 3] < 1)[0]]  # left wall, up to the end wall
-        assert wall[0] > 0.8  # the bottom of a copy at the canvas edge
+        assert wall[2] > 0.8  # the bottom of a copy at the canvas edge (wrap blends the very edge with the top)
         # Where one copy meets the next the ramp jumps back up (over a pixel or two
         # far away, where filtering spreads it).
         d = np.diff(wall)
@@ -114,6 +114,6 @@ def test_length_counts_copies_along_the_walls(alg):
 
 def test_open_end_starts_with_a_whole_copy(alg):
     ramp = np.repeat(np.linspace(0, 1, 120, dtype=np.float32)[:, None, None], 180, axis=1).repeat(3, axis=2)
-    for length in (1.0, 2.5):
-        out = run(alg, ramp, length=length, repeat="wrap", shading=0.0)
-        assert out[60, 0, 0] > 0.8
+    for repeats in (1.0, 2.5):
+        out = run(alg, ramp, repeats=repeats, repeat="wrap", shading=0.0)
+        assert out[60, 2, 0] > 0.8
