@@ -85,7 +85,7 @@ PARAMS = {
     "tiles":      {"type": "float", "default": 1.0, "min": 0.25, "max": 8.0, "step": 0.05,
                    "label": "Tiles across"},
     "repeats":    {"type": "float", "default": 4.0, "min": 0.25, "max": 50.0, "step": 0.05},
-    "travel":     {"type": "float", "default": 0.0, "min": -10.0, "max": 10.0, "step": 0.01},
+    "travel":     {"type": "float", "default": 0.0, "min": -1.0, "max": 1.0, "step": 0.01},
     "repeat":     {"type": "enum", "default": "mirror", "options": ["mirror", "wrap"]},
     "end":        {"type": "enum", "default": "open", "options": ["open", "image", "transparent"]},
     "length":     {"type": "float", "default": 3.0, "min": 0.1, "max": 50.0, "step": 0.1},
