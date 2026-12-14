@@ -3,7 +3,7 @@
  "version": 3,
  "kind": "template",
  "name": "Tunnel",
- "description": "The photo tiled over the walls of a six-sided tunnel, mirrored at the corners, with the photo again on the end wall (Tunnel).",
+ "description": "The photo along the walls of a six-sided tunnel, standing upright on each wall, with the photo again on the end wall (Tunnel).",
  "category": "Warp",
  "canvas": [
   2000,
@@ -33,7 +33,8 @@
     "roll": 0.0,
     "off_centre": 0.0,
     "toward": -90.0,
-    "mapping": "mirrored",
+    "orientation": "down the tunnel",
+    "mapping": "each face",
     "tiles": 1.0,
     "repeats": 5.0,
     "travel": 0.0,

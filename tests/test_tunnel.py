@@ -43,7 +43,10 @@ def test_square_tube_is_symmetric(alg):
     img = noise(40, 40)
     y, x = np.mgrid[0:40, 0:40]
     off_corners = (x != y) & (x != 39 - y)  # rays on the diagonals hit two walls at once
-    for values in ({"mapping": "each face"}, {"mapping": "around", "tiles": 4.0, "repeat": "wrap"}):
+    # Turned the same way round the tube (with the width down the tunnel, "each face"
+    # stands the walls upright instead).
+    for values in ({"mapping": "each face", "orientation": "across"},
+                   {"mapping": "around", "tiles": 4.0, "repeat": "wrap"}):
         out = run(alg, img, sides=4, shading=0.5, **values)
         np.testing.assert_allclose(np.rot90(out)[off_corners], out[off_corners], atol=1e-4)
 
@@ -99,7 +102,8 @@ def test_repeats_counts_copies_whatever_the_length(alg):
     # side wall comes into view) to the end wall, each copy runs from 1 down to 0.
     ramp = np.repeat(np.linspace(0, 1, 120, dtype=np.float32)[:, None, None], 180, axis=1).repeat(3, axis=2)
     for length, copies in ((1.0, 1), (1.0, 2), (3.0, 2), (1.0, 3)):
-        out = run(alg, ramp, end="transparent", length=length, repeats=float(copies), repeat="wrap", shading=0.0)
+        out = run(alg, ramp, end="transparent", length=length, repeats=float(copies), repeat="wrap", shading=0.0,
+                  orientation="across")
         row = out[60, :, :]
         wall = row[row[:, 3] == 1][:, 0]
         wall = wall[: np.flatnonzero(row[:, 3] < 1)[0]]  # left wall, up to the end wall
@@ -114,7 +118,7 @@ def test_repeats_counts_copies_whatever_the_length(alg):
 def test_open_end_starts_with_a_whole_copy(alg):
     ramp = np.repeat(np.linspace(0, 1, 120, dtype=np.float32)[:, None, None], 180, axis=1).repeat(3, axis=2)
     for repeats in (1.0, 2.5):
-        out = run(alg, ramp, repeats=repeats, repeat="wrap", shading=0.0)
+        out = run(alg, ramp, repeats=repeats, repeat="wrap", shading=0.0, orientation="across")
         assert out[60, 2, 0] > 0.8
 
 
@@ -138,3 +142,19 @@ def test_positive_travel_flies_toward_the_end(alg):
     near = run(alg, img, end="transparent", length=2.0, travel=0.0)
     far = run(alg, img, end="transparent", length=2.0, travel=1.0)
     assert (far[..., 3] < 1).sum() > 1.3 * (near[..., 3] < 1).sum()  # the end wall looms larger
+
+
+@pytest.mark.parametrize("repeat", ["mirror", "wrap"])
+def test_width_down_the_tunnel_reads_upright_on_both_side_walls(alg, repeat):
+    # Red ramps along the image's width, green down its height. Each side wall shows
+    # its copy upright (green grows downward) and unmirrored: the left edge of the
+    # image toward the end on the right wall, toward the camera on the left wall.
+    h, w = 120, 180
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+    img = np.stack([x / (w - 1), y / (h - 1), np.zeros_like(x)], axis=-1)
+    out = run(alg, img, end="transparent", length=1.0, repeats=1.0, repeat=repeat, shading=0.0)
+    row = out[h // 2, :, 0]
+    assert np.all(np.diff(row[3:40]) > 0)  # left wall: x grows away from the camera
+    assert np.all(np.diff(row[-40:-3]) > 0)  # right wall: x grows toward the camera
+    for col in (3, w - 4):
+        assert np.all(np.diff(out[h // 2 - 20:h // 2 + 20, col, 1]) > 0)  # upright

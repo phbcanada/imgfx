@@ -2,7 +2,7 @@
 
 The camera stands in a long straight tube whose cross-section is a regular polygon
 of Sides walls, looking along it, so the walls recede to a vanishing point. Each
-wall is tiled with the image; the image's top points away down the tube.
+wall is tiled with the image, its width running down the tube (or across).
 
 Geometry:
   Sides            how many walls the tube has (4: floor, walls and ceiling)
@@ -17,13 +17,19 @@ Geometry:
                    −90° is down, toward the floor)
 
 Tiling:
-  Mapping      "each face" repeats the image on every wall, "mirrored" flips every
-               other wall so the image meets itself at the corners (seamless when
-               Sides is even), "around" wraps the image once round the whole
+  Mapping      "each face" repeats the image on every wall (with its width down
+               the tunnel, standing upright on the walls, its top toward the
+               ceiling), "mirrored" flips every other wall so the image meets
+               itself at the corners (seamless when Sides is even, but some walls
+               are upside down), "around" wraps the image once round the whole
                perimeter (seamless with a whole number of Tiles across, an even
                number with mirror repeats)
-  Tiles across how many image widths span a wall (or the perimeter, for
-               "around")
+  Image width  "down the tunnel" (the default) lays the image's width along the
+               tube: on the side walls it stands upright, its left edge toward
+               the end; "across" lays it round the tube, its top toward the end
+  Tiles across how many copies of the image span a wall (or the perimeter, for
+               "around"): its height with the width down the tunnel, its width
+               when across
   Repeats      how many copies of the image run along each wall within Length
                (1.5 is one and a half); each copy is Length / Repeats long, so
                the image is stretched or squashed down the tube to fit
@@ -83,7 +89,9 @@ PARAMS = {
     "off_centre": {"type": "float", "default": 0.0, "min": 0.0, "max": 0.9, "step": 0.01,
                    "label": "Off centre"},
     "toward":     {"type": "angle", "default": -90.0, "step": 1.0},
-    "mapping":    {"type": "enum", "default": "mirrored", "options": ["each face", "mirrored", "around"]},
+    "orientation": {"type": "enum", "default": "down the tunnel", "options": ["down the tunnel", "across"],
+                    "label": "Image width"},
+    "mapping":    {"type": "enum", "default": "each face", "options": ["each face", "mirrored", "around"]},
     "tiles":      {"type": "float", "default": 1.0, "min": 0.25, "max": 8.0, "step": 0.05,
                    "label": "Tiles across"},
     "repeats":    {"type": "float", "default": 4.0, "min": 0.25, "max": 50.0, "step": 0.05},
@@ -158,7 +166,7 @@ def _near_depth(m, f, w, h, o, nx, ny):
     return max(float(z.min()), 0.0) if z.size else 0.0
 
 
-def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, repeats, travel, repeat,
+def run(image, sides, fov, vanishing, roll, off_centre, toward, orientation, mapping, tiles, repeats, travel, repeat,
         end, length, shading, fog, fog_color, ctx):
     h, w = image.shape[:2]
     n_sides = int(sides)
@@ -206,6 +214,7 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, 
     (dxx, dxy, dxz), (dyx, dyy, dyz) = _footprint(t, c, ex, ey, wn)
     s = px * tx + py * ty
     ds_x, ds_y = dxx * tx + dxy * ty, dyx * tx + dyy * ty
+    turn = 1.0
     if mapping == "around":
         tile_w = n_sides * 2 * half / tiles
         across = idx * 2 * half + s + half
@@ -213,17 +222,41 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, 
     else:
         tile_w = 2 * half / tiles
         sign = np.where((idx % 2 == 1) & (mapping == "mirrored"), -1.0, 1.0)
+        if mapping == "each face" and orientation == "down the tunnel":
+            # Stand each wall's copy upright: the image's top toward the ceiling (away
+            # from the floor, which turns with Roll). Floor and ceiling keep the turn.
+            r = np.radians(roll)
+            down = np.sin(r) * ny + np.cos(r) * -nx  # each wall's direction T · the floor's normal
+            upright = np.where(np.abs(down) > 1e-6, -np.sign(down), 1.0)  # the image's y runs along −sign · T
+            sign = upright[idx]
+            turn = sign  # a copy turned upright is turned half round, not mirrored: its x reverses too
         across = sign * s + half
+    # Position in tiles: a across the walls, b down the tube from the end (b grows
+    # toward the camera), with their changes per output pixel right and down.
+    anchor = z_end if end != "open" else z_near + tile_h
+    a, da_x, da_y = across / tile_w, sign * ds_x / tile_w, sign * ds_y / tile_w
+    b, db_x, db_y = (anchor - pz) / tile_h, -dxz / tile_h, -dyz / tile_h
+    if orientation == "across":
+        # The image's x round the tube, its top (y = 0) at the end.
+        ix, ix_x, ix_y, iy, iy_x, iy_y = a, da_x, da_y, b, db_x, db_y
+    else:
+        # The image's x down the tube, its left edge at the end; y runs against the
+        # walls' counter-clockwise direction, so a side wall shows it upright.
+        if repeat == "mirror":
+            # Under mirror repeats a coordinate's negative reads the same, so reverse
+            # a copy by moving one tile on, onto the mirrored copy.
+            ix, ix_x, ix_y = np.where(turn < 0, b + 1, b), db_x, db_y
+        else:
+            ix, ix_x, ix_y = turn * b, turn * db_x, turn * db_y
+        iy, iy_x, iy_y = tiles - a, -da_x, -da_y
     # One tile spans half the edge mode's period (exactly, so whole tiles meet without
     # seams): pixel centres 0 … w − 1 with mirror, edges −0.5 … w − 0.5 with wrap.
     span_u, span_v = _period(w, repeat) / _cycle(repeat), _period(h, repeat) / _cycle(repeat)
     start = -0.5 if repeat == "wrap" else 0.0
-    su, sv = span_u / tile_w, span_v / tile_h
-    u = across * su + start
-    anchor = z_end if end != "open" else z_near + tile_h
-    v = (anchor - pz) / tile_h * span_v + start
-    du = np.stack([sign * ds_x * su, -dxz * sv], axis=-1)
-    dv = np.stack([sign * ds_y * su, -dyz * sv], axis=-1)
+    u = ix * span_u + start
+    v = iy * span_v + start
+    du = np.stack([ix_x * span_u, iy_x * span_v], axis=-1)
+    dv = np.stack([ix_y * span_u, iy_y * span_v], axis=-1)
     u = np.mod(u, _period(w, repeat))
     v = np.mod(v, _period(h, repeat))
 
