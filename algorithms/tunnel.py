@@ -27,8 +27,10 @@ Tiling:
   Repeats      how many copies of the image run along each wall within Length
                (1.5 is one and a half); each copy is Length / Repeats long, so
                the image is stretched or squashed down the tube to fit
-  Travel       slides the tiles along the tube, in tiles (increasing values move
-               them toward the camera, as if flying in)
+  Travel       moves the camera along the tube, in copies: positive values fly in
+               (the end wall comes closer; the camera stops just short of it),
+               negative values back out of the tube's mouth, so the tunnel is
+               seen from outside, set in its surroundings (see End)
   Repeat       how the image repeats, across and along: "mirror" (seamless) or
                "wrap"
 
@@ -38,9 +40,13 @@ End:
                polygon, turned with Roll), "transparent" leaves a hole there, so
                an rgb image becomes rgba and anything can be composited behind
   Length       how deep the tunnel is, in tube widths, from where the walls come
-               into view (the edge of the canvas) to the end wall. With End open
-               the tube carries on past it, the copies keeping the same spacing,
-               and a whole copy starts at the edge of the canvas
+               into view at Travel 0 (the edge of the canvas: the tube's mouth) to
+               the end wall. With End open the tube carries on past it, the copies
+               keeping the same spacing, and a whole copy starts at the mouth
+
+  With a negative Travel, the surroundings of the mouth follow End for now: the
+  image on the plane of the mouth (as on the end wall, repeated beyond) for
+  "image", nothing for "transparent", and the Fog colour for "open".
 
 Look:
   Shading      walls darken as they turn away from the camera (a light at the
@@ -51,8 +57,8 @@ How it works: each wall is a plane, so every output pixel's ray hits the nearest
 wall in front of it exactly (no ray marching) and the wall's texture position is a
 projective function of the pixel, as for Transform's tilted card. Its derivatives
 give the footprint for `warp.Pyramid.sample_aniso`, so the receding walls don't
-shimmer. The rim of the end wall is anti-aliased from its distance in output
-pixels; the corners between walls are not, which shows only with "each face".
+shimmer. The rims of the end wall and the mouth are anti-aliased from their
+distance in output pixels; the corners between walls are not, which shows only with "each face".
 
 Resolution: everything is relative or an angle, so proxy and full render match.
 """
@@ -79,7 +85,7 @@ PARAMS = {
     "tiles":      {"type": "float", "default": 1.0, "min": 0.25, "max": 8.0, "step": 0.05,
                    "label": "Tiles across"},
     "repeats":    {"type": "float", "default": 4.0, "min": 0.25, "max": 50.0, "step": 0.05},
-    "travel":     {"type": "float", "default": 0.0, "min": 0.0, "max": 2.0, "step": 0.01},
+    "travel":     {"type": "float", "default": 0.0, "min": -10.0, "max": 10.0, "step": 0.01},
     "repeat":     {"type": "enum", "default": "mirror", "options": ["mirror", "wrap"]},
     "end":        {"type": "enum", "default": "open", "options": ["open", "image", "transparent"]},
     "length":     {"type": "float", "default": 3.0, "min": 0.1, "max": 50.0, "step": 0.1},
@@ -170,6 +176,17 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, 
     # Walls: the plane p·n = 1, n at screen angle roll − 90° + k·360°/Sides.
     phi = np.radians(roll - 90.0 + 360.0 * np.arange(n_sides) / n_sides)
     nx, ny = np.cos(phi), -np.sin(phi)
+    # Copies run from where the walls come into view (the mouth, seen from the camera
+    # before it travels) to the end, Repeats of them in Length tube widths, the
+    # image's top toward the end; an open tube starts with a whole copy.
+    z_near = _near_depth(m, f, w, h, o, nx, ny)
+    z_end = z_near + 2 * length
+    tile_h = 2 * length / repeats
+    # Travel moves the camera along the tube (in copies); it stops short of the end.
+    cam_z = travel * tile_h
+    if end != "open":
+        cam_z = min(cam_z, z_end - 0.01)
+
     t, idx = _nearest_wall(c, o, nx, ny)
     t = np.minimum(t, tmax)
     wn = [nx[idx], ny[idx], np.zeros((h, w))]
@@ -177,7 +194,7 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, 
     # Texture position on the walls: s across the wall (from −half to half), z along.
     half = np.tan(np.pi / n_sides)
     tx, ty = wn[1], -wn[0]  # along the wall, counter-clockwise on screen
-    px, py, pz = o[0] + t * c[0], o[1] + t * c[1], t * c[2]
+    px, py, pz = o[0] + t * c[0], o[1] + t * c[1], cam_z + t * c[2]
     (dxx, dxy, dxz), (dyx, dyy, dyz) = _footprint(t, c, ex, ey, wn)
     s = px * tx + py * ty
     ds_x, ds_y = dxx * tx + dxy * ty, dyx * tx + dyy * ty
@@ -189,12 +206,6 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, 
         tile_w = 2 * half / tiles
         sign = np.where((idx % 2 == 1) & (mapping == "mirrored"), -1.0, 1.0)
         across = sign * s + half
-    # Copies run from where the walls come into view to the end, Repeats of them in
-    # Length tube widths, the image's top toward the end; an open tube starts with a
-    # whole copy.
-    z_near = _near_depth(m, f, w, h, o, nx, ny)
-    z_end = z_near + 2 * length
-    tile_h = 2 * length / repeats
     # One tile spans half the edge mode's period (exactly, so whole tiles meet without
     # seams): pixel centres 0 … w − 1 with mirror, edges −0.5 … w − 0.5 with wrap.
     span_u, span_v = _period(w, repeat) / _cycle(repeat), _period(h, repeat) / _cycle(repeat)
@@ -202,7 +213,7 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, 
     su, sv = span_u / tile_w, span_v / tile_h
     u = across * su + start
     anchor = z_end if end != "open" else z_near + tile_h
-    v = ((anchor - pz) / tile_h - travel) * span_v + start
+    v = (anchor - pz) / tile_h * span_v + start
     du = np.stack([sign * ds_x * su, -dxz * sv], axis=-1)
     dv = np.stack([sign * ds_y * su, -dyz * sv], axis=-1)
     u = np.mod(u, _period(w, repeat))
@@ -212,22 +223,35 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, 
     lit_wall = 1 - shading * (1 - np.clip(np.abs(c[0] * wn[0] + c[1] * wn[1]) / clen, 0, 1))
     fade_wall = 2.0 ** (-fog * t * clen / 2)
 
+    def plane(zp):
+        """Where each ray crosses the plane z = zp across the tube: the distance t,
+        the point q, its signed distance sd to the polygon (positive inside), sd's
+        change per output pixel g, and q's change per pixel right and down."""
+        ahead = c[2] > _EPS
+        tp = np.where(ahead, (zp - cam_z) / np.where(ahead, c[2], 1), 0)
+        qx, qy = o[0] + tp * c[0], o[1] + tp * c[1]
+        reach = np.stack([qx * nx[k] + qy * ny[k] for k in range(n_sides)])
+        kmax = np.argmax(reach, axis=0)
+        sd = 1 - np.take_along_axis(reach, kmax[None], 0)[0]
+        axis_n = [np.zeros((h, w)), np.zeros((h, w)), np.ones((h, w))]
+        (qxx, qxy, _), (qyx, qyy, _) = _footprint(tp, c, ex, ey, axis_n)
+        g = np.hypot(qxx * nx[kmax] + qxy * ny[kmax], qyx * nx[kmax] + qyy * ny[kmax])
+        return {"t": tp, "q": (qx, qy), "dq": (qxx, qxy, qyx, qyy), "ahead": ahead,
+                "sd": sd, "g": np.maximum(g, _EPS)}
+
     # End wall at the end of the copies; cover is the fraction of each pixel it
     # covers, from its signed distance to the polygon in output pixels.
     cover = np.zeros((h, w))
     if end != "open":
-        zc = z_end
-        front = c[2] > _EPS
-        tc = np.where(front, zc / np.where(front, c[2], 1), 0)
-        qx, qy = o[0] + tc * c[0], o[1] + tc * c[1]
-        reach = np.stack([qx * nx[k] + qy * ny[k] for k in range(n_sides)])
-        kmax = np.argmax(reach, axis=0)
-        sd = 1 - np.take_along_axis(reach, kmax[None], 0)[0]
-        cap_n = [np.zeros((h, w)), np.zeros((h, w)), np.ones((h, w))]
-        (cxx, cxy, _), (cyx, cyy, _) = _footprint(tc, c, ex, ey, cap_n)
-        gx = -(cxx * nx[kmax] + cxy * ny[kmax])
-        gy = -(cyx * nx[kmax] + cyy * ny[kmax])
-        cover = np.where(front, np.clip(sd / np.maximum(np.hypot(gx, gy), _EPS) + 0.5, 0, 1), 0)
+        cap = plane(z_end)
+        cover = np.where(cap["ahead"], np.clip(cap["sd"] / cap["g"] + 0.5, 0, 1), 0)
+    # Outside: once the camera has backed out of the mouth, rays that miss it see the
+    # plane of the mouth around it, drawn as End says.
+    if cam_z < 0:
+        mouth = plane(z_near)
+        outside = np.where(mouth["ahead"], np.clip(0.5 - mouth["sd"] / mouth["g"], 0, 1), 1)
+    else:
+        outside = (pz < z_near - 1e-6).astype(np.float64)  # only rays looking back out of the tube
 
     pyramid = warp.Pyramid(image, repeat)
     shape = image.shape[2:]
@@ -246,34 +270,51 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, mapping, tiles, 
         out[:, :3] = vals[:, :3] * (lit * fade)[:, None] + fog_value[:3] * alpha * (1 - fade)[:, None]
         return out
 
+    def weighted(vals, weight):
+        weight = weight.astype(np.float32)
+        return vals * (weight if vals.ndim == 1 else weight[:, None])
+
+    def face_on(pl, sel):
+        """The image on a plane across the tube (its short side across the polygon's
+        inscribed circle, turned with Roll, repeated beyond), shaded and fogged."""
+        r = np.radians(roll)
+        er, ed = (np.cos(r), -np.sin(r)), (np.sin(r), np.cos(r))
+        k = min(w, h) / 2
+        qx, qy = pl["q"]
+        qxx, qxy, qyx, qyy = pl["dq"]
+        fu = w / 2 + k * (qx * er[0] + qy * er[1]) - 0.5
+        fv = h / 2 + k * (qx * ed[0] + qy * ed[1]) - 0.5
+        fdu = np.stack([k * (qxx * er[0] + qxy * er[1]), k * (qxx * ed[0] + qxy * ed[1])], axis=-1)
+        fdv = np.stack([k * (qyx * er[0] + qyy * er[1]), k * (qyx * ed[0] + qyy * ed[1])], axis=-1)
+        vals = pyramid.sample_aniso(fu.ravel()[sel], fv.ravel()[sel],
+                                    fdu.reshape(-1, 2)[sel], fdv.reshape(-1, 2)[sel])
+        lit = 1 - shading * (1 - np.clip(c[2] / clen, 0, 1))
+        fade = 2.0 ** (-fog * pl["t"] * clen / 2)
+        vals = finish(vals, lit.ravel()[sel], fade.ravel()[sel])
+        return np.where(pl["ahead"].ravel()[sel].reshape(-1, *([1] * (vals.ndim - 1))), vals, fill)
+
+    fill = fog_value if image.ndim == 2 or rgb else np.append(fog_value, np.float32(1))  # a plain backdrop
     result = np.zeros((h * w, *shape), np.float32)
-    sel = np.flatnonzero(cover.ravel() < 1)
+    cover_f, outside_f = cover.ravel(), outside.ravel()
+    sel = np.flatnonzero((cover_f < 1) & (outside_f < 1))
     if sel.size:
         vals = pyramid.sample_aniso(u.ravel()[sel], v.ravel()[sel],
                                     du.reshape(-1, 2)[sel], dv.reshape(-1, 2)[sel])
-        result[sel] = finish(vals, lit_wall.ravel()[sel], fade_wall.ravel()[sel])
-    wall_weight = (1 - cover).astype(np.float32).ravel()
-    result *= wall_weight if image.ndim == 2 else wall_weight[:, None]
-
+        result[sel] = weighted(finish(vals, lit_wall.ravel()[sel], fade_wall.ravel()[sel]), 1 - cover_f[sel])
     if end == "image":
-        sel = np.flatnonzero(cover.ravel() > 0)
+        sel = np.flatnonzero((cover_f > 0) & (outside_f < 1))
         if sel.size:
-            r = np.radians(roll)
-            er, ed = (np.cos(r), -np.sin(r)), (np.sin(r), np.cos(r))
-            k = min(w, h) / 2  # the image's short side spans the polygon's inscribed circle
-            cu = w / 2 + k * (qx * er[0] + qy * er[1]) - 0.5
-            cv = h / 2 + k * (qx * ed[0] + qy * ed[1]) - 0.5
-            cdu = np.stack([k * (cxx * er[0] + cxy * er[1]), k * (cxx * ed[0] + cxy * ed[1])], axis=-1)
-            cdv = np.stack([k * (cyx * er[0] + cyy * er[1]), k * (cyx * ed[0] + cyy * ed[1])], axis=-1)
-            vals = pyramid.sample_aniso(cu.ravel()[sel], cv.ravel()[sel],
-                                        cdu.reshape(-1, 2)[sel], cdv.reshape(-1, 2)[sel])
-            lit_cap = 1 - shading * (1 - np.clip(c[2] / clen, 0, 1))
-            fade_cap = 2.0 ** (-fog * tc * clen / 2)
-            vals = finish(vals, lit_cap.ravel()[sel], fade_cap.ravel()[sel])
-            weight = cover.ravel()[sel].astype(np.float32)
-            result[sel] += vals * (weight if image.ndim == 2 else weight[:, None])
+            result[sel] += weighted(face_on(cap, sel), cover_f[sel])
+    if outside.any():
+        result *= (1 - outside_f).astype(np.float32).reshape(-1, *([1] * (result.ndim - 1)))
+        sel = np.flatnonzero(outside_f > 0)
+        if end == "image" and cam_z < 0:
+            result[sel] += weighted(face_on(mouth, sel), outside_f[sel])
+        elif end != "transparent":
+            result[sel] += weighted(np.broadcast_to(fill, (sel.size, *shape)), outside_f[sel])
 
     result = result.reshape(h, w, *shape)
     if end == "transparent" and rgb:
-        return np.concatenate([result, (1 - cover).astype(np.float32)[..., None]], axis=2)
+        alpha = ((1 - cover) * (1 - outside)).astype(np.float32)
+        return np.concatenate([result, alpha[..., None]], axis=2)
     return result

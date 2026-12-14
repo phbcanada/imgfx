@@ -117,3 +117,25 @@ def test_open_end_starts_with_a_whole_copy(alg):
     for repeats in (1.0, 2.5):
         out = run(alg, ramp, repeats=repeats, repeat="wrap", shading=0.0)
         assert out[60, 2, 0] > 0.8
+
+
+def test_negative_travel_backs_out_of_the_mouth(alg):
+    img = noise(60, 90)
+    inside = run(alg, img, end="transparent", travel=0.0)
+    np.testing.assert_allclose(inside[..., 3][:, [0, -1]], 1)  # at 0 the walls fill the frame
+    out = run(alg, img, end="transparent", travel=-3.0)
+    assert out[0, 0, 3] == 0 and out[-1, -1, 3] == 0  # outside the mouth: nothing
+    assert (out[20:40, 30:60, 3] == 1).sum() > 50  # the tunnel's walls, seen through the mouth
+    rim = out[..., 3][(out[..., 3] > 0) & (out[..., 3] < 1)]
+    assert rim.size > 0  # the mouth's edge is anti-aliased
+    dark = run(alg, img, end="open", travel=-3.0, fog_color=[1.0, 0.0, 0.0])
+    np.testing.assert_allclose(dark[0, 0], [1, 0, 0], atol=1e-5)
+    framed = run(alg, img, end="image", travel=-3.0)
+    assert framed.shape == (60, 90, 3) and framed[0, 0].sum() > 0
+
+
+def test_positive_travel_flies_toward_the_end(alg):
+    img = noise(60, 90)
+    near = run(alg, img, end="transparent", length=2.0, travel=0.0)
+    far = run(alg, img, end="transparent", length=2.0, travel=2.0)
+    assert (far[..., 3] < 1).sum() > 2 * (near[..., 3] < 1).sum()  # the end wall looms larger
