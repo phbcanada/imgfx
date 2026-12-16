@@ -27,7 +27,8 @@ def test_ends_and_stops(gmap):
     assert out.shape == (3, 101, 3) and out.dtype == np.float32
     np.testing.assert_allclose(out[0, 0], [1, 0, 0], atol=1e-3)
     np.testing.assert_allclose(out[0, -1], [0, 0, 1], atol=1e-3)
-    three = run(gmap, ramp, stops=3, color_1=RED, color_2=[0.0, 1.0, 0.0], color_3=BLUE, space="linear")
+    three = run(gmap, ramp, stops=3, color_1=RED, color_2=[0.0, 1.0, 0.0], color_3=BLUE, space="linear",
+                interpolation="linear")
     np.testing.assert_allclose(three[0, 50], [0, 1, 0], atol=1e-3)  # the middle stop
     np.testing.assert_allclose(three[0, 25], [0.5, 0.5, 0], atol=2e-3)  # linear blend
 
@@ -64,3 +65,36 @@ def test_image_maps_lightness_and_keeps_alpha(gmap):
     mid = run(gmap, grey, stops=2, color_1=[0.0, 0.0, 0.0], color_2=[1.0, 1.0, 1.0], space="srgb")
     assert mid.shape == (1, 1, 3)
     assert float(color.linear_to_srgb(mid[0, 0, :1].copy())[0]) == pytest.approx(0.5, abs=0.06)
+
+
+def test_smooth_passes_the_stops_without_creases(gmap):
+    stops = dict(stops=5, color_1=[0.04, 0.03, 0.14], color_2=[0.33, 0.08, 0.45], color_3=[0.85, 0.24, 0.3],
+                 color_4=[0.99, 0.62, 0.2], color_5=[0.99, 0.97, 0.75])
+    fine = np.linspace(0, 1, 4001, dtype=np.float32)[None, :]
+    for interpolation in ("smooth", "linear"):
+        out = run(gmap, fine, interpolation=interpolation, **stops)[0]
+        for k, c in enumerate([stops[f"color_{i}"] for i in range(1, 6)]):
+            np.testing.assert_allclose(color.linear_to_srgb(out[k * 1000].copy()), c, atol=3e-3)
+    lab = color.rgb_to_oklab
+    jumps = {}
+    for interpolation in ("smooth", "linear"):
+        d = np.diff(lab(run(gmap, fine, interpolation=interpolation, **stops)[0]), axis=0)
+        # the change of slope across each inner stop, against the slope there
+        jumps[interpolation] = max(np.linalg.norm(d[k * 1000 + 5] - d[k * 1000 - 6])
+                                   / np.linalg.norm(d[k * 1000 - 6]) for k in (1, 2, 3))
+    assert jumps["linear"] > 0.3 and jumps["smooth"] < 0.05, jumps
+    # monotone: a ramp that only brightens still only brightens
+    grey = dict(stops=4, color_1=[0.0] * 3, color_2=[0.2] * 3, color_3=[0.9] * 3, color_4=[1.0] * 3)
+    g = run(gmap, fine, interpolation="smooth", **grey)[0, :, 0]
+    assert np.all(np.diff(g) >= -1e-6) and g.min() >= 0 and g.max() <= 1
+
+
+def test_saved_stages_load_linear():
+    from imgfx.graph import Pipeline
+    doc = {"format": "imgfx-pipeline", "version": 3, "stages": [
+        {"kind": "algorithm", "id": 1, "algorithm": "gradient_map", "values": {"stops": 3}, "inputs": [None]},
+        {"kind": "algorithm", "id": 2, "algorithm": "gradient_map",
+         "values": {"interpolation": "smooth"}, "inputs": [None]}]}
+    p = Pipeline.from_json(doc)
+    assert p.stages[0].values["interpolation"] == "linear"
+    assert p.stages[1].values["interpolation"] == "smooth"

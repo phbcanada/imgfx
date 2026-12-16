@@ -50,6 +50,12 @@ _RENAMED = {
                                                              "display": "none"})}),
 }
 
+# Parameters added with a default that would change saved stages: the value a stage saved
+# without them loads with, so it looks as before. algorithm id -> {parameter: value}.
+_ADDED = {
+    "gradient_map": {"interpolation": "linear"},  # smooth (the default) came later
+}
+
 
 def _renamed_values(values: dict, mapping: dict) -> dict:
     """Saved values of a renamed algorithm, with renamed parameters and options."""
@@ -668,6 +674,8 @@ class Pipeline:
                     inputs = tuple(inputs[i] if i < len(inputs) else None for i in order)
                     if mapping:
                         values = _renamed_values(values, mapping[0])
+                for key, value in _ADDED.get(algorithm, {}).items():
+                    values.setdefault(key, value)
                 p.stages.append(AlgoStage(int(d["id"]), algorithm, values, inputs,
                                           str(d.get("name", "")), bool(d.get("enabled", True))))
             else:
