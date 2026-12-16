@@ -3,7 +3,7 @@
  "version": 3,
  "kind": "template",
  "name": "Rose Window",
- "description": "Stained glass in twelve wedges: Voronoi cells and the photo rolled into the same disc by Polar Remap, Segment Mean, and grout drawn flat and rolled with them so it tapers to the centre.",
+ "description": "Stained glass in twelve wedges: a mosaic of the photo with grout, rolled into a disc by Polar Remap, so tiles and grout taper to the centre.",
  "category": "Tiles & Shards",
  "canvas": [
   2000,
@@ -50,48 +50,6 @@
    ]
   },
   {
-   "id": 6,
-   "kind": "algorithm",
-   "algorithm": "polar",
-   "name": "Polar Remap",
-   "values": {
-    "mode": "from polar",
-    "center": [
-     0.5,
-     0.5
-    ],
-    "radius": 1.0,
-    "rotate": 0.0,
-    "repeats": 12,
-    "edges": "mirror",
-    "vectors": "as they are"
-   },
-   "inputs": [
-    5
-   ]
-  },
-  {
-   "id": 7,
-   "kind": "algorithm",
-   "algorithm": "polar",
-   "name": "Polar Remap",
-   "values": {
-    "mode": "from polar",
-    "center": [
-     0.5,
-     0.5
-    ],
-    "radius": 1.0,
-    "rotate": 0.0,
-    "repeats": 12,
-    "edges": "mirror",
-    "vectors": "as they are"
-   },
-   "inputs": [
-    1
-   ]
-  },
-  {
    "id": 8,
    "kind": "algorithm",
    "algorithm": "segment_mean",
@@ -102,8 +60,8 @@
     "seed": 1
    },
    "inputs": [
-    7,
-    6
+    1,
+    5
    ]
   },
   {
@@ -121,27 +79,6 @@
    },
    "inputs": [
     5
-   ]
-  },
-  {
-   "id": 10,
-   "kind": "algorithm",
-   "algorithm": "polar",
-   "name": "Polar Remap",
-   "values": {
-    "mode": "from polar",
-    "center": [
-     0.5,
-     0.5
-    ],
-    "radius": 1.0,
-    "rotate": 0.0,
-    "repeats": 12,
-    "edges": "mirror",
-    "vectors": "as they are"
-   },
-   "inputs": [
-    9
    ]
   },
   {
@@ -173,7 +110,28 @@
    "inputs": [
     8,
     11,
-    10
+    9
+   ]
+  },
+  {
+   "id": 13,
+   "kind": "algorithm",
+   "algorithm": "polar",
+   "name": "Polar Remap",
+   "values": {
+    "mode": "from polar",
+    "center": [
+     0.5,
+     0.5
+    ],
+    "radius": 1.0,
+    "rotate": 0.0,
+    "repeats": 12,
+    "edges": "mirror",
+    "vectors": "as they are"
+   },
+   "inputs": [
+    12
    ]
   }
  ]
