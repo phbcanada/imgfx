@@ -22,6 +22,12 @@ field. Vectors says what happens to a field's offsets: they keep their direction
 becomes one pointing down the strip (see `imgfx.warp.carry_vectors`). Vectors has
 no effect on other inputs.
 
+Where the remap shrinks the source (near the centre of "from polar", where a whole
+strip row meets in a few pixels; far out in "to polar", where a circle is squeezed
+into the width), lookups are averaged over the area each output pixel covers
+(`imgfx.warp.Pyramid.sample_aniso`), so thin lines stay continuous instead of
+breaking into dots. Labels still take the nearest pixel.
+
 Radius is a fraction of half the canvas diagonal, so at 1 with the centre in the
 middle the strip reaches exactly into the corners whatever the canvas's shape.
 
@@ -49,6 +55,26 @@ PARAMS = {
 }
 
 
+_SHARP = 2 ** 0.5  # lookups whose footprint is at most this read the source directly
+
+
+def _look(src, x, y, du, dv, edges, vectors):
+    """`src` at positions x, y (h×w), filtered over the footprint du, dv (h×w×2) where
+    the remap shrinks it; labels take the nearest pixel."""
+    if np.issubdtype(src.dtype, np.integer):
+        return warp.sample_labels(src, x, y, edges)
+    h, w = x.shape
+    reach = max(np.hypot(du[..., 0], du[..., 1]).max(), np.hypot(dv[..., 0], dv[..., 1]).max())
+    if reach <= _SHARP:
+        out = warp.sample(src, x, y, edges)
+    else:
+        out = warp.Pyramid(src, edges).sample_aniso(x.ravel(), y.ravel(), du.reshape(-1, 2), dv.reshape(-1, 2))
+        out = out.reshape(h, w, *src.shape[2:])
+    if src.ndim == 3 and src.shape[2] == 2:
+        out = warp.carry_vectors(out, du, dv, vectors, x, y, (src.shape[1], src.shape[0]), edges)
+    return out
+
+
 def run(image, mode, center, radius, rotate, repeats, edges, vectors, ctx):
     h, w = image.shape[:2]
     cx, cy = np.float32(center[0] * w), np.float32(center[1] * h)
@@ -58,19 +84,34 @@ def run(image, mode, center, radius, rotate, repeats, edges, vectors, ctx):
     # Positions of pixel centres, in units where pixel i covers [i, i + 1).
     px = np.arange(w, dtype=np.float32)[None, :] + 0.5
     py = np.arange(h, dtype=np.float32)[:, None] + 0.5
+    shape = (h, w)
 
     if mode == "to polar":
         theta = rot + px / w * span
         r = py / h * r_px
-        sx = cx + r * np.cos(theta)
-        sy = cy - r * np.sin(theta)  # y points down on screen
-        return warp.sample_any(image, sx - 0.5, sy - 0.5, edges, vectors)
+        cos, sin = np.cos(theta), np.sin(theta)
+        sx = cx + r * cos
+        sy = cy - r * sin  # y points down on screen
+        # How far the lookup moves per output pixel right (along the angle) and down
+        # (outward), for filtering and for carrying vectors.
+        da = r * span / w
+        du = np.stack(np.broadcast_arrays(-da * sin, -da * cos), axis=-1)
+        dr = r_px / h
+        dv = np.stack(np.broadcast_arrays(dr * cos + 0 * r, -dr * sin + 0 * r), axis=-1)
+        return _look(image, np.broadcast_to(sx - 0.5, shape), np.broadcast_to(sy - 0.5, shape),
+                     du, dv, edges, vectors)
 
     dx, dy = px - cx, py - cy
+    rho = np.maximum(np.hypot(dx, dy), np.float32(1e-3))
     theta = np.arctan2(-dy, dx) - rot
     u = (theta / span) % 1 * w  # column in the strip, wrapping around the circle
-    v = np.hypot(dx, dy) / r_px * h
-    # Pad one column on each side with the opposite edge, so columns wrap while
-    # rows still follow Edges.
-    src = np.concatenate([image[:, -1:], image, image[:, :1]], axis=1)
-    return warp.sample_any(src, np.broadcast_to(u + 0.5, (h, w)), np.broadcast_to(v - 0.5, (h, w)), edges, vectors)
+    v = rho / r_px * h
+    ku, kv = w / span / rho**2, h / r_px / rho
+    du = np.stack([dy * ku, dx * kv], axis=-1)
+    dv = np.stack([-dx * ku, dy * kv], axis=-1)
+    # Pad columns on each side with the opposite edge, so columns wrap (also for the
+    # wide footprints near the centre) while rows still follow Edges.
+    pad = max(1, w // 4) if not np.issubdtype(image.dtype, np.integer) else 1
+    src = np.concatenate([image[:, -pad:], image, image[:, :pad]], axis=1)
+    return _look(src, np.broadcast_to(u - 0.5 + pad, shape), np.broadcast_to(v - 0.5, shape),
+                 du, dv, edges, vectors)
