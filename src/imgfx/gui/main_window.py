@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 import numpy as np
 
 from imgfx import color, document, fields, layout, render
+from imgfx.history import Change, History, describe
 from imgfx.pipeline import AlgorithmError, apply_pick, sample_colour
 from imgfx.algorithms import Algorithm, discover
 from imgfx.document import Document
@@ -73,6 +74,9 @@ class MainWindow(QMainWindow):
         # The open .imgfx file (None: untitled) and whether the pipeline changed since it was saved.
         self._doc_path: Path | None = None
         self._modified = False
+        # Undo and Redo: the steps, and the state the last edit left (to compare the next one with).
+        self._history = History()
+        self._baseline = self.pipeline.state()
         self._run_ids: set[int] = set()        # LIVE = False stages the user asked to run
         self._notes: dict[int, str] = {}       # per stage: "error", "needs Run"
         self._thumbs: dict = {}
@@ -240,6 +244,13 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         file_menu.addAction(QAction("&Quit", self, shortcut=QKeySequence.StandardKey.Quit, triggered=self.close))
 
+        edit_menu = self.menuBar().addMenu("&Edit")
+        self._undo_act = QAction("&Undo", self, shortcut=QKeySequence.StandardKey.Undo, triggered=self.undo)
+        self._redo_act = QAction("&Redo", self, shortcut=QKeySequence.StandardKey.Redo, triggered=self.redo)
+        edit_menu.addAction(self._undo_act)
+        edit_menu.addAction(self._redo_act)
+        self._update_undo_actions()
+
         view_menu = self.menuBar().addMenu("&View")
         view_menu.addAction(QAction("&Fit to Window", self, shortcut=QKeySequence("F"), triggered=self.viewer.fit))
         view_menu.addAction(QAction("&Actual Pixels", self, shortcut=QKeySequence("1"),
@@ -383,6 +394,7 @@ class MainWindow(QMainWindow):
             log.log(notes_level, note)
         self._doc_path = path
         self._modified = False
+        self._history.clear()
         self._run_ids.clear()
         self._notes.clear()
         self._thumbs = {}
@@ -448,6 +460,7 @@ class MainWindow(QMainWindow):
         self._set_pipeline(doc.pipeline, path if doc.kind == "pipeline" else None, logging.WARNING)
         if doc.kind == "render":  # an untitled copy of the rendered pipeline: Save asks where
             self._modified = True
+            self._history.forget_saved()
             self._update_title()
         if doc.missing_files:
             shown = "\n".join(str(p) for p in doc.missing_files[:10])
@@ -513,6 +526,7 @@ class MainWindow(QMainWindow):
         log.info("Saved %s", path)
         self._doc_path = path.absolute()
         self._modified = False
+        self._history.mark_saved()
         self._add_recent(self._doc_path)
         self._update_title()
         return True
@@ -756,7 +770,7 @@ class MainWindow(QMainWindow):
         """Cards moved in the network: saved with the pipeline, nothing to re-evaluate."""
         for sid, pos in positions.items():
             self.pipeline.set_position(sid, pos)
-        self._mark_edited()
+        self._record()
 
     def arrange(self) -> None:
         """Lay out every stage automatically, or only the selected ones when there are several."""
@@ -996,11 +1010,14 @@ class MainWindow(QMainWindow):
 
     def _changed(self, structure: bool = False, select: int | None = None, edit: bool = True) -> None:
         """After any edit: mark it edited, redraw the network (if stages or wiring changed), re-render.
-        `edit` False: the pipeline was replaced or reloaded, not changed by the user."""
-        if edit:
-            self._mark_edited()
+        `edit` False: the pipeline was replaced, reloaded or undone, not changed by the user."""
         if structure:
             layout.fill_missing(self.pipeline)  # new stages get a spot next to their inputs
+        if edit:
+            self._record()
+        else:
+            self._baseline = self.pipeline.state()  # replaced, reloaded or undone: not a step
+            self._update_undo_actions()
         if structure:
             if select is None and self._selected() not in {s.id for s in self.pipeline.stages}:
                 select = self.pipeline.output_id()
@@ -1009,10 +1026,55 @@ class MainWindow(QMainWindow):
             self._show_panel()
         self._request()
 
-    def _mark_edited(self) -> None:
-        if not self._modified:
-            self._modified = True
+    # --- undo and redo ---
+
+    def _record(self) -> None:
+        """After an edit: a step in the history, if the network changed."""
+        state = self.pipeline.state()
+        if state != self._baseline:
+            self._history.record(self._baseline, state, describe(self._baseline, state, self.algorithms))
+            self._baseline = state
+        modified = not self._history.at_saved  # a slider dragged back to the saved value is unedited
+        if modified != self._modified:
+            self._modified = modified
             self._update_title()
+        self._update_undo_actions()
+
+    def undo(self) -> None:
+        step = self._history.undo(self.pipeline.state())
+        if step is not None:
+            self._go_to(*step, "Undo")
+
+    def redo(self) -> None:
+        step = self._history.redo(self.pipeline.state())
+        if step is not None:
+            self._go_to(*step, "Redo")
+
+    def _go_to(self, state, change: Change, verb: str) -> None:
+        """Put back a state from the history and select the stages the step touched."""
+        self.pipeline.restore(state)
+        for note in self.pipeline.update_algorithms(self.algorithms):  # reloaded since?
+            log.debug(note)
+        ids = {s.id for s in self.pipeline.stages}
+        if self._picking is not None and self._picking not in ids:
+            self.set_picking(False, request=False)
+        if self._point_pick is not None and self._point_pick[0] not in ids:
+            self.set_point_picking(None)
+        touched = [sid for sid in change.touched if sid in ids]
+        self._changed(structure=True, select=touched[0] if touched else None, edit=False)
+        if len(touched) > 1:
+            self.node_view.select_many(touched, primary=touched[0])
+        self._modified = not self._history.at_saved
+        self._update_title()
+        self._update_undo_actions()
+        log.info("%s %s", verb, change.label)
+
+    def _update_undo_actions(self) -> None:
+        undo, redo = self._history.undo_label(), self._history.redo_label()
+        self._undo_act.setEnabled(undo is not None)
+        self._undo_act.setText(f"&Undo {undo}" if undo else "&Undo")
+        self._redo_act.setEnabled(redo is not None)
+        self._redo_act.setText(f"&Redo {redo}" if redo else "&Redo")
 
     def _show_panel(self) -> None:
         self._update_enable_action()

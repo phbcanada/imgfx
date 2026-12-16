@@ -160,6 +160,11 @@ class History:
         self._saved = len(self._undo)
         self._mergeable = False
 
+    def forget_saved(self) -> None:
+        """No state in the history is saved (a render sidecar opened as an untitled copy)."""
+        self._saved = None
+        self._mergeable = False
+
     def record(self, before: PipelineState, after: PipelineState, change: Change) -> None:
         """An edit turned `before` into `after`. Merges into the previous step when both
         change the same parameter of the same stage within `merge_seconds`."""
