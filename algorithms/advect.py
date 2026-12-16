@@ -27,12 +27,16 @@ open there, and nothing flows into the tear. Tracing back from inside it, a path
 reaches the point and then jumps back and forth across it, landing where its
 distance happens to put it, which shows as rings, one per step ("cross", the
 original behaviour). "stop" ends a path at such a point: where, within one step, the
-field ahead keeps less than a quarter of its direction (or vanishes), found by
+field ahead keeps less than 60 % of its speed along the way it was going (it
+turned round, or slowed sharply as at a burst's centre pixel), found by
 bisection and then closed in on with a few shorter steps, so a path that comes at
 it slightly to one side (a spiral) still reaches it. The tear then fills evenly
 with the colour at the point. It also stops paths at other points where the flow
 turns round that sharply, e.g. the middle of a spinning disc, and costs a little
-time for every path it stops.
+time for every path it stops. "transparent" stops paths the same way and leaves
+the tear empty, with an anti-aliased edge (from how far each path still had to
+go): an rgb image becomes rgba, a mask or vector field is 0 there, labels 0 (no
+segment).
 """
 
 import cv2
@@ -44,24 +48,24 @@ NAME = "Advect"
 CATEGORY = "Distort"
 DESCRIPTION = "Carry the image along a vector field in small steps, following its curves (smoke, ink, vortices)."
 INPUTS = {"image": ["image", "scalar", "vector", "labels"], "field": "vector"}
-OUTPUT = "same"
+OUTPUT = ["rgb", "rgba", "scalar", "vector", "labels"]  # the input's type; rgb becomes rgba with "transparent"
 PARAMS = {
     "amount": {"type": "float", "default": 1.0, "min": -20.0, "max": 20.0, "step": 0.01},
     "steps":  {"type": "int", "default": 16, "min": 1, "max": 200},
     "edges":  {"type": "enum", "default": "clamp", "options": list(warp.EDGES)},
     "vectors": {"type": "enum", "default": "as they are", "options": list(warp.VECTORS)},
-    "sources": {"type": "enum", "default": "cross", "options": ["cross", "stop"],
+    "sources": {"type": "enum", "default": "cross", "options": ["cross", "stop", "transparent"],
                 "label": "At sources"},
 }
 
 _BISECTIONS = 10
 _REFINE = 4
-_KEPT = 0.25  # a step ends a path when the field ahead keeps less of its direction than this
+_KEPT = 0.6  # a step ends a path when the field ahead keeps less of its direction than this
 
 
 def _turned(ax, ay, bx, by):
     """Where the field b no longer carries on along a: its part along a is less
-    than _KEPT of a's length (turned round, or as good as stopped; a field that
+    than _KEPT of a's length (turned round, or slowed sharply; a field that
     vanishes is a point the flow comes out of too, e.g. a burst's centre pixel,
     where the vectors on either side average out)."""
     return ax * bx + ay * by < np.float32(_KEPT) * (ax * ax + ay * ay)
@@ -74,8 +78,11 @@ def run(image, field, amount, steps, edges, vectors, sources, ctx):
     k = np.float32(-amount / steps)  # backwards in time: where did this pixel's content come from?
     half = np.float32(k / 2)
     mx, my = np.empty_like(x), np.empty_like(y)
-    stop = sources == "stop"
+    stop = sources != "cross"
     stopped = np.zeros(x.shape, bool) if stop else None
+    # How far each stopped path still had to go when it stopped, in pixels: how
+    # deep in the tear its pixel lies, for the anti-aliased edge of "transparent".
+    left = np.zeros(x.shape, np.float32) if stop else None
     v = warp.sample(field, x, y, edges)
     for i in range(steps):
         if stop:
@@ -92,19 +99,38 @@ def run(image, field, amount, steps, edges, vectors, sources, ctx):
             # Turned round within the first half step (the source lies before the
             # midpoint), or between the midpoint's direction and where it landed.
             first = _turned(vsx, vsy, vmx, vmy) & ~stopped
-            _stop_at_sources(field, edges, k, first, px, py, mx, my, vsx, vsy, x, y, stopped)
+            _stop_at_sources(field, edges, k, steps - 1 - i, first, px, py, mx, my, vsx, vsy,
+                             x, y, stopped, left)
         if stop or i < steps - 1:
             v = warp.sample(field, x, y, edges)
         if stop:
             second = _turned(vmx, vmy, v[..., 0], v[..., 1]) & ~stopped
-            _stop_at_sources(field, edges, k, second, px, py, x, y, vmx, vmy, x, y, stopped)
-    return warp.sample_any(image, x, y, edges, vectors)
+            _stop_at_sources(field, edges, k, steps - 1 - i, second, px, py, x, y, vmx, vmy,
+                             x, y, stopped, left)
+    out = warp.sample_any(image, x, y, edges, vectors)
+    if sources != "transparent":
+        return out
+    # Pixels whose paths stopped lie in the tear; those within a pixel of its edge
+    # are partly covered.
+    cover = np.clip(1 - left, 0, 1)
+    cover[~stopped] = 1
+    if out.dtype == np.int32:  # labels: 0 is no segment
+        return np.where(cover >= 0.5, out, 0).astype(np.int32)
+    if out.ndim == 2:
+        return out * cover
+    out = out * cover[..., None]
+    if out.shape[2] == 3:
+        return np.concatenate([out, cover[..., None]], axis=2)  # rgb gains alpha (premultiplied)
+    return out
 
 
-def _stop_at_sources(field, edges, k, crossed, ax, ay, bx, by, dx, dy, x, y, stopped):
+def _stop_at_sources(field, edges, k, steps_left, crossed, ax, ay, bx, by, dx, dy, x, y,
+                     stopped, left):
     """Where `crossed`, the field along the segment from (ax, ay) to (bx, by) turns
     from along (dx, dy) to against it: move those paths to that point and mark them
-    stopped (x, y and stopped change in place).
+    stopped (x, y and stopped change in place). `left` gets how far they still had
+    to go, in pixels: the rest of this step, of time `k` along (dx, dy) from
+    (ax, ay), and `steps_left` more.
 
     The turn is found by bisection. A path that comes at the source a little to
     one side (a spiral, or the field's rays) turns before it gets there, so it then
@@ -112,8 +138,11 @@ def _stop_at_sources(field, edges, k, crossed, ax, ay, bx, by, dx, dy, x, y, sto
     which brings it in to the source itself."""
     if not crossed.any():
         return
-    ax, ay = _bisect(field, edges, ax[crossed], ay[crossed], bx[crossed], by[crossed],
-                     dx[crossed], dy[crossed])
+    px, py = ax[crossed], ay[crossed]
+    dx, dy = dx[crossed], dy[crossed]
+    ax, ay = _bisect(field, edges, px, py, bx[crossed], by[crossed], dx, dy)
+    step = np.abs(k) * np.hypot(dx, dy)
+    left[crossed] = steps_left * step + np.maximum(step - np.hypot(ax - px, ay - py), 0)
     for j in range(1, _REFINE + 1):
         kj = np.float32(k * 0.5 ** j)
         vs = _sample_points(field, ax, ay, edges)

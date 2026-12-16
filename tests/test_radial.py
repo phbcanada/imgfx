@@ -150,9 +150,12 @@ def test_from_polar_makes_rays_from_columns_and_rings_from_rows(algs):
     rays = run(algs["polar"], [cols], mode="from polar", radius=0.7071)
     y, x = np.mgrid[0:101, 0:101] + 0.5
     ring = np.abs(np.hypot(x - 50.5, y - 50.5) - 30) < 1
-    # Along a circle the value changes; along a ray (the middle row) it doesn't.
+    # Along a circle the value changes; along a ray (the middle row) it doesn't, once
+    # the ray is clear of the centre, where the strip's columns are squeezed together
+    # and filtered to their mean.
     assert np.ptp(rays[ring]) > 0.5
-    assert np.ptp(rays[50, 55:101]) < 1e-3
+    assert np.ptp(rays[50, 70:101]) < 1e-3
+    assert abs(rays[50, 51] - 0.1) < 0.05  # one column in 10 is 1
     rows = np.zeros((101, 101), np.float32)
     rows[::10] = 1
     rings = run(algs["polar"], [rows], mode="from polar", radius=0.7071)
@@ -185,3 +188,44 @@ def test_advect_stop_at_sources_fills_a_burst_with_the_centre(algs):
             # Outside the tear the content is pushed out the same either way.
             assert np.allclose(out[r > 40][..., :2], run(algs["advect"], [coords, field],
                                steps=5)[r > 40][..., :2], atol=0.05)
+
+
+def test_advect_transparent_cuts_the_tear_out(algs):
+    h = w = 120
+    r = np.hypot(*np.mgrid[0:h, 0:w] - np.float32(59.5))
+    field = gen(algs["radial_field"], w, h, profile="constant", strength=0.25, radius=1.0)  # 30 px
+    img = smooth_image(h, w)
+    out = run(algs["advect"], [img, field], steps=5, sources="transparent")
+    assert out.shape == (h, w, 4)
+    alpha = out[..., 3]
+    assert (alpha[r < 28] == 0).all() and (alpha[r > 32] == 1).all()
+    edge = (r > 28) & (r < 32)
+    assert ((alpha[edge] > 0) & (alpha[edge] < 1)).any()  # anti-aliased
+    stop = run(algs["advect"], [img, field], steps=5, sources="stop")
+    np.testing.assert_allclose(out[..., :3], stop * alpha[..., None], atol=1e-6)  # premultiplied
+    # A mask is 0 in the tear, labels have no segment there, rgba keeps four channels.
+    mask = run(algs["advect"], [np.ones((h, w), np.float32), field], steps=5, sources="transparent")
+    assert mask.shape == (h, w) and (mask[r < 28] == 0).all() and (mask[r > 32] == 1).all()
+    labels = run(algs["advect"], [np.ones((h, w), np.int32), field], steps=5, sources="transparent")
+    assert labels.dtype == np.int32 and (labels[r < 28] == 0).all() and (labels[r > 32] == 1).all()
+    rgba = np.concatenate([img, np.ones((h, w, 1), np.float32)], -1)
+    assert run(algs["advect"], [rgba, field], steps=5, sources="transparent").shape == (h, w, 4)
+
+
+def test_polar_remap_filters_what_it_shrinks(algs):
+    # A 1 px checkerboard unrolled to polar is squeezed along the angle far from the
+    # centre (the strip's width spans the whole circumference): filtered, it averages
+    # to grey instead of picking stray black and white pixels.
+    y, x = np.mgrid[0:200, 0:200]
+    checks = ((x + y) % 2).astype(np.float32)
+    strip = run(algs["polar"], [checks], mode="to polar", radius=0.7071)
+    assert abs(strip[150:].mean() - 0.5) < 0.05
+    assert strip[150:].std() < 0.12
+    # Rolled back, thin columns of the strip stay continuous rays rather than
+    # breaking into dots where they converge.
+    cols = np.zeros((200, 200), np.float32)
+    cols[:, ::8] = 1
+    disc = run(algs["polar"], [cols], mode="from polar", radius=0.7071)
+    yy, xx = np.mgrid[0:200, 0:200] + 0.5
+    near = np.hypot(xx - 100, yy - 100) < 30
+    assert abs(disc[near].mean() - 1 / 8) < 0.03
