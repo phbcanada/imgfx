@@ -106,7 +106,8 @@
     "amount": 1.0,
     "steps": 24,
     "edges": "mirror",
-    "vectors": "as they are"
+    "vectors": "as they are",
+    "sources": "cross"
    },
    "inputs": [
     4,

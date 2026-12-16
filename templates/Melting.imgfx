@@ -148,7 +148,8 @@
     "amount": 1.0,
     "steps": 32,
     "edges": "clamp",
-    "vectors": "as they are"
+    "vectors": "as they are",
+    "sources": "cross"
    },
    "inputs": [
     1,

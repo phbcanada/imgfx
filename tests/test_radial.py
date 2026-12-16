@@ -164,3 +164,24 @@ def test_from_polar_makes_rays_from_columns_and_rings_from_rows(algs):
     np.testing.assert_allclose(quad, np.rot90(quad), atol=0.02)
     once = run(algs["polar"], [smooth_image(101, 101)[..., 0]], mode="from polar")
     assert np.abs(once - np.rot90(once)).max() > 0.2
+
+
+def test_advect_stop_at_sources_fills_a_burst_with_the_centre(algs):
+    # A constant burst tears the image open at its centre. Crossing the centre
+    # gives rings of colour from around it; stopping fills the tear with the
+    # centre itself, also when the burst spirals slightly.
+    h = w = 120
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+    coords = np.stack([x, y, np.zeros_like(x)], -1)  # each pixel's own position
+    r = np.hypot(x - 59.5, y - 59.5)
+    for direction in (0.0, 3.0):
+        field = gen(algs["radial_field"], w, h, profile="constant", strength=0.25, radius=1.0,
+                    direction=direction)  # 30 px everywhere
+        inside = r < 25
+        for sources, ok in (("cross", False), ("stop", True)):
+            out = run(algs["advect"], [coords, field], steps=5, sources=sources)
+            d = np.hypot(out[..., 0] - 59.5, out[..., 1] - 59.5)
+            assert (d[inside].max() < 1.5) == ok, (direction, sources, d[inside].max())
+            # Outside the tear the content is pushed out the same either way.
+            assert np.allclose(out[r > 40][..., :2], run(algs["advect"], [coords, field],
+                               steps=5)[r > 40][..., :2], atol=0.05)
