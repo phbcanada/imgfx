@@ -46,7 +46,7 @@ INPUTS = {"image": ["image", "scalar", "vector", "labels"]}
 OUTPUT = "same"
 PARAMS = {
     "mode":     {"type": "enum", "default": "to polar", "options": ["to polar", "from polar"]},
-    "center": {"type": "point", "default": [0.5, 0.5], "label": "Centre"},
+    "center": {"type": "point", "default": [0.5, 0.5], "min": -2.0, "max": 3.0, "label": "Centre"},
     "radius":   {"type": "float", "default": 1.0, "min": 0.01, "max": 4.0, "step": 0.01},
     "rotate":   {"type": "angle", "default": 0.0, "step": 1.0},
     "repeats":  {"type": "int", "default": 1, "min": 1, "max": 64},
