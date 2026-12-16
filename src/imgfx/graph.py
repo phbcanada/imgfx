@@ -153,6 +153,18 @@ class Snapshot:
         return [first] + [s for s in self.stages if isinstance(s, FileStage) and s.id != first.id]
 
 
+@dataclass(frozen=True)
+class PipelineState:
+    """Everything an edit can change, for Undo (`Pipeline.state`, `Pipeline.restore`).
+    Cheap to take: the stages are the pipeline's own frozen objects, shared between
+    states. Positions are a sorted tuple so that states compare by value."""
+    stages: tuple[Stage, ...]
+    output: int | None
+    canvas_size: tuple[int, int]
+    canvas_id: int | None
+    positions: tuple[tuple[int, tuple[float, float]], ...]
+
+
 class Pipeline:
     """The editable stage list. Every edit keeps inputs pointing at earlier stages."""
 
@@ -170,6 +182,21 @@ class Pipeline:
         canvas = self.canvas_id if any(s.id == self.canvas_id and isinstance(s, FileStage)
                                        for s in self.stages) else None
         return Snapshot(tuple(self.stages), self.output_id(), self.canvas_size, canvas)
+
+    def state(self) -> PipelineState:
+        """The pipeline as it is now, to restore later (Undo)."""
+        return PipelineState(tuple(self.stages), self.output, self.canvas_size, self.canvas_id,
+                             tuple(sorted(self.positions.items())))
+
+    def restore(self, state: PipelineState) -> None:
+        """Put back a state taken with `state`. Stage ids are never handed out twice in a
+        session, so the next new stage still gets an id no earlier state has used."""
+        self.stages = list(state.stages)
+        self.output = state.output
+        self.canvas_size = state.canvas_size
+        self.canvas_id = state.canvas_id
+        self.positions = dict(state.positions)
+        self._next_id = max(self._next_id, max((s.id for s in self.stages), default=0) + 1)
 
     def index(self, stage_id: int) -> int:
         return self.snapshot().index(stage_id)

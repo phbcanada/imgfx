@@ -228,6 +228,44 @@ def test_edits_replace_stages_so_snapshots_stay_unchanged(photo):
     assert snap.stage(u).inputs == (f, e)
 
 
+def test_restoring_a_state_undoes_edits_with_side_effects(photo, tmp_path, write_img):
+    p, found, _, (f, e, u) = chain(photo)
+    p.set_position(f, (0, 0))
+    p.set_canvas_file(f)
+    p.set_output(e)
+    doc, state = p.to_json(found), p.state()
+    assert p.state() == state  # states compare by value
+
+    def edits():
+        yield lambda: p.remove(e, found)  # reconnects users
+        yield lambda: p.set_value(u, "x", 1)
+        yield lambda: p.duplicate([e, u])
+        yield lambda: p.set_input(e, 0, p.add_file(photo))  # re-sorts the list
+        yield lambda: p.set_position(u, (5, 6))
+        other = Pipeline()
+        other.add_file(write_img(tmp_path / "other.png", np.zeros((10, 10, 3), np.uint8)))
+        other.add_algorithm(found["edges"], found)
+        yield lambda: p.import_network(other, found)
+        yield lambda: (p.set_output(None), p.set_canvas_size(10, 20), p.set_enabled(e, False))
+
+    for edit in edits():
+        edit()
+        assert p.state() != state
+        p.restore(state)
+        assert p.to_json(found) == doc and p.state() == state
+
+
+def test_restore_never_reuses_stage_ids(photo):
+    p, found, _, _ = chain(photo)
+    state = p.state()
+    added = p.add_algorithm(found["edges"], found)
+    p.restore(state)
+    assert p.add_algorithm(found["edges"], found) != added
+    redo = Pipeline()
+    redo.restore(p.state())  # a fresh pipeline picks up ids above the restored ones
+    assert redo.add_file("x.png") > max(s.id for s in p.stages)
+
+
 def test_output_is_the_marked_stage_or_the_last(photo):
     p, _, _, (f, e, u) = chain(photo)
     p.set_output(e)
