@@ -3,7 +3,7 @@
  "version": 3,
  "kind": "template",
  "name": "Kaleido Glass",
- "description": "Mosaic tiles in a nested kaleidoscope: Voronoi cells, the photo and the grout through the same Fractal Fold, then Segment Mean.",
+ "description": "A mosaic folded into a nested kaleidoscope: Voronoi cells, Segment Mean and grout on the photo, then one Fractal Fold.",
  "category": "Tiles & Shards",
  "canvas": [
   2000,
@@ -50,56 +50,6 @@
    ]
   },
   {
-   "id": 6,
-   "kind": "algorithm",
-   "algorithm": "fractal_fold",
-   "name": "Fractal Fold",
-   "values": {
-    "symmetry": 6,
-    "levels": 3,
-    "level_size": 0.6,
-    "twist": 0.0,
-    "spacing": 0.4,
-    "source": [
-     0.5,
-     0.5
-    ],
-    "source_zoom": 1.0,
-    "source_rotate": 0.0,
-    "edges": "mirror",
-    "show_source": false,
-    "vectors": "as they are"
-   },
-   "inputs": [
-    5
-   ]
-  },
-  {
-   "id": 7,
-   "kind": "algorithm",
-   "algorithm": "fractal_fold",
-   "name": "Fractal Fold",
-   "values": {
-    "symmetry": 6,
-    "levels": 3,
-    "level_size": 0.6,
-    "twist": 0.0,
-    "spacing": 0.4,
-    "source": [
-     0.5,
-     0.5
-    ],
-    "source_zoom": 1.0,
-    "source_rotate": 0.0,
-    "edges": "mirror",
-    "show_source": false,
-    "vectors": "as they are"
-   },
-   "inputs": [
-    1
-   ]
-  },
-  {
    "id": 8,
    "kind": "algorithm",
    "algorithm": "segment_mean",
@@ -110,8 +60,8 @@
     "seed": 1
    },
    "inputs": [
-    7,
-    6
+    1,
+    5
    ]
   },
   {
@@ -129,31 +79,6 @@
    },
    "inputs": [
     5
-   ]
-  },
-  {
-   "id": 10,
-   "kind": "algorithm",
-   "algorithm": "fractal_fold",
-   "name": "Fractal Fold",
-   "values": {
-    "symmetry": 6,
-    "levels": 3,
-    "level_size": 0.6,
-    "twist": 0.0,
-    "spacing": 0.4,
-    "source": [
-     0.5,
-     0.5
-    ],
-    "source_zoom": 1.0,
-    "source_rotate": 0.0,
-    "edges": "mirror",
-    "show_source": false,
-    "vectors": "as they are"
-   },
-   "inputs": [
-    9
    ]
   },
   {
@@ -185,8 +110,33 @@
    "inputs": [
     8,
     11,
-    10
+    9
    ]
+  },
+  {
+   "id": 13,
+   "kind": "algorithm",
+   "algorithm": "fractal_fold",
+   "inputs": [
+    12
+   ],
+   "values": {
+    "symmetry": 6,
+    "levels": 3,
+    "level_size": 0.6,
+    "twist": 0.0,
+    "spacing": 0.4,
+    "source": [
+     0.5,
+     0.5
+    ],
+    "source_zoom": 1.0,
+    "source_rotate": 0.0,
+    "edges": "mirror",
+    "show_source": false,
+    "vectors": "as they are"
+   },
+   "name": "Fractal Fold"
   }
  ]
 }
