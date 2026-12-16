@@ -90,7 +90,7 @@ PARAMS = {
     "sides":      {"type": "int", "default": 4, "min": 3, "max": 12},
     "fov":        {"type": "float", "default": 90.0, "min": 20.0, "max": 150.0, "step": 1.0,
                    "label": "Field of view"},
-    "vanishing":  {"type": "point", "default": [0.5, 0.5], "label": "Vanishing point"},
+    "vanishing":  {"type": "point", "default": [0.5, 0.5], "min": -2.0, "max": 3.0, "label": "Vanishing point"},
     "roll":       {"type": "angle", "default": 0.0, "step": 1.0},
     "off_centre": {"type": "float", "default": 0.0, "min": 0.0, "max": 0.9, "step": 0.01,
                    "label": "Off centre"},

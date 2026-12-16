@@ -36,7 +36,7 @@ PARAMS = {
     "direction": {"type": "enum", "default": "random", "options": ["random", "outward", "inward"]},
     "rotate":    {"type": "float", "default": 5.0, "min": 0.0, "max": 180.0, "step": 0.5, "label": "Rotate (°)"},
     "size":      {"type": "float", "default": 0.0, "min": 0.0, "max": 90.0, "step": 0.5, "label": "Size (± %)"},
-    "center": {"type": "point", "default": [0.5, 0.5], "label": "Centre"},
+    "center": {"type": "point", "default": [0.5, 0.5], "min": -2.0, "max": 3.0, "label": "Centre"},
     "spread":    {"type": "float", "default": 0.5, "min": 0.0, "max": 1.0, "step": 0.01},
     "jitter":    {"type": "float", "default": 20.0, "min": 0.0, "max": 180.0, "step": 1.0, "label": "Jitter (°)"},
     "seed":      {"type": "seed", "default": 1},

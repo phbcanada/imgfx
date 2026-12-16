@@ -20,7 +20,7 @@ OUTPUT = "scalar"
 PARAMS = {
     "shape":    {"type": "enum", "default": "linear", "options": ["linear", "radial"]},
     "angle":    {"type": "angle", "default": 0.0, "step": 1.0},
-    "center": {"type": "point", "default": [0.5, 0.5], "label": "Centre"},
+    "center": {"type": "point", "default": [0.5, 0.5], "min": -2.0, "max": 3.0, "label": "Centre"},
     "size":     {"type": "float", "default": 1.0, "min": 0.01, "max": 4.0, "step": 0.01,
                  "label": "Length / radius"},
     "repeat":   {"type": "enum", "default": "clamp", "options": ["clamp", "repeat", "mirror"]},

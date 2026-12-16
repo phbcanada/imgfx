@@ -44,7 +44,7 @@ PARAMS = {
                      "label": "Strength (× radius)"},
     "profile":      {"type": "enum", "default": "grow", "options": ["constant", "grow", "fade"]},
     "radius":       {"type": "float", "default": 0.5, "min": 0.01, "max": 4.0, "step": 0.01},
-    "center": {"type": "point", "default": [0.5, 0.5], "label": "Centre"},
+    "center": {"type": "point", "default": [0.5, 0.5], "min": -2.0, "max": 3.0, "label": "Centre"},
     "rays":         {"type": "int", "default": 0, "min": 0, "max": 500},
     "ray_contrast": {"type": "float", "default": 0.8, "min": 0.0, "max": 1.0, "step": 0.01},
     "seed":         {"type": "seed", "default": 1},
