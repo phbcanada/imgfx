@@ -17,7 +17,7 @@ import random
 from typing import Any
 
 from PySide6.QtCore import QPointF, QRectF, QSignalBlocker, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPalette, QPen
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPalette, QPen, QValidator
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -81,6 +81,49 @@ def _zero_mark(p: QPainter, widget: QWidget, x: float, y: float,
 
 _ZERO_HALF = 8.0  # the zero mark reaches this far above and below the track
 _TICK_HALF = 5.0  # tick marks: shorter, thinner and lighter than the zero mark
+
+
+class _Clamping:
+    """Spin box behaviour: a number typed beyond the bounds is kept while typing and
+    clamped on Enter or focus out. Qt's own spin boxes silently drop a keystroke that
+    leaves the range, so with bounds of −0.5 to 1.5 typing "-1" left "-"."""
+
+    def _number(self, text: str) -> float | None:
+        t = text.strip()
+        t = t.removeprefix(self.prefix()).removesuffix(self.suffix().strip()).strip()
+        t = t.replace(self.locale().groupSeparator(), "").replace(self.locale().decimalPoint(), ".")
+        try:
+            return float(t)
+        except ValueError:
+            return None
+
+    def _clamp(self, v: float) -> float:
+        return min(max(v, self.minimum()), self.maximum())
+
+    def validate(self, text, pos):
+        result = super().validate(text, pos)
+        state = result[0] if isinstance(result, tuple) else result
+        if state == QValidator.State.Invalid and self._number(text) is not None:
+            return (QValidator.State.Intermediate, text, pos)
+        return result
+
+    def fixup(self, text):
+        v = self._number(text)
+        return text if v is None else self.textFromValue(self._clamp(v))
+
+    def valueFromText(self, text):
+        v = self._number(text)
+        return super().valueFromText(text) if v is None else type(self.value())(self._clamp(v))
+
+
+class ClampingDoubleSpinBox(_Clamping, QDoubleSpinBox):
+    pass
+
+
+class ClampingSpinBox(_Clamping, QSpinBox):
+    def valueFromText(self, text):
+        v = self._number(text)
+        return super().valueFromText(text) if v is None else int(round(self._clamp(v)))
 
 
 class _ResetSlider(QSlider):
@@ -451,7 +494,7 @@ class _ParamEditor(QWidget):
             row = QHBoxLayout()
             spins = []
             for axis in ("x", "y"):
-                spin = QDoubleSpinBox()
+                spin = ClampingDoubleSpinBox()
                 spin.setRange(spec.min, spec.max)
                 spin.setDecimals(3)
                 spin.setSingleStep(spec.step or 0.01)
@@ -587,11 +630,11 @@ class _ParamEditor(QWidget):
 
     def _make_spin(self) -> QSpinBox | QDoubleSpinBox:
         if self.spec.type == "float":
-            spin = QDoubleSpinBox()
+            spin = ClampingDoubleSpinBox()
             spin.setDecimals(4)
             spin.setSingleStep(self.spec.step or 0.1)
         else:
-            spin = QSpinBox()
+            spin = ClampingSpinBox()
             spin.setSingleStep(int(self.spec.step or 1))
         spin.setRange(self.spec.min if self.spec.min is not None else -1e9,
                       self.spec.max if self.spec.max is not None else 1e9)

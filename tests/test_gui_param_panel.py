@@ -177,3 +177,39 @@ def test_angles_share_a_row_and_points_have_a_pick_button(app):
     assert seen[-1] == ("center", (0.25, 0.5))
     panel.set_value("center", (0.75, 0.125))
     assert spin.value() == 0.75 and seen[-1] == ("center", (0.25, 0.5))
+
+
+@pytest.mark.parametrize("typed, expected", [("-0.2", -0.2), ("-1", -0.5), ("-0.6", -0.5), ("3", 1.5), ("0.25", 0.25)])
+def test_point_boxes_take_any_typed_number_and_clamp_it(app, typed, expected):
+    # Qt's spin boxes drop a keystroke that leaves the range: with bounds of −0.5 to
+    # 1.5, typing "-1" left "-" and nothing could be entered.
+    from PySide6.QtTest import QTest
+
+    spec = _parse_param("center", {"type": "point", "default": [0.5, 0.5]}, [])
+    ed = _ParamEditor(spec)
+    seen = []
+    ed.changed.connect(seen.append)
+    spin = ed._xy[0]
+    spin.show()
+    spin.selectAll()
+    QTest.keyClicks(spin, typed)
+    assert spin.lineEdit().text() == typed            # every keystroke kept
+    QTest.keyClick(spin, Qt.Key.Key_Return)
+    assert spin.value() == pytest.approx(expected)
+    assert seen and seen[-1][0] == pytest.approx(expected)
+
+
+def test_number_boxes_clamp_typed_values_with_a_suffix(app):
+    from PySide6.QtTest import QTest
+
+    from imgfx.gui.param_panel import ClampingSpinBox
+
+    spin = ClampingSpinBox()
+    spin.setRange(1, 64)
+    spin.setSuffix(" px")
+    spin.setValue(10)
+    spin.show()
+    spin.selectAll()
+    QTest.keyClicks(spin, "100")
+    QTest.keyClick(spin, Qt.Key.Key_Return)
+    assert spin.value() == 64
