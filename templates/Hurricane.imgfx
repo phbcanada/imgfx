@@ -1,0 +1,82 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 3,
+ "kind": "template",
+ "name": "Hurricane",
+ "description": "The photo smeared round a spiral storm: a turbulent Wind Field rolled into a disc by Polar Remap (Vectors: turned), then Smear.",
+ "category": "Warp",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "anything colourful; the centre of the frame becomes the eye"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "wind_field",
+   "name": "Wind Field",
+   "values": {
+    "direction": -25.0,
+    "spread": 0.0,
+    "amount": 4.0,
+    "turbulence": 50.0,
+    "gust_size": 20.0,
+    "detail": 3,
+    "seed": 1,
+    "follow": 0.0,
+    "blur": 2.0,
+    "smooth": 16.0,
+    "strength": 4.0
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "polar",
+   "name": "Polar Remap",
+   "values": {
+    "mode": "from polar",
+    "center": [
+     0.5,
+     0.5
+    ],
+    "radius": 1.0,
+    "rotate": 0.0,
+    "repeats": 1,
+    "edges": "clamp",
+    "vectors": "turned"
+   },
+   "inputs": [
+    2
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "smear",
+   "name": "Smear",
+   "values": {
+    "amount": 3.0,
+    "samples": 48,
+    "shape": "both sides",
+    "falloff": "box",
+    "edges": "mirror"
+   },
+   "inputs": [
+    1,
+    3
+   ]
+  }
+ ]
+}

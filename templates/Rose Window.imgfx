@@ -1,0 +1,209 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 3,
+ "kind": "template",
+ "name": "Rose Window",
+ "description": "Stained glass in twelve wedges: Voronoi cells and the photo rolled into the same disc by Polar Remap, Segment Mean, and grout drawn flat and rolled with them so it tapers to the centre.",
+ "category": "Tiles & Shards",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "anything with clear subjects"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "edges",
+   "name": "Edges",
+   "values": {
+    "blur": 3.0,
+    "strength": 3.0,
+    "threshold": 0.0
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     1,
+     1,
+     1
+    ],
+    "opacity": 0.3
+   },
+   "inputs": []
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "mask_combine",
+   "name": "Mask Combine",
+   "values": {
+    "operation": "max",
+    "invert_b": false,
+    "clip": true
+   },
+   "inputs": [
+    2,
+    3
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "voronoi",
+   "name": "Voronoi",
+   "values": {
+    "mode": "scatter",
+    "spacing": 160.0,
+    "threshold": 0.1,
+    "smooth": 4.0,
+    "seed": 1
+   },
+   "inputs": [
+    4
+   ]
+  },
+  {
+   "id": 6,
+   "kind": "algorithm",
+   "algorithm": "polar",
+   "name": "Polar Remap",
+   "values": {
+    "mode": "from polar",
+    "center": [
+     0.5,
+     0.5
+    ],
+    "radius": 1.0,
+    "rotate": 0.0,
+    "repeats": 12,
+    "edges": "mirror",
+    "vectors": "as they are"
+   },
+   "inputs": [
+    5
+   ]
+  },
+  {
+   "id": 7,
+   "kind": "algorithm",
+   "algorithm": "polar",
+   "name": "Polar Remap",
+   "values": {
+    "mode": "from polar",
+    "center": [
+     0.5,
+     0.5
+    ],
+    "radius": 1.0,
+    "rotate": 0.0,
+    "repeats": 12,
+    "edges": "mirror",
+    "vectors": "as they are"
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 8,
+   "kind": "algorithm",
+   "algorithm": "segment_mean",
+   "name": "Segment Mean",
+   "values": {
+    "mix": 1.0,
+    "jitter": 0.0,
+    "seed": 1
+   },
+   "inputs": [
+    7,
+    6
+   ]
+  },
+  {
+   "id": 9,
+   "kind": "algorithm",
+   "algorithm": "segment_mask",
+   "name": "Segment Mask",
+   "values": {
+    "mode": "borders",
+    "fraction": 0.5,
+    "width": 10.0,
+    "feather": 0.0,
+    "invert": false,
+    "seed": 1
+   },
+   "inputs": [
+    5
+   ]
+  },
+  {
+   "id": 10,
+   "kind": "algorithm",
+   "algorithm": "polar",
+   "name": "Polar Remap",
+   "values": {
+    "mode": "from polar",
+    "center": [
+     0.5,
+     0.5
+    ],
+    "radius": 1.0,
+    "rotate": 0.0,
+    "repeats": 12,
+    "edges": "mirror",
+    "vectors": "as they are"
+   },
+   "inputs": [
+    9
+   ]
+  },
+  {
+   "id": 11,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     0.08,
+     0.07,
+     0.06
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 12,
+   "kind": "algorithm",
+   "algorithm": "mask_merge",
+   "name": "Mask Merge",
+   "values": {
+    "opacity": 1.0,
+    "softness": 0.0,
+    "invert": false,
+    "align": "fill"
+   },
+   "inputs": [
+    8,
+    11,
+    10
+   ]
+  }
+ ]
+}

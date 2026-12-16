@@ -1,0 +1,133 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 3,
+ "kind": "template",
+ "name": "Hyperspace",
+ "description": "Streaks rushing down a six-sided tunnel: a Wind Field and the photo through the same Tunnel (the field's Vectors turned and scaled), then Smear along it.",
+ "category": "Warp",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "anything with varied colour"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "wind_field",
+   "name": "Wind Field",
+   "values": {
+    "direction": 0.0,
+    "spread": 0.0,
+    "amount": 6.0,
+    "turbulence": 15.0,
+    "gust_size": 30.0,
+    "detail": 3,
+    "seed": 1,
+    "follow": 0.0,
+    "blur": 2.0,
+    "smooth": 16.0,
+    "strength": 4.0
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "tunnel",
+   "name": "Tunnel",
+   "values": {
+    "sides": 6,
+    "fov": 100.0,
+    "vanishing": [
+     0.5,
+     0.5
+    ],
+    "roll": 0.0,
+    "off_centre": 0.0,
+    "toward": -90.0,
+    "orientation": "down the tunnel",
+    "mapping": "each face",
+    "tiles": 1.0,
+    "repeats": 4.0,
+    "travel": 0.0,
+    "repeat": "mirror",
+    "end": "open",
+    "length": 3.0,
+    "shading": 0.3,
+    "fog": 0.0,
+    "fog_color": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "vectors": "turned and scaled"
+   },
+   "inputs": [
+    2
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "tunnel",
+   "name": "Tunnel",
+   "values": {
+    "sides": 6,
+    "fov": 100.0,
+    "vanishing": [
+     0.5,
+     0.5
+    ],
+    "roll": 0.0,
+    "off_centre": 0.0,
+    "toward": -90.0,
+    "orientation": "down the tunnel",
+    "mapping": "each face",
+    "tiles": 1.0,
+    "repeats": 4.0,
+    "travel": 0.0,
+    "repeat": "mirror",
+    "end": "open",
+    "length": 3.0,
+    "shading": 0.3,
+    "fog": 0.0,
+    "fog_color": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "vectors": "as they are"
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "smear",
+   "name": "Smear",
+   "values": {
+    "amount": 2.0,
+    "samples": 48,
+    "shape": "trail",
+    "falloff": "box",
+    "edges": "clamp"
+   },
+   "inputs": [
+    4,
+    3
+   ]
+  }
+ ]
+}

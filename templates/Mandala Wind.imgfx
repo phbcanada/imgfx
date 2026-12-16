@@ -1,0 +1,111 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 3,
+ "kind": "template",
+ "name": "Mandala Wind",
+ "description": "Brush-stroke petals: a turbulent Wind Field and the photo through the same Fractal Fold (the field's Vectors turned, so the strokes fold with the pattern), then Smear.",
+ "category": "Warp",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "a subject near the centre works best"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "wind_field",
+   "name": "Wind Field",
+   "values": {
+    "direction": 30.0,
+    "spread": 0.0,
+    "amount": 3.0,
+    "turbulence": 70.0,
+    "gust_size": 15.0,
+    "detail": 3,
+    "seed": 1,
+    "follow": 0.3,
+    "blur": 2.0,
+    "smooth": 16.0,
+    "strength": 4.0
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "fractal_fold",
+   "name": "Fractal Fold",
+   "values": {
+    "symmetry": 6,
+    "levels": 2,
+    "level_size": 0.6,
+    "twist": 0.0,
+    "spacing": 0.4,
+    "source": [
+     0.5,
+     0.5
+    ],
+    "source_zoom": 1.0,
+    "source_rotate": 0.0,
+    "edges": "mirror",
+    "show_source": false,
+    "vectors": "turned"
+   },
+   "inputs": [
+    2
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "fractal_fold",
+   "name": "Fractal Fold",
+   "values": {
+    "symmetry": 6,
+    "levels": 2,
+    "level_size": 0.6,
+    "twist": 0.0,
+    "spacing": 0.4,
+    "source": [
+     0.5,
+     0.5
+    ],
+    "source_zoom": 1.0,
+    "source_rotate": 0.0,
+    "edges": "mirror",
+    "show_source": false,
+    "vectors": "as they are"
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "smear",
+   "name": "Smear",
+   "values": {
+    "amount": 2.5,
+    "samples": 48,
+    "shape": "both sides",
+    "falloff": "box",
+    "edges": "mirror"
+   },
+   "inputs": [
+    4,
+    3
+   ]
+  }
+ ]
+}
