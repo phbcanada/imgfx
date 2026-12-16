@@ -16,10 +16,12 @@ _BORDERS = {"clamp": cv2.BORDER_REPLICATE, "mirror": cv2.BORDER_REFLECT_101, "wr
 _MAX_CHANNELS = 4  # remap handles at most this many channels at once
 
 
-def sample(arr: np.ndarray, x: np.ndarray, y: np.ndarray, edges: str = "clamp") -> np.ndarray:
+def sample(arr: np.ndarray, x: np.ndarray, y: np.ndarray, edges: str = "clamp",
+           nearest: bool = False) -> np.ndarray:
     """`arr` (H×W or H×W×C float) looked up at positions (x, y), each an h×w array.
     Returns an h×w(×C) float32 array. `edges` says what lies beyond the array: the
-    nearest edge pixel ("clamp"), a mirror image ("mirror") or the opposite side ("wrap")."""
+    nearest edge pixel ("clamp"), a mirror image ("mirror") or the opposite side ("wrap").
+    `nearest` takes the nearest pixel instead of interpolating (see `sample_labels`)."""
     if edges not in _BORDERS:
         raise ValueError(f"edges must be one of {list(EDGES)}, got {edges!r}")
     src = np.ascontiguousarray(arr, dtype=np.float32)
@@ -27,7 +29,8 @@ def sample(arr: np.ndarray, x: np.ndarray, y: np.ndarray, edges: str = "clamp") 
     my = np.ascontiguousarray(y, dtype=np.float32)
 
     def remap(a):
-        out = cv2.remap(a, mx, my, cv2.INTER_LINEAR, borderMode=_BORDERS[edges])
+        how = cv2.INTER_NEAREST if nearest else cv2.INTER_LINEAR
+        out = cv2.remap(a, mx, my, how, borderMode=_BORDERS[edges])
         return out.reshape(*mx.shape, *a.shape[2:])  # remap drops a trailing axis of 1
 
     if src.ndim == 2 or src.shape[2] <= _MAX_CHANNELS:
@@ -46,15 +49,25 @@ def grid(height: int, width: int) -> tuple[np.ndarray, np.ndarray]:
 _FLAT_ROW = 4096  # remap's maps are at most 32767 wide, so flat lookups are folded into rows
 
 
-def _sample_flat(arr: np.ndarray, x: np.ndarray, y: np.ndarray, edges: str) -> np.ndarray:
+def _sample_flat(arr: np.ndarray, x: np.ndarray, y: np.ndarray, edges: str, nearest: bool = False) -> np.ndarray:
     """`sample` at 1-D positions (any length): returns n(×C)."""
     n = x.size
     rows = max(1, -(-n // _FLAT_ROW))
     pad = rows * _FLAT_ROW - n
     fx = np.pad(x.astype(np.float32, copy=False), (0, pad)).reshape(rows, _FLAT_ROW)
     fy = np.pad(y.astype(np.float32, copy=False), (0, pad)).reshape(rows, _FLAT_ROW)
-    out = sample(arr, fx, fy, edges)
+    out = sample(arr, fx, fy, edges, nearest)
     return out.reshape(rows * _FLAT_ROW, *out.shape[2:])[:n]
+
+
+def sample_labels(labels: np.ndarray, x: np.ndarray, y: np.ndarray, edges: str = "clamp") -> np.ndarray:
+    """A labels array (H×W int) looked up at positions (x, y) of any shape: the
+    nearest pixel's id, never a blend of ids. Returns int32 of x's shape. Ids pass
+    through float32, exact up to 2²⁴."""
+    shape = np.shape(x)
+    src = np.asarray(labels, np.float32)
+    out = _sample_flat(src, np.ravel(x), np.ravel(y), edges, nearest=True)
+    return np.rint(out).astype(np.int32).reshape(shape)
 
 
 _LEVEL_SCALE = 2 ** -0.5  # a footprint f reads levels with pixels f / √2 wide (see Pyramid)
@@ -171,3 +184,95 @@ def sample_filtered(arr: np.ndarray, x: np.ndarray, y: np.ndarray, footprint, ed
     """`sample`, averaged over each position's footprint (see `Pyramid`). For repeated
     lookups in the same array, keep a `Pyramid` instead."""
     return Pyramid(arr, edges).sample(x, y, footprint)
+
+
+# --- carrying fields through a warp -------------------------------------------------
+
+# What a distortion does to the vectors of a vector field it moves (its Vectors setting).
+VECTORS = ("as they are", "scaled", "turned", "turned and scaled")
+_TINY_DET = 1e-4  # local area changes are capped at 1 / this, so singular points stay finite
+
+
+def edge_sign(t: np.ndarray, n: int, edges: str) -> np.ndarray:
+    """−1 where a lookup at position t (pixel coordinates) in an array n pixels long
+    reads a mirror image (`edges` "mirror", beyond the array), else 1."""
+    if edges != "mirror" or n < 2:
+        return np.ones(np.shape(t), np.float32)
+    m = np.mod(t, 2 * (n - 1))
+    return np.where(m > n - 1, np.float32(-1), np.float32(1))
+
+
+def jacobian(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """How lookup positions (x, y) (h×w each) move per output pixel right (du) and
+    down (dv), each h×w×2, by one-sided differences: at each pixel the smaller of the
+    two, so a seam where positions jump (wrapping round a circle) doesn't count."""
+    def diff(a, axis):
+        if a.shape[axis] < 2:
+            return np.zeros(a.shape, np.float32)
+        d = np.diff(a.astype(np.float32, copy=False), axis=axis)
+        first = np.take(d, [0], axis=axis)
+        last = np.take(d, [-1], axis=axis)
+        fwd = np.concatenate([d, last], axis=axis)
+        bwd = np.concatenate([first, d], axis=axis)
+        return np.where(np.abs(fwd) <= np.abs(bwd), fwd, bwd)
+    du = np.stack([diff(x, 1), diff(y, 1)], axis=-1)
+    dv = np.stack([diff(x, 0), diff(y, 0)], axis=-1)
+    return du, dv
+
+
+def carry_vectors(vals: np.ndarray, du: np.ndarray, dv: np.ndarray, how: str,
+                  x: np.ndarray | None = None, y: np.ndarray | None = None,
+                  size: tuple[int, int] | None = None, edges: str = "clamp") -> np.ndarray:
+    """Vectors `vals` (…×2, in pixels of the source, x right, y down) looked up through
+    a warp, made into vectors of the output as `how` (one of VECTORS) says.
+
+    `du` and `dv` (…×2) are how far the lookup position moves in the source per output
+    pixel right and down: the Jacobian J of the output → source map. The warp itself
+    (source → output) has the Jacobian M = J⁻¹ at each pixel, and:
+      "as they are"        leaves the vectors alone;
+      "scaled"             scales them by M's change of size, √|det M| (a warp that
+                           enlarges 2× doubles them; no turn);
+      "turned"             turns them by M's rotation (its closest rotation, or
+                           reflection where the warp mirrors), keeping their length;
+      "turned and scaled"  applies M itself (shear included), so the field is carried
+                           exactly as the warp moves the image.
+    When x, y (the lookup positions), `size` (the source's width and height) and
+    `edges` are given, lookups that read a mirror image beyond the source count as
+    mirrored too."""
+    if how == "as they are":
+        return vals
+    if how not in VECTORS:
+        raise ValueError(f"vectors must be one of {list(VECTORS)}, got {how!r}")
+    a, c = du[..., 0].astype(np.float32), du[..., 1].astype(np.float32)
+    b, d = dv[..., 0].astype(np.float32), dv[..., 1].astype(np.float32)
+    if x is not None and edges == "mirror":
+        sx = np.reshape(edge_sign(x, size[0], edges), a.shape)
+        sy = np.reshape(edge_sign(y, size[1], edges), a.shape)
+        a, b, c, d = a * sx, b * sx, c * sy, d * sy
+    det = a * d - b * c
+    det = np.where(det < 0, np.minimum(det, -_TINY_DET), np.maximum(det, _TINY_DET)).astype(np.float32)
+    vx, vy = vals[..., 0], vals[..., 1]
+    if how == "scaled":
+        k = 1 / np.sqrt(np.abs(det))
+        return np.stack([vx * k, vy * k], axis=-1).astype(np.float32)
+    m00, m01, m10, m11 = d / det, -b / det, -c / det, a / det
+    if how == "turned":
+        flip = det < 0  # the warp mirrors here: the closest orthogonal map is a reflection
+        ang = np.where(flip, np.arctan2(m10 + m01, m00 - m11), np.arctan2(m10 - m01, m00 + m11))
+        cs, sn = np.cos(ang), np.sin(ang)
+        m00, m01, m10, m11 = cs, np.where(flip, sn, -sn), sn, np.where(flip, -cs, cs)
+    return np.stack([m00 * vx + m01 * vy, m10 * vx + m11 * vy], axis=-1).astype(np.float32)
+
+
+def sample_any(arr: np.ndarray, x: np.ndarray, y: np.ndarray, edges: str = "clamp",
+               vectors: str = "as they are") -> np.ndarray:
+    """`sample` for any stage array: labels take the nearest pixel (`sample_labels`),
+    and a vector field's vectors are carried through the warp as `vectors` says
+    (`carry_vectors`, with the Jacobian of the positions measured by `jacobian`)."""
+    if np.issubdtype(arr.dtype, np.integer):
+        return sample_labels(arr, x, y, edges)
+    out = sample(arr, x, y, edges)
+    if arr.ndim == 3 and arr.shape[2] == 2 and vectors != "as they are":
+        du, dv = jacobian(x, y)
+        out = carry_vectors(out, du, dv, vectors, x, y, (arr.shape[1], arr.shape[0]), edges)
+    return out

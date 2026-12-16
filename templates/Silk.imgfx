@@ -105,7 +105,8 @@
    "values": {
     "amount": 1.0,
     "steps": 24,
-    "edges": "mirror"
+    "edges": "mirror",
+    "vectors": "as they are"
    },
    "inputs": [
     4,

@@ -27,6 +27,13 @@ reflects the image (seamless), "clamp" repeats its edge pixels, "wrap" tiles it,
 and "transparent" leaves those places empty, so an rgb image becomes rgba (a
 scalar becomes 0 there), with anti-aliased borders.
 
+The image may also be a field: a mask, labels (the nearest pixel's id, 0 beyond a
+transparent edge) or a vector field (zero beyond a transparent edge). Vectors says
+what happens to a field's offsets: kept as they are, so the whole pattern flows
+one way, or scaled and turned with the folds, so the flow is mirrored and turned
+with the pattern (see `imgfx.warp.carry_vectors`). Vectors has no effect on other
+inputs.
+
 Show source area shows the image itself instead, dimmed except for the pixels the
 pattern uses, so it is easy to see which part of the image Source and Source zoom
 pick out.
@@ -58,8 +65,8 @@ from imgfx import warp
 NAME = "Fractal Fold"
 CATEGORY = "Distort"
 DESCRIPTION = "A kaleidoscope nested inside itself: Pattern sets the geometry, Source the part of the image used."
-INPUTS = {"image": ["image", "scalar"]}
-OUTPUT = ["rgb", "rgba", "scalar"]  # the input's type; rgb becomes rgba with transparent edges
+INPUTS = {"image": ["image", "scalar", "vector", "labels"]}
+OUTPUT = ["rgb", "rgba", "scalar", "vector", "labels"]  # the input's type; rgb becomes rgba with transparent edges
 PARAMS = {
     "symmetry":    {"type": "int", "default": 6, "min": 1, "max": 16},
     "levels":      {"type": "int", "default": 4, "min": 1, "max": 8},
@@ -71,6 +78,7 @@ PARAMS = {
     "source_rotate": {"type": "angle", "default": 0.0, "step": 1.0},
     "edges":       {"type": "enum", "default": "mirror", "options": ["mirror", "clamp", "wrap", "transparent"]},
     "show_source": {"type": "bool", "default": False, "label": "Show source area"},
+    "vectors":     {"type": "enum", "default": "as they are", "options": list(warp.VECTORS)},
 }
 
 _SHARP = 2 ** 0.5  # footprints up to this read the source directly (see warp.Pyramid)
@@ -105,7 +113,8 @@ def _reflect(t, n):
     return np.where(t > n - 1, period - t, t)
 
 
-def run(image, symmetry, levels, level_size, twist, spacing, source, source_zoom, source_rotate, edges, show_source, ctx):
+def run(image, symmetry, levels, level_size, twist, spacing, source, source_zoom, source_rotate, edges, show_source,
+        vectors, ctx):
     h, w = image.shape[:2]
     unit = np.float32(min(w, h) / 2)
     # Pattern space: x right, y up, in units of half the short side, around the canvas centre.
@@ -144,6 +153,7 @@ def run(image, symmetry, levels, level_size, twist, spacing, source, source_zoom
 
     transparent = edges == "transparent"
     mode = "clamp" if transparent else edges
+    labels = np.issubdtype(image.dtype, np.integer)
 
     if show_source:
         if edges == "mirror":
@@ -161,6 +171,8 @@ def run(image, symmetry, levels, level_size, twist, spacing, source, source_zoom
         gap = int(np.ceil(1 / source_zoom))  # minified lookups leave gaps this wide
         if gap > 1:
             used = cv2.dilate(used, np.ones((gap + 1, gap + 1), np.uint8))
+        if labels:
+            return np.where(used > 0, image, 0).astype(np.int32)
         gain = np.where(used > 0, np.float32(1), np.float32(_DIM))
         if image.ndim == 2:
             return image * gain
@@ -170,10 +182,14 @@ def run(image, symmetry, levels, level_size, twist, spacing, source, source_zoom
         return out
 
     reach = max(np.hypot(*du.T).max(), np.hypot(*dv.T).max())
-    if reach <= _SHARP:
+    if labels:
+        out = warp.sample_labels(image, u, v, mode)
+    elif reach <= _SHARP:
         out = warp.sample(image, u, v, mode)
     else:
         out = warp.Pyramid(image, mode).sample_aniso(u.ravel(), v.ravel(), du, dv).reshape(h, w, *image.shape[2:])
+    if image.ndim == 3 and image.shape[2] == 2:
+        out = warp.carry_vectors(out, du.reshape(h, w, 2), dv.reshape(h, w, 2), vectors, u, v, (w, h), mode)
     if not transparent:
         return out
 
@@ -184,6 +200,8 @@ def run(image, symmetry, levels, level_size, twist, spacing, source, source_zoom
         return np.clip(inside + 0.5, 0, 1)
     cover = (side(u.ravel(), w, du[:, 0], dv[:, 0]) * side(v.ravel(), h, du[:, 1], dv[:, 1]))
     cover = cover.reshape(h, w).astype(np.float32)
+    if labels:
+        return np.where(cover >= 0.5, out, 0).astype(np.int32)
     if image.ndim == 2:
         return out * cover
     out = out * cover[..., None]

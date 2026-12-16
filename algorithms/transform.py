@@ -21,6 +21,12 @@ image becomes rgba (scalars become 0 there), with anti-aliased borders; the othe
 repeat the image's edge pixels, mirror it or tile it. Where a tilted card's plane
 passes behind the camera (beyond the horizon) the result is always empty.
 
+The image may also be a field: a mask, labels (the nearest pixel's id, 0 beyond a
+transparent edge) or a vector field (zero beyond a transparent edge). Vectors says
+what happens to a field's offsets: kept as they are, or scaled and turned with the
+transform, so a rotated field points the rotated way (see
+`imgfx.warp.carry_vectors`). Vectors has no effect on other inputs.
+
 Filtering: each output pixel averages the area of the source it covers (a mip
 pyramid with anisotropic lookups, `warp.Pyramid.sample_aniso`), so shrinking and
 steep perspective don't shimmer or alias.
@@ -36,8 +42,8 @@ from imgfx import warp
 NAME = "Transform"
 CATEGORY = "Distort"
 DESCRIPTION = "Scale, rotate and move the image, and tilt it in perspective."
-INPUTS = {"image": ["image", "scalar"]}
-OUTPUT = ["rgb", "rgba", "scalar"]
+INPUTS = {"image": ["image", "scalar", "vector", "labels"]}
+OUTPUT = ["rgb", "rgba", "scalar", "vector", "labels"]
 PARAMS = {
     "position": {"type": "point", "default": [0.5, 0.5]},
     "scale":    {"type": "float", "default": 1.0, "min": 0.05, "max": 2.0, "step": 0.01},
@@ -49,6 +55,7 @@ PARAMS = {
     "flip_h":   {"type": "bool", "default": False, "label": "Flip horizontal"},
     "flip_v":   {"type": "bool", "default": False, "label": "Flip vertical"},
     "edges":    {"type": "enum", "default": "transparent", "options": ["transparent", *warp.EDGES]},
+    "vectors":  {"type": "enum", "default": "as they are", "options": list(warp.VECTORS)},
 }
 
 _SHARP = 2 ** 0.5  # footprints up to this read the source directly (see warp.Pyramid)
@@ -72,7 +79,7 @@ def homography(w, h, position, scale, rotate, pitch, yaw, fov, flip_h=False, fli
     return camera @ card @ centre
 
 
-def run(image, position, scale, rotate, pitch, yaw, fov, flip_h, flip_v, edges, ctx):
+def run(image, position, scale, rotate, pitch, yaw, fov, flip_h, flip_v, edges, vectors, ctx):
     h, w = image.shape[:2]
     inv = np.linalg.inv(homography(w, h, position, scale, rotate, pitch, yaw, fov, flip_h, flip_v)).astype(np.float32)
     x = np.arange(w, dtype=np.float32)[None, :] + 0.5
@@ -103,6 +110,10 @@ def run(image, position, scale, rotate, pitch, yaw, fov, flip_h, flip_v, edges, 
         cover = front.astype(np.float32)
         live = front
 
+    if np.issubdtype(image.dtype, np.integer):  # labels: the nearest pixel's id, 0 where uncovered
+        ids = warp.sample_labels(image, u - 0.5, v - 0.5, mode)
+        return np.where(cover >= 0.5, ids, 0).astype(np.int32)
+
     out = np.zeros((h, w, *image.shape[2:]), np.float32)
     sel = np.flatnonzero(live)
     if sel.size:
@@ -115,6 +126,8 @@ def run(image, position, scale, rotate, pitch, yaw, fov, flip_h, flip_v, edges, 
             su, sv = u.ravel()[sel] - 0.5, v.ravel()[sel] - 0.5
             vals = warp.Pyramid(image, mode).sample_aniso(su, sv, jac_u, jac_v)
             out.reshape(-1, *image.shape[2:])[sel] = vals
+    if image.ndim == 3 and image.shape[2] == 2:
+        out = warp.carry_vectors(out, du, dv, vectors, u - 0.5, v - 0.5, (w, h), mode)
 
     out *= cover if image.ndim == 2 else cover[..., None]
     if transparent and image.ndim == 3 and image.shape[2] == 3:

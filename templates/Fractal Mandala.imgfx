@@ -36,7 +36,8 @@
     "source_zoom": 1.0,
     "source_rotate": 0.0,
     "edges": "mirror",
-    "show_source": false
+    "show_source": false,
+    "vectors": "as they are"
    },
    "inputs": [
     1

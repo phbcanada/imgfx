@@ -32,7 +32,8 @@
     "radius": 1.0,
     "rotate": 0.0,
     "repeats": 1,
-    "edges": "clamp"
+    "edges": "clamp",
+    "vectors": "as they are"
    },
    "inputs": [
     1
@@ -98,7 +99,8 @@
     "radius": 1.0,
     "rotate": 0.0,
     "repeats": 1,
-    "edges": "clamp"
+    "edges": "clamp",
+    "vectors": "as they are"
    },
    "inputs": [
     4

@@ -15,7 +15,11 @@ is fetched from beyond the image, for the field and the image alike.
 
 Resolution: vectors scale with the image and the number of steps is fixed, so each
 path covers the same part of the image at every scale. Masks (scalars) can be
-advected too, e.g. to stir a mask before using it.
+advected too, e.g. to stir a mask before using it, and so can labels (the nearest
+pixel's id) and vector fields: Vectors says whether their offsets stay as they are
+or also scale and turn with the flow (see `imgfx.warp.carry_vectors`; "turned"
+swings a field's directions round a vortex with the content). Vectors has no effect
+on other inputs.
 """
 
 import cv2
@@ -26,19 +30,20 @@ from imgfx import warp
 NAME = "Advect"
 CATEGORY = "Distort"
 DESCRIPTION = "Carry the image along a vector field in small steps, following its curves (smoke, ink, vortices)."
-INPUTS = {"image": ["image", "scalar"], "field": "vector"}
+INPUTS = {"image": ["image", "scalar", "vector", "labels"], "field": "vector"}
 OUTPUT = "same"
 PARAMS = {
     "amount": {"type": "float", "default": 1.0, "min": -20.0, "max": 20.0, "step": 0.01},
     "steps":  {"type": "int", "default": 16, "min": 1, "max": 200},
     "edges":  {"type": "enum", "default": "clamp", "options": list(warp.EDGES)},
+    "vectors": {"type": "enum", "default": "as they are", "options": list(warp.VECTORS)},
 }
 
 
-def run(image, field, amount, steps, edges, ctx):
+def run(image, field, amount, steps, edges, vectors, ctx):
     x, y = warp.grid(*image.shape[:2])
     if amount == 0:
-        return np.array(image, np.float32)
+        return np.array(image)
     k = np.float32(-amount / steps)  # backwards in time: where did this pixel's content come from?
     half = np.float32(k / 2)
     mx, my = np.empty_like(x), np.empty_like(y)
@@ -49,4 +54,4 @@ def run(image, field, amount, steps, edges, ctx):
         v = warp.sample(field, mx, my, edges)
         cv2.scaleAdd(np.ascontiguousarray(v[..., 0]), float(k), x, dst=x)
         cv2.scaleAdd(np.ascontiguousarray(v[..., 1]), float(k), y, dst=y)
-    return warp.sample(image, x, y, edges)
+    return warp.sample_any(image, x, y, edges, vectors)

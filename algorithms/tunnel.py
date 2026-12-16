@@ -61,6 +61,12 @@ Look:
                faster (a squared exponential, as OpenGL's EXP2 fog): at 1, half
                way one tube width from the camera, 1/16 two widths away
 
+Fields: the image may also be a mask, labels (the nearest pixel's id) or a vector
+field. Fields get no Shading or Fog, and what lies beyond is 0 (no segment, no
+offset). Vectors says what happens to a field's offsets: kept as they are, or
+scaled and turned with the walls, so they recede and turn in perspective (see
+`imgfx.warp.carry_vectors`). Vectors has no effect on other inputs.
+
 How it works: each wall is a plane, so every output pixel's ray hits the nearest
 wall in front of it exactly (no ray marching) and the wall's texture position is a
 projective function of the pixel, as for Transform's tilted card. Its derivatives
@@ -78,8 +84,8 @@ from imgfx import warp
 NAME = "Tunnel"
 CATEGORY = "Distort"
 DESCRIPTION = "Tile the image over the walls of an n-sided tube, seen from inside, with an optional end wall."
-INPUTS = {"image": ["image", "scalar"]}
-OUTPUT = ["rgb", "rgba", "scalar"]
+INPUTS = {"image": ["image", "scalar", "vector", "labels"]}
+OUTPUT = ["rgb", "rgba", "scalar", "vector", "labels"]
 PARAMS = {
     "sides":      {"type": "int", "default": 4, "min": 3, "max": 12},
     "fov":        {"type": "float", "default": 90.0, "min": 20.0, "max": 150.0, "step": 1.0,
@@ -102,6 +108,7 @@ PARAMS = {
     "shading":    {"type": "float", "default": 0.3, "min": 0.0, "max": 1.0, "step": 0.01},
     "fog":        {"type": "float", "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.01},
     "fog_color":  {"type": "color", "default": [0.0, 0.0, 0.0], "label": "Fog colour"},
+    "vectors":    {"type": "enum", "default": "as they are", "options": list(warp.VECTORS)},
 }
 
 _EPS = 1e-9
@@ -167,9 +174,13 @@ def _near_depth(m, f, w, h, o, nx, ny):
 
 
 def run(image, sides, fov, vanishing, roll, off_centre, toward, orientation, mapping, tiles, repeats, travel, repeat,
-        end, length, shading, fog, fog_color, ctx):
+        end, length, shading, fog, fog_color, vectors, ctx):
     h, w = image.shape[:2]
     n_sides = int(sides)
+    labels = np.issubdtype(image.dtype, np.integer)
+    field = image.ndim == 3 and image.shape[2] == 2  # a vector field
+    if labels or field:
+        shading, fog = 0.0, 0.0  # fields aren't lit
 
     # Camera: x right, y down, z forward; the tube's frame has its axis along e3.
     f = (max(w, h) / 2) / np.tan(np.radians(fov) / 2)
@@ -294,8 +305,22 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, orientation, map
     else:
         outside = (pz < z_near - 1e-6).astype(np.float64)  # only rays looking back out of the tube
 
-    pyramid = warp.Pyramid(image, repeat)
+    if labels:  # one id per pixel: no partial coverage
+        cover = (cover >= 0.5).astype(np.float64)
+        outside = (outside >= 0.5).astype(np.float64)
+    pyramid = None if labels else warp.Pyramid(image, repeat)
     shape = image.shape[2:]
+
+    def look(x, y, jx, jy):
+        """The image at positions x, y (1-D), whose change per output pixel right
+        and down is jx, jy (n×2): filtered, ids for labels, vectors carried."""
+        if labels:
+            return warp.sample_labels(image, x, y, repeat).astype(np.float32)
+        vals = pyramid.sample_aniso(x, y, jx, jy)
+        if field:
+            vals = warp.carry_vectors(vals, jx, jy, vectors, x, y, (w, h), repeat)
+        return vals
+
     fog_value = np.asarray(fog_color, np.float32)
     if image.ndim == 2:
         fog_value = np.float32(np.asarray(ctx.luminance(fog_value[None, None]))).reshape(())
@@ -303,6 +328,8 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, orientation, map
 
     def finish(vals, lit, fade):
         """Shade and fog looked-up values (n × C or n): premultiplied, alpha kept."""
+        if labels or field:
+            return vals
         lit, fade = lit.astype(np.float32), fade.astype(np.float32)
         if vals.ndim == 1:
             return vals * lit * fade + fog_value * (1 - fade)
@@ -327,20 +354,20 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, orientation, map
         fv = h / 2 + k * (qx * ed[0] + qy * ed[1]) - 0.5
         fdu = np.stack([k * (qxx * er[0] + qxy * er[1]), k * (qxx * ed[0] + qxy * ed[1])], axis=-1)
         fdv = np.stack([k * (qyx * er[0] + qyy * er[1]), k * (qyx * ed[0] + qyy * ed[1])], axis=-1)
-        vals = pyramid.sample_aniso(fu.ravel()[sel], fv.ravel()[sel],
-                                    fdu.reshape(-1, 2)[sel], fdv.reshape(-1, 2)[sel])
+        vals = look(fu.ravel()[sel], fv.ravel()[sel], fdu.reshape(-1, 2)[sel], fdv.reshape(-1, 2)[sel])
         lit = 1 - shading * (1 - np.clip(c[2] / clen, 0, 1))
         fade = _fade(fog, pl["t"] * clen)
         vals = finish(vals, lit.ravel()[sel], fade.ravel()[sel])
         return np.where(pl["ahead"].ravel()[sel].reshape(-1, *([1] * (vals.ndim - 1))), vals, fill)
 
     fill = fog_value if image.ndim == 2 or rgb else np.append(fog_value, np.float32(1))  # a plain backdrop
+    if labels or field:
+        fill = np.zeros(shape, np.float32)
     result = np.zeros((h * w, *shape), np.float32)
     cover_f, outside_f = cover.ravel(), outside.ravel()
     sel = np.flatnonzero((cover_f < 1) & (outside_f < 1))
     if sel.size:
-        vals = pyramid.sample_aniso(u.ravel()[sel], v.ravel()[sel],
-                                    du.reshape(-1, 2)[sel], dv.reshape(-1, 2)[sel])
+        vals = look(u.ravel()[sel], v.ravel()[sel], du.reshape(-1, 2)[sel], dv.reshape(-1, 2)[sel])
         result[sel] = weighted(finish(vals, lit_wall.ravel()[sel], fade_wall.ravel()[sel]), 1 - cover_f[sel])
     if end == "image":
         sel = np.flatnonzero((cover_f > 0) & (outside_f < 1))
@@ -355,6 +382,8 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, orientation, map
             result[sel] += weighted(np.broadcast_to(fill, (sel.size, *shape)), outside_f[sel])
 
     result = result.reshape(h, w, *shape)
+    if labels:
+        return np.rint(result).astype(np.int32)
     if end == "transparent" and rgb:
         alpha = ((1 - cover) * (1 - outside)).astype(np.float32)
         return np.concatenate([result, alpha[..., None]], axis=2)

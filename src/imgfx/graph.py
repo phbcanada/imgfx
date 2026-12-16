@@ -245,6 +245,12 @@ class Pipeline:
             return None
         return found[0]
 
+    def _field_only(self, stage_id: int, algorithms: dict[str, Algorithm]) -> bool:
+        """Whether a stage is known to produce a vector field or labels, never an image
+        or a scalar."""
+        produced = self.produces(stage_id, algorithms)
+        return produced != "unknown" and all(t in ("vector", "labels") for t in _options(produced))
+
     def compatible(self, declared: str, stage_id: int, algorithms: dict[str, Algorithm]) -> bool:
         """Whether stage `stage_id` can feed an input declared as `declared`, as it is
         or through a conversion (an rgba image as a scalar, a scalar as an image)."""
@@ -286,8 +292,12 @@ class Pipeline:
             how = {sid: self.connection(declared, sid, algorithms, certain=True) for sid in earlier}
             fits = [sid for sid in earlier if how[sid] is not None]
             # Stages that fit as they are come before conversions (stable: nearest first
-            # within each group); the first input also passes over secondary files.
-            fits.sort(key=lambda sid: (how[sid] != "", k == 0 and sid in secondary))
+            # within each group); fields (vectors, labels) come after images and scalars
+            # for an input that takes both (a distortion's image), and the first input
+            # also passes over secondary files.
+            takes_picture = any(fields.accepts(declared, t) for t in ("rgb", "rgba", "scalar"))
+            fits.sort(key=lambda sid: (how[sid] != "", takes_picture and self._field_only(sid, algorithms),
+                                       k == 0 and sid in secondary))
             unused = [sid for sid in fits if sid not in inputs]
             inputs.append(unused[0] if unused else fits[0] if fits else None)
         stage = AlgoStage(self._new_id(), alg.id, dict(values if values is not None else alg.defaults()), tuple(inputs))

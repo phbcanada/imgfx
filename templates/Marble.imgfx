@@ -96,7 +96,8 @@
    "name": "Displace",
    "values": {
     "amount": 1.0,
-    "edges": "mirror"
+    "edges": "mirror",
+    "vectors": "as they are"
    },
    "inputs": [
     3,

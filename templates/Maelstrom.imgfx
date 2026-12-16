@@ -46,7 +46,8 @@
    "values": {
     "amount": 1.0,
     "steps": 64,
-    "edges": "mirror"
+    "edges": "mirror",
+    "vectors": "as they are"
    },
    "inputs": [
     1,

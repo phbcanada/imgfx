@@ -15,7 +15,12 @@ image all the way round.
 
 Edges says what is fetched from beyond the source: beyond the image for "to
 polar", beyond Radius for "from polar" (around the circle the strip always wraps).
-Vector fields aren't accepted: their directions would need turning too.
+
+The image may also be a field: a mask, labels (the nearest pixel's id) or a vector
+field. Vectors says what happens to a field's offsets: they keep their directions
+("as they are"), or scale and turn with the remap, so a field pointing outward
+becomes one pointing down the strip (see `imgfx.warp.carry_vectors`). Vectors has
+no effect on other inputs.
 
 Radius is a fraction of half the canvas diagonal, so at 1 with the centre in the
 middle the strip reaches exactly into the corners whatever the canvas's shape.
@@ -31,7 +36,7 @@ from imgfx import warp
 NAME = "Polar Remap"
 CATEGORY = "Distort"
 DESCRIPTION = "Unroll the image around a centre into angle × distance, or roll it back into a disc."
-INPUTS = {"image": ["image", "scalar"]}
+INPUTS = {"image": ["image", "scalar", "vector", "labels"]}
 OUTPUT = "same"
 PARAMS = {
     "mode":     {"type": "enum", "default": "to polar", "options": ["to polar", "from polar"]},
@@ -40,10 +45,11 @@ PARAMS = {
     "rotate":   {"type": "angle", "default": 0.0, "step": 1.0},
     "repeats":  {"type": "int", "default": 1, "min": 1, "max": 64},
     "edges":    {"type": "enum", "default": "clamp", "options": list(warp.EDGES)},
+    "vectors":  {"type": "enum", "default": "as they are", "options": list(warp.VECTORS)},
 }
 
 
-def run(image, mode, center, radius, rotate, repeats, edges, ctx):
+def run(image, mode, center, radius, rotate, repeats, edges, vectors, ctx):
     h, w = image.shape[:2]
     cx, cy = np.float32(center[0] * w), np.float32(center[1] * h)
     r_px = np.float32(radius * np.hypot(w, h) / 2)
@@ -58,7 +64,7 @@ def run(image, mode, center, radius, rotate, repeats, edges, ctx):
         r = py / h * r_px
         sx = cx + r * np.cos(theta)
         sy = cy - r * np.sin(theta)  # y points down on screen
-        return warp.sample(image, sx - 0.5, sy - 0.5, edges)
+        return warp.sample_any(image, sx - 0.5, sy - 0.5, edges, vectors)
 
     dx, dy = px - cx, py - cy
     theta = np.arctan2(-dy, dx) - rot
@@ -67,4 +73,4 @@ def run(image, mode, center, radius, rotate, repeats, edges, ctx):
     # Pad one column on each side with the opposite edge, so columns wrap while
     # rows still follow Edges.
     src = np.concatenate([image[:, -1:], image, image[:, :1]], axis=1)
-    return warp.sample(src, u + 0.5, v - 0.5, edges)
+    return warp.sample_any(src, np.broadcast_to(u + 0.5, (h, w)), np.broadcast_to(v - 0.5, (h, w)), edges, vectors)

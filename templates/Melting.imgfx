@@ -147,7 +147,8 @@
    "values": {
     "amount": 1.0,
     "steps": 32,
-    "edges": "clamp"
+    "edges": "clamp",
+    "vectors": "as they are"
    },
    "inputs": [
     1,
