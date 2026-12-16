@@ -19,20 +19,6 @@
    "hint": "anything with clear subjects"
   },
   {
-   "id": 2,
-   "kind": "algorithm",
-   "algorithm": "edges",
-   "name": "Edges",
-   "values": {
-    "blur": 3.0,
-    "strength": 3.0,
-    "threshold": 0.0
-   },
-   "inputs": [
-    1
-   ]
-  },
-  {
    "id": 3,
    "kind": "algorithm",
    "algorithm": "constant",
@@ -43,24 +29,9 @@
      1,
      1
     ],
-    "opacity": 0.3
+    "opacity": 1.0
    },
    "inputs": []
-  },
-  {
-   "id": 4,
-   "kind": "algorithm",
-   "algorithm": "mask_combine",
-   "name": "Mask Combine",
-   "values": {
-    "operation": "max",
-    "invert_b": false,
-    "clip": true
-   },
-   "inputs": [
-    2,
-    3
-   ]
   },
   {
    "id": 5,
@@ -69,13 +40,13 @@
    "name": "Voronoi",
    "values": {
     "mode": "scatter",
-    "spacing": 160.0,
+    "spacing": 230.0,
     "threshold": 0.1,
     "smooth": 4.0,
     "seed": 1
    },
    "inputs": [
-    4
+    3
    ]
   },
   {
