@@ -99,3 +99,39 @@ def test_fbm_canvas_is_normalised():
     n = noise.fbm_canvas(512, 256, 0.1, 3, 0.5, 1)
     assert n.shape == (256, 512) and n.dtype == np.float32
     assert 0.6 < n.std() < 1.4
+
+
+def test_curl_turbulence_adds_divergence_free_swirls(wind):
+    plain = run(wind, flat(300, 300), follow=0.0, amount=2.0)
+    out = run(wind, flat(300, 300), turbulence=60.0, style="curl", gust_size=20.0, detail=3, follow=0.0,
+              amount=2.0)
+    swirl = out - plain
+    speed = np.hypot(swirl[..., 0], swirl[..., 1])
+    assert speed.mean() == pytest.approx(np.hypot(*plain[0, 0]), rel=1e-3)  # 60: as fast as the wind
+    # Divergence-free, up to interpolation (2 % of its rotation), unlike Turn's field.
+    def divergence(f):
+        return np.abs(np.gradient(f[..., 0], axis=1) + np.gradient(f[..., 1], axis=0))[2:-2, 2:-2].mean()
+
+    def rotation(f):
+        return np.abs(np.gradient(f[..., 1], axis=1) - np.gradient(f[..., 0], axis=0))[2:-2, 2:-2].mean()
+
+    assert divergence(swirl) < 0.03 * rotation(swirl)
+    turned = run(wind, flat(300, 300), turbulence=60.0, gust_size=20.0, detail=3, follow=0.0, amount=2.0)
+    assert divergence(turned) > 0.3 * rotation(turned)
+
+
+def test_curl_turbulence_matches_between_proxy_and_full_render(wind):
+    values = dict(turbulence=90.0, style="curl", gust_size=20.0, detail=3, follow=0.0)
+    full = run(wind, flat(400, 400), **values)
+    proxy = run(wind, flat(200, 200), scale=0.5, **values)
+    # Offsets are in pixels at their own scale: the proxy's are half as long.
+    down = full.reshape(200, 2, 200, 2, 2).mean(axis=(1, 3))  # pixel centres as the proxy's
+    err = np.abs(down / 2 - proxy).mean()
+    assert err < 0.05 * np.abs(proxy).mean()
+
+
+def test_curl_turbulence_keeps_its_speed_through_follow_edges(wind):
+    values = dict(turbulence=60.0, style="curl", gust_size=20.0, strength=20.0)
+    free = run(wind, flat(200, 200), follow=0.0, **values)
+    followed = run(wind, flat(200, 200), follow=1.0, **values)  # a flat guide: nothing to follow
+    np.testing.assert_allclose(followed, free, atol=1e-4)

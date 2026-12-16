@@ -11,11 +11,18 @@ approaches the edge. A negative Spread makes the rays converge on a point that f
 beyond the downwind edge instead. Every ray is straight; only the direction varies,
 never the length.
 
-Turbulence turns each offset by fractal noise: about 95 % of offsets are turned
-by less than Turbulence (in degrees). Gust size is the coarsest noise cell, as a
-percentage of the canvas's long side, and Detail the number of octaves (each half
-the size and half the weight). Turning rather than adding noise keeps every offset
-the same length, so streaks stay even.
+Turbulence comes in two styles. Turn (the default) turns each offset by fractal
+noise: about 95 % of offsets are turned by less than Turbulence (in degrees).
+Turning rather than adding noise keeps every offset the same length, so streaks
+stay even; but the turned field has places where it converges and diverges, so
+Advect piles content up into soft blobs. Curl adds swirls instead: the curl of
+fractal noise (its gradient turned by 90°), which is divergence-free, so it only
+stretches and folds what it carries, into the thin wisps and eddies of smoke. Its
+average speed is Turbulence / 60 × Amount (60: as fast as the wind; 180: three
+times), and offsets vary in length (0 where a swirl cancels the wind). In both
+styles Gust size is the coarsest noise cell, as a percentage of the canvas's long
+side, and Detail the number of octaves (each half the size and half the weight; for
+curl, each octave swirls about as fast as the last, so more Detail adds wisps).
 
 Follow edges bends the wind around the edges of the guide input (an image's OKLab
 lightness, or a scalar's own contours, as in Edge Flow): the part of the wind that
@@ -31,7 +38,7 @@ Strength scales the edge strength (capped at 1). With Follow edges 0 the guide i
 not read: it only sets the canvas. For an image guide, transparent areas don't
 deflect the wind.
 
-Amount is the length of every offset, as a percentage of the canvas's long side.
+Amount is the length of every offset (the wind's, before Curl's swirls), as a percentage of the canvas's long side.
 Smear, Advect, Displace and Flow Sort multiply it by their own Amount.
 
 Resolution: the fan's geometry and the noise are in fractions of the canvas, noise
@@ -56,7 +63,9 @@ PARAMS = {
     "amount":     {"type": "float", "default": 1.0, "min": 0.0, "max": 25.0, "step": 0.05,
                    "label": "Amount (% of long side)"},
     "turbulence": {"type": "float", "default": 0.0, "min": 0.0, "max": 180.0, "step": 1.0,
-                   "label": "Turbulence (°)"},
+                   "label": "Turbulence"},
+    "style":      {"type": "enum", "default": "turn", "options": ["turn", "curl"],
+                   "label": "Turbulence style"},
     "gust_size":  {"type": "float", "default": 30.0, "min": 1.0, "max": 200.0, "step": 0.5,
                    "label": "Gust size (% of long side)"},
     "detail":     {"type": "int", "default": 3, "min": 1, "max": 6},
@@ -93,11 +102,15 @@ def wind_directions(w: int, h: int, direction: float, spread: float) -> tuple[np
     return (vx / length).astype(np.float32), (vy / length).astype(np.float32)
 
 
-def run(guide, direction, spread, amount, turbulence, gust_size, detail, seed, follow, blur, smooth,
+def run(guide, direction, spread, amount, turbulence, style, gust_size, detail, seed, follow, blur, smooth,
         strength, ctx):
     h, w = guide.shape[:2]
     ux, uy = wind_directions(w, h, direction, spread)
-    if turbulence > 0:
+    if turbulence > 0 and style == "curl":
+        cx, cy = noise.curl_canvas(w, h, gust_size / 100, detail, 0.5, seed)
+        k = np.float32(turbulence / 60)
+        ux, uy = ux + k * cx, uy + k * cy
+    elif turbulence > 0:
         # About 95 % of turns within ±Turbulence: the noise has standard deviation ~1.
         turn = noise.fbm_canvas(w, h, gust_size / 100, detail, 0.5, seed)
         turn *= np.float32(np.radians(turbulence) / 2)
@@ -105,6 +118,7 @@ def run(guide, direction, spread, amount, turbulence, gust_size, detail, seed, f
         ux, uy = ux * c + uy * s, uy * c - ux * s  # counter-clockwise on screen
     scale = np.ones((h, w), np.float32)
     if follow > 0:
+        before = np.hypot(ux, uy)
         if guide.ndim == 2:
             plane, alpha = np.asarray(guide, np.float32), None
         else:
@@ -119,7 +133,8 @@ def run(guide, direction, spread, amount, turbulence, gust_size, detail, seed, f
         nx, ny = np.cos(angle), np.sin(angle)  # across the edge (an axis; the sign cancels)
         cross = (ux * nx + uy * ny) * k
         ux, uy = ux - cross * nx, uy - cross * ny
-        left = np.hypot(ux, uy)
+        # The fraction of each offset's length that survives (1 everywhere for Turn).
+        left = np.hypot(ux, uy) / np.maximum(before, 1e-6)
         scale = np.clip(left / _SPLIT, 0, 1) / np.maximum(left, 1e-6)
     scale = scale * np.float32(amount / 100 * max(ctx.width, ctx.height))
     out = np.empty((h, w, 2), np.float32)

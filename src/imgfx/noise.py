@@ -59,14 +59,41 @@ def fbm_canvas(width: int, height: int, cell: float, octaves: int, roughness: fl
     at most `max_points` along the long side) and interpolated to the pixels, so proxy
     and full render sample the same function at the same points. Octaves finer than
     2 grid points are left out but still count towards the normalisation."""
-    import cv2
+    grid, step = _fbm_grid(width, height, cell, octaves, roughness, seed, channel, max_points)
+    if grid is None:
+        return np.zeros((height, width), np.float32)
+    return _resample(grid, step, width, height)
 
+
+def curl_canvas(width: int, height: int, cell: float, octaves: int, roughness: float, seed: int,
+                channel: int = 0, max_points: int = 1024) -> tuple[np.ndarray, np.ndarray]:
+    """Divergence-free swirls over the canvas: the gradient of `fbm_canvas`'s noise
+    turned by 90° (flowing counter-clockwise on screen around its peaks), as two H×W
+    float32 arrays (x right, y down), scaled to an average speed of 1 over the canvas.
+
+    The gradient is taken on the noise's fixed grid and then interpolated, so proxy and
+    full render match (differentiating the interpolated pixels amplifies its error)."""
+    grid, step = _fbm_grid(width, height, cell, octaves, roughness, seed, channel, max_points)
+    if grid is None:
+        return np.zeros((height, width), np.float32), np.zeros((height, width), np.float32)
+    gy, gx = np.gradient(grid)
+    cx = _resample(np.ascontiguousarray(gy, np.float32), step, width, height)
+    cy = _resample(np.ascontiguousarray(-gx, np.float32), step, width, height)
+    speed = float(np.mean(np.hypot(cx, cy)))
+    if speed <= 0:
+        return np.zeros_like(cx), np.zeros_like(cy)
+    return cx / np.float32(speed), cy / np.float32(speed)
+
+
+def _fbm_grid(width, height, cell, octaves, roughness, seed, channel, max_points):
+    """The fractal noise on its grid of fixed fractions of the long side, and the grid
+    step (as a fraction of the long side); (None, None) when no octave is used."""
     long_px = max(width, height)
     finest = 1 / max_points
     weights = [roughness ** o for o in range(octaves)]
     used = [o for o in range(octaves) if weights[o] > 0 and cell / 2**o >= 2 * finest]
     if not used:
-        return np.zeros((height, width), np.float32)
+        return None, None
     step = max(cell / 2**used[-1] / 8, finest)
     gw = int(np.ceil(width / long_px / step)) + 3
     gh = int(np.ceil(height / long_px / step)) + 3
@@ -77,6 +104,14 @@ def fbm_canvas(width: int, height: int, cell: float, octaves: int, roughness: fl
         c = cell / 2**o
         grid += np.float32(weights[o]) * perlin(u / c, v / c, octave_salt(seed, o, channel))
     grid /= np.float32(STD * float(np.sqrt(sum(w * w for w in weights))))
+    return grid, step
+
+
+def _resample(grid: np.ndarray, step: float, width: int, height: int) -> np.ndarray:
+    """A grid from `_fbm_grid` interpolated to the canvas's pixels."""
+    import cv2
+
+    long_px = max(width, height)
     px = 1 / (long_px * step)  # grid points per pixel
     if px > 1:  # a small canvas: soften the grid over about a pixel
         grid = cv2.GaussianBlur(grid, (0, 0), 0.5 * px, borderType=cv2.BORDER_REPLICATE)

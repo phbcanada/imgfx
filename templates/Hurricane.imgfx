@@ -28,6 +28,7 @@
     "spread": 0.0,
     "amount": 4.0,
     "turbulence": 50.0,
+    "style": "turn",
     "gust_size": 20.0,
     "detail": 3,
     "seed": 1,

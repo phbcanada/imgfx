@@ -70,6 +70,7 @@
     "spread": 60.0,
     "amount": 18.0,
     "turbulence": 4.0,
+    "style": "turn",
     "gust_size": 8.0,
     "detail": 2,
     "seed": 1,
