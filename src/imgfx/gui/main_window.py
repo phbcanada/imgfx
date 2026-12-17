@@ -409,7 +409,7 @@ class MainWindow(QMainWindow):
 
     # dirs/<kind> per dialog: "open" (Open…), "import" (Import Network…), "save"
     # (Save As…), "add_image" (Add File…), "replace_image" (Replace File…). Render…
-    # keeps its own in render/dir. Only a choice made in that dialog moves its folder:
+    # keeps its own in render/dir (used for untitled networks only). Only a choice made in that dialog moves its folder:
     # opening a template, a recent file or a dropped file moves none of them, so Save
     # As never starts in a templates folder because a template was opened.
     _LEGACY_DIRS = {"open": "pipelines", "import": "pipelines", "save": "pipelines",
@@ -1218,8 +1218,14 @@ class MainWindow(QMainWindow):
             stem = first.path.stem
         else:
             stem = "render"
-        folder = QSettings().value("render/dir") or (
-            str(self._doc_path.parent) if self._doc_path else self._folder("save"))
+        # A saved network renders beside its .imgfx file; an untitled one where the
+        # last render went, else where Save As would start.
+        if self._doc_path is not None:
+            folder = str(self._doc_path.parent)
+        else:
+            folder = QSettings().value("render/dir") or ""
+            if not folder or not Path(folder).is_dir() or _is_templates_folder(Path(folder)):
+                folder = self._folder("save")
         return Path(folder or Path.home()) / f"{stem}.exr"
 
     def render_dialog(self) -> None:

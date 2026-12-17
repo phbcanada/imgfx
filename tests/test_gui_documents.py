@@ -345,3 +345,17 @@ def test_duplicate_puts_selected_copies_below_the_originals(window, photo):
     shift = w.pipeline.positions[ce][1] - ey
     assert shift > 0 and w.pipeline.positions[ce][0] == ex
     assert w.pipeline.positions[cd] == (dx, dy + shift) and w.isWindowModified()
+
+
+def test_render_starts_beside_the_saved_network(window, photo, tmp_path, monkeypatch):
+    elsewhere = tmp_path / "renders"
+    elsewhere.mkdir()
+    QSettings().setValue("render/dir", str(elsewhere))  # an earlier render went here
+    w = window()
+    w.add_file(photo)
+    assert w._default_render_path() == elsewhere / "photo.exr"  # untitled: the last render's folder
+    project = tmp_path / "project"
+    project.mkdir()
+    save_to(monkeypatch, project / "net.imgfx")
+    w.save_as()
+    assert w._default_render_path() == project / "net.exr"
