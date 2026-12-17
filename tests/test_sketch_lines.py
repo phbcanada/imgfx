@@ -161,3 +161,14 @@ def test_softness_rolls_strokes_off_from_the_centre(sketch):
     hard_rows, soft_rows = hard[:, col].mean(1), soft[:, col].mean(1)
     assert (hard_rows > 0.95).sum() >= 4 * (soft_rows > 0.95).sum()
     assert soft_rows.max() > 0.9
+
+
+def test_opacity_scales_the_ink(sketch):
+    h, w = 200, 200
+    tone = np.zeros((h, w), np.float32)
+    full = ink(run(sketch, paper(h, w), tone, flow(h, w)))
+    part = ink(run(sketch, paper(h, w), tone, flow(h, w), opacity=0.4))
+    none = run(sketch, paper(h, w), tone, flow(h, w), opacity=0.0)
+    assert full.max() > 0.9
+    np.testing.assert_allclose(part, 0.4 * full, atol=1e-5)
+    np.testing.assert_array_equal(none, paper(h, w))

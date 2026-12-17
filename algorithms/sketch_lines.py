@@ -24,7 +24,7 @@ smoothly from the centre line to the sides (a soft stroke looks about half as he
 like pencil or charcoal rather than pen). The drawing is `imgfx.strokes.layer`, shared
 with Hatching.
 
-The ink, of Color, is composited over the image (premultiplied over: an rgba image gets
+The ink, of Color at Opacity, is composited over the image (premultiplied over: an rgba image gets
 more opaque where there is ink). An rgba tone's alpha limits the ink. Disabled, the
 stage passes its image through, so a layer can be switched off.
 
@@ -61,6 +61,7 @@ PARAMS = {
     "taper":        {"type": "float", "default": 0.4, "min": 0.0, "max": 1.0, "step": 0.01},
     "softness":     {"type": "float", "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.05},
     "color":        {"type": "color", "default": [0.0, 0.0, 0.0]},
+    "opacity":      {"type": "float", "default": 1.0, "min": 0.0, "max": 1.0, "step": 0.05},
     "seed":         {"type": "seed", "default": 1},
 }
 
@@ -73,7 +74,7 @@ _MIN_SPACING = 1.5  # pixels at the current scale
 
 
 def run(image, tone, field, threshold, angle, angle_jitter, spacing, width, width_jitter, length, taper, softness,
-        color, seed, ctx):
+        color, opacity, seed, ctx):
     h, w = field.shape[:2]
     if tone.ndim == 2:
         lightness, alpha = np.asarray(tone, np.float32), None
@@ -82,7 +83,7 @@ def run(image, tone, field, threshold, angle, angle_jitter, spacing, width, widt
         lightness = toe(rgb_to_oklab(np.maximum(rgb, 0))[..., 0]).astype(np.float32)
 
     ink = np.zeros((h, w), np.float32)
-    if (lightness < threshold).any():
+    if opacity > 0 and (lightness < threshold).any():
         f = strokes.turn(field, angle)
         if angle_jitter > 0:
             f = _jitter(f, angle_jitter, length, seed)
@@ -92,6 +93,7 @@ def run(image, tone, field, threshold, angle, angle_jitter, spacing, width, widt
                             length, _LENGTH_JITTER, _GAP * length, taper, 0.0, rng, width_jitter, softness)
         if alpha is not None:
             ink *= alpha
+        ink *= np.float32(opacity)
 
     out = np.array(image, np.float32)
     keep = (1 - ink)[..., None]
