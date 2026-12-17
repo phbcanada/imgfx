@@ -369,3 +369,11 @@ def test_angle_params_wrap_a_full_turn_and_clamp_part_of_one(tmp_path):
 def test_bad_point_and_angle_params(tmp_path, spec):
     result = load(tmp_path, GOOD.replace('"type": "bool",  "default": True', spec))
     assert isinstance(result, LoadError)
+
+
+def test_category_order_puts_generate_extract_field_distort_first():
+    from imgfx.algorithms import category_order
+    got = category_order(["Other", "Mask", "Distort", "Finishing", "Segments", "Field", "Merge", "Extract",
+                          "Generate", "Zebra", "Mask"])
+    assert got == ["Generate", "Extract", "Field", "Distort", "Mask", "Merge", "Segments", "Zebra", "Finishing",
+                   "Other"]

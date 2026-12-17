@@ -31,6 +31,20 @@ MAX_INPUTS = 3
 # several (written as lists in algorithm files): "image|scalar".
 TYPE_SEP = "|"
 DEFAULT_CATEGORY = "Other"
+# Menu order of CATEGORY: these first, in this order, then the rest alphabetically, then LAST.
+FIRST_CATEGORIES = ("Generate", "Extract", "Field", "Distort")
+LAST_CATEGORIES = ("Finishing", DEFAULT_CATEGORY)
+
+
+def category_order(categories) -> list[str]:
+    """Categories in menu order: FIRST_CATEGORIES, the others alphabetically, LAST_CATEGORIES."""
+    def key(c: str):
+        if c in FIRST_CATEGORIES:
+            return (0, FIRST_CATEGORIES.index(c), "")
+        if c in LAST_CATEGORIES:
+            return (2, LAST_CATEGORIES.index(c), "")
+        return (1, 0, c.lower())
+    return sorted(set(categories), key=key)
 PARAM_TYPES = ("float", "int", "bool", "enum", "seed", "color", "range", "point", "angle")
 # Bounds when a point or angle declares none: points may lie a little off the canvas
 # (fractions of its width and height), angles go once round (degrees).

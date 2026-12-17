@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from imgfx import fields, layout
-from imgfx.algorithms import Algorithm, LoadError
+from imgfx.algorithms import Algorithm, LoadError, category_order
 from imgfx.graph import AlgoStage, FileStage, Pipeline
 from imgfx.gui.type_badge import TYPE_TIPS, draw_badge, type_color
 from imgfx.layout import CARD_WIDTH, HEADER_HEIGHT, PORT_SPACING
@@ -887,7 +887,7 @@ class NodeView(QWidget):
         for r in self._results:
             if isinstance(r, Algorithm) and (accepts is None or accepts(r)):
                 groups.setdefault(r.category, []).append(r)
-        order = sorted(groups, key=lambda c: (c == "Finishing", c == "Other", c.lower()))
+        order = category_order(groups)
         return [(c, sorted(groups[c], key=lambda a: a.name.lower())) for c in order]
 
     def _category_menu(self, algs: list[Algorithm], chosen: Callable[[str], None], menu: QMenu) -> None:
