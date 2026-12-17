@@ -18,7 +18,11 @@ parallel while regions lean a little; the streamlines stay evenly spaced. Stroke
 on streamlines Spacing apart (`imgfx.streamlines`, Jobard and Lefer), cut into strokes
 of about Length (± half) with gaps of a tenth of that; each stroke's width is Width
 scaled by a random factor within 1 ± Width jitter; Taper thins its ends over that
-fraction of its length. The drawing is `imgfx.strokes.layer`, shared with Hatching.
+fraction of its length. Softness shapes a stroke across its width, as in Line Drawing
+and Thin Edges: at 0 solid with a one-pixel anti-aliased edge, towards 1 rolling off
+smoothly from the centre line to the sides (a soft stroke looks about half as heavy,
+like pencil or charcoal rather than pen). The drawing is `imgfx.strokes.layer`, shared
+with Hatching.
 
 The ink, of Color, is composited over the image (premultiplied over: an rgba image gets
 more opaque where there is ink). An rgba tone's alpha limits the ink. Disabled, the
@@ -55,6 +59,7 @@ PARAMS = {
     "length":       {"type": "float", "default": 160.0, "min": 4.0, "max": 4000.0, "step": 1.0, "spatial": True,
                      "label": "Length (px)"},
     "taper":        {"type": "float", "default": 0.4, "min": 0.0, "max": 1.0, "step": 0.01},
+    "softness":     {"type": "float", "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.05},
     "color":        {"type": "color", "default": [0.0, 0.0, 0.0]},
     "seed":         {"type": "seed", "default": 1},
 }
@@ -67,8 +72,8 @@ _GAP = 0.1          # gap between strokes, as a fraction of Length
 _MIN_SPACING = 1.5  # pixels at the current scale
 
 
-def run(image, tone, field, threshold, angle, angle_jitter, spacing, width, width_jitter, length, taper, color,
-        seed, ctx):
+def run(image, tone, field, threshold, angle, angle_jitter, spacing, width, width_jitter, length, taper, softness,
+        color, seed, ctx):
     h, w = field.shape[:2]
     if tone.ndim == 2:
         lightness, alpha = np.asarray(tone, np.float32), None
@@ -84,7 +89,7 @@ def run(image, tone, field, threshold, angle, angle_jitter, spacing, width, widt
         length = max(length, 1.0)
         rng = np.random.default_rng(seed)
         ink = strokes.layer(lightness, f, threshold, _FADE, max(spacing, _MIN_SPACING), width, _WEIGHT, _DROPOUT,
-                            length, _LENGTH_JITTER, _GAP * length, taper, 0.0, rng, width_jitter)
+                            length, _LENGTH_JITTER, _GAP * length, taper, 0.0, rng, width_jitter, softness)
         if alpha is not None:
             ink *= alpha
 

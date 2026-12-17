@@ -37,7 +37,7 @@ def sample_points(plane, x, y, row=4096):
 
 
 def layer(lightness, field, level, band, spacing, width, weight, dropout, length, jitter, gap, taper, wobble,
-          rng, width_jitter=0.0):
+          rng, width_jitter=0.0, softness=0.0):
     """Coverage (0–1) of one layer of strokes along `field` (directions as axes).
 
     Strokes show where `lightness` is below `level`; over `band` below it their strength
@@ -46,7 +46,11 @@ def layer(lightness, field, level, band, spacing, width, weight, dropout, length
     draw. Lengths and gaps vary by ± `jitter` of `length` and `gap`; `taper` thins the
     ends over that fraction of a stroke; `wobble` (pixels) moves strokes sideways along
     two slow waves; `width_jitter` scales each stroke's width by a random factor in
-    1 ± width_jitter. All sizes are pixels at the current scale."""
+    1 ± width_jitter. `softness` shapes a stroke across its width: at 0 it is solid with
+    a one-pixel anti-aliased edge (the part of each pixel within the stroke); at 1 its
+    opacity rolls off smoothly (a smoothstep) from the centre line to the edge, so it
+    looks about half as heavy; in between, a blend of the two (as Line Drawing's and
+    Thin Edges' Softness). All sizes are pixels at the current scale."""
     h, w = lightness.shape
     ids, t, x, y = streamlines.trace_even(field, spacing, int(rng.integers(2**31)))
     if len(ids) == 0:
@@ -135,6 +139,12 @@ def layer(lightness, field, level, band, spacing, width, weight, dropout, length
     d = np.sqrt(across * across + np.maximum(np.abs(a) - 0.5, 0) ** 2)
     hw = half[q]
     cov = np.clip(hw + 0.5 - d, 0, 1) - np.clip(0.5 - hw - d, 0, 1)
+    if softness > 0:
+        # From the centre line to half a pixel past the edge; strokes thinner than a
+        # pixel keep the faintness of their box-filtered centre.
+        f = np.clip(1 - d / (hw + 0.5), 0, 1)
+        soft = f * f * (3 - 2 * f) * np.minimum(2 * hw, 1)
+        cov += np.float32(softness) * (soft - cov)
     out = np.zeros((h, w), np.float32)
     out[reach] = cov
     return out

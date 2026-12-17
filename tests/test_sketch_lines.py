@@ -145,3 +145,19 @@ def test_seed_repeats_and_changes(sketch):
     c = run(sketch, paper(h, w), tone, flow(h, w), seed=4, angle_jitter=10.0)
     np.testing.assert_array_equal(a, b)
     assert not np.array_equal(a, c)
+
+
+def test_softness_rolls_strokes_off_from_the_centre(sketch):
+    h, w = 200, 200
+    tone = np.zeros((h, w), np.float32)
+    hard = ink(run(sketch, paper(h, w), tone, flow(h, w), width=8.0, spacing=24.0, taper=0.0))
+    soft = ink(run(sketch, paper(h, w), tone, flow(h, w), width=8.0, spacing=24.0, taper=0.0, softness=1.0))
+    half = ink(run(sketch, paper(h, w), tone, flow(h, w), width=8.0, spacing=24.0, taper=0.0, softness=0.5))
+    # Same strokes, lighter: about half as heavy at 1, in between at 0.5.
+    assert 0.35 < soft.mean() / hard.mean() < 0.65
+    assert soft.mean() < half.mean() < hard.mean()
+    # A hard stroke is solid across most of its width; a soft one peaks only at its centre.
+    col = slice(60, 140)
+    hard_rows, soft_rows = hard[:, col].mean(1), soft[:, col].mean(1)
+    assert (hard_rows > 0.95).sum() >= 4 * (soft_rows > 0.95).sum()
+    assert soft_rows.max() > 0.9
