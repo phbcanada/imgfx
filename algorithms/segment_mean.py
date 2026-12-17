@@ -19,7 +19,7 @@ from imgfx.color import rgb_to_oklab
 from imgfx.filters import label_means
 
 NAME = "Segment Mean"
-CATEGORY = "Segments"
+CATEGORY = "Generate"
 DESCRIPTION = "Fill each segment with its average colour or value."
 INPUTS = {"values": ["image", "scalar"], "labels": "labels"}
 OUTPUT = "same"

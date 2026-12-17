@@ -18,7 +18,7 @@ from scipy.ndimage import distance_transform_edt, gaussian_filter
 from imgfx.filters import label_geometry
 
 NAME = "Segment Mask"
-CATEGORY = "Segments"
+CATEGORY = "Generate"
 DESCRIPTION = "A mask from segments: random values, a random pick, their borders, or their size."
 INPUTS = {"labels": "labels"}
 OUTPUT = "scalar"

@@ -26,7 +26,7 @@ from scipy.ndimage import find_objects
 from imgfx import filters
 
 NAME = "Segment Height"
-CATEGORY = "Segments"
+CATEGORY = "Generate"
 DESCRIPTION = "A smooth dome over each segment, blending into its neighbours (a height field for Refract)."
 INPUTS = {"labels": "labels"}
 OUTPUT = "scalar"
