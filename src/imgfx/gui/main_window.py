@@ -43,6 +43,11 @@ PIPELINE_FILTER = (f"Networks and render sidecars (*{document.EXTENSION} *.json)
 MAX_RECENT = 10
 
 
+# Width of the settings column beside the result: Wrap Solid's parameters, the
+# widest panel, need 387 px, plus the scroll bar and margins.
+SETTINGS_WIDTH = 430
+
+
 def _grabbable(splitter: QSplitter) -> None:
     """Splitter bars with a steady grab area: the macOS style makes them 1 px wide and
     widens the grab area over the neighbouring widgets, so the cursor flickers between
@@ -174,14 +179,15 @@ class MainWindow(QMainWindow):
         right_layout.addLayout(header)
         right_layout.addWidget(self.viewer, 1)
 
-        top = QSplitter(Qt.Orientation.Horizontal)
-        top.addWidget(right)
-        top.addWidget(center)
-        top.setChildrenCollapsible(False)
-        top.setStretchFactor(0, 1)
-        top.setStretchFactor(1, 0)
-        top.setSizes([1180, 400])
-        self._top = top
+        # The settings are a column of fixed width (the widest parameter panel's, plus a
+        # scroll bar); the result takes the rest.
+        center.setFixedWidth(SETTINGS_WIDTH)
+        top = QWidget()
+        top_layout = QHBoxLayout(top)
+        top_layout.setContentsMargins(0, 0, 0, 0)
+        top_layout.setSpacing(0)
+        top_layout.addWidget(right, 1)
+        top_layout.addWidget(center)
 
         # Result and settings on top, the network below, the console at the bottom.
         self.console = Console()
@@ -196,8 +202,7 @@ class MainWindow(QMainWindow):
         outer.setStretchFactor(2, 0)
         outer.setSizes([430, 420, 110])
         self._outer = outer
-        for splitter in (top, outer):
-            _grabbable(splitter)
+        _grabbable(outer)
         self.setCentralWidget(outer)
 
         self._info_label = QLabel()
@@ -307,10 +312,9 @@ class MainWindow(QMainWindow):
         geometry = s.value("window/geometry")
         if geometry is None or not self.restoreGeometry(geometry):
             self.resize(1600, 950)
-        for key, splitter in (("window/top", self._top), ("window/main", self._outer)):
-            state = s.value(key)
-            if state is not None:
-                splitter.restoreState(state)
+        state = s.value("window/main")
+        if state is not None:
+            self._outer.restoreState(state)
         self._console_act.setChecked(s.value("console/visible", True, type=bool))
         level = s.value("console/level", self.console.min_level(), type=int)
         for act in self._level_group.actions():
@@ -320,8 +324,8 @@ class MainWindow(QMainWindow):
     def _save_settings(self) -> None:
         s = QSettings()
         s.setValue("window/geometry", self.saveGeometry())
-        s.setValue("window/top", self._top.saveState())
         s.setValue("window/main", self._outer.saveState())
+        s.remove("window/top")  # the splitter beside the settings, before they had a fixed width
         s.remove("window/columns")  # the three-column layout before the network view
         s.remove("window/outer")
         s.setValue("console/visible", self._console_act.isChecked())
