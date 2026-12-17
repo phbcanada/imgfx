@@ -46,10 +46,9 @@ The constants below are the knobs to experiment with: edit, save, Ctrl+R.
 """
 
 import numpy as np
-from scipy.ndimage import map_coordinates
 
 from imgfx.acr3 import acr3, exposure_ramp, rgb_tone
-from imgfx.color import LUMINANCE_WEIGHTS, oklab_to_rgb, rgb_to_oklab, toe, toe_inv
+from imgfx.color import rgb_to_oklab, to_rgb_in_gamut, toe, toe_inv
 from imgfx.filters import edge_aware_base
 
 NAME = "Light"
@@ -94,10 +93,6 @@ CHROMA_FOLLOW = 0.5         # Highlights, Shadows, Whites, Blacks: chroma scales
                             # chroma as is, 1 keeps saturation but amplifies chroma noise in lifted shadows.
 CHROMA_MAX_GAIN = 2.0       # cap on that scale, so lifted near-blacks don't turn garish
 CURVE_CHROMA_MAX_GAIN = 4.0  # cap on the tone curve's chroma change
-GAMUT_KNEE = 0.9            # chroma above this fraction of the maximum (at that lightness and hue) is compressed
-GAMUT_TOLERANCE = 0.015     # relative to luminance: OKLab's constant-hue lines bulge out of sRGB
-                            # along its blue edge, by up to 1.08 % of luminance (measured)
-_CMAX_L, _CMAX_H = 129, 361  # resolution of the max-chroma table (lightness × hue)
 
 _CURVE_LUT_N = 4096
 _GRID_TOP = 2.0             # the global curves are tabulated on Lr 0.._GRID_TOP; above it they are shifted lines
@@ -148,8 +143,8 @@ def run(image, exposure, contrast, highlights, shadows, whites, blacks, tone_cur
 
     lab[..., 0] = lightness
     lab[..., 1:] *= chroma[..., None]
-    rgb[...] = _to_rgb_in_gamut(lab)
-    # Rounding only. The small negatives GAMUT_TOLERANCE allows are kept: clipping them
+    rgb[...] = to_rgb_in_gamut(lab)
+    # Rounding only. The small negatives color.GAMUT_TOLERANCE allows are kept: clipping them
     # would shift lightness and hue; the display clips them.
     np.minimum(rgb, 1, out=rgb)
     if alpha is not None:
@@ -367,90 +362,3 @@ def _chroma_slope(curve, lightness):
     slope = np.gradient(out_l, _L_GRID)
     gain = np.clip(slope, *CHROMA_SLOPE_GAIN) ** np.float32(CHROMA_SLOPE)
     return np.interp(lightness, _L_GRID, gain).astype(np.float32)
-
-
-# --- colour -----------------------------------------------------------------------
-
-def _outside(rgb):
-    """True where a linear RGB colour is outside the gamut. OKLab's constant-hue lines
-    bulge slightly below 0 along sRGB's blue edge; a tolerance proportional to luminance
-    absorbs that (and judges near-black colours as strictly as bright ones). The limit
-    at 1 is strict."""
-    tol = (GAMUT_TOLERANCE * np.clip(rgb @ LUMINANCE_WEIGHTS, 0, 1) + 1e-7)[..., None]
-    return ((rgb < -tol) | (rgb > 1 + 1e-4)).any(axis=-1)
-
-
-def _max_chroma(L, h):
-    """Largest OKLab chroma inside the gamut at lightness L and hue angle h (bisection)."""
-    lo, hi = np.zeros_like(L), np.full_like(L, 0.5)
-    for _ in range(22):
-        mid = (lo + hi) / 2
-        inside = ~_outside(oklab_to_rgb(np.stack([L, mid * np.cos(h), mid * np.sin(h)], axis=-1)))
-        lo, hi = np.where(inside, mid, lo), np.where(inside, hi, mid)
-    return lo
-
-
-_CMAX_TABLE = None
-
-
-def _max_chroma_table():
-    """_max_chroma on a lightness × hue grid, for a fast first estimate (cached)."""
-    global _CMAX_TABLE
-    if _CMAX_TABLE is None:
-        L, h = np.meshgrid(np.linspace(0, 1, _CMAX_L, dtype=np.float32),
-                           np.linspace(-np.pi, np.pi, _CMAX_H, dtype=np.float32), indexing="ij")
-        _CMAX_TABLE = _max_chroma(L, h)
-    return _CMAX_TABLE
-
-
-def _scale_into_white(rgb):
-    """Colours brighter than the gamut allows (a channel above 1) are scaled down as a
-    whole until their brightest channel is 1. Scaling linear RGB uniformly keeps hue and
-    saturation exactly (in OKLab it moves straight towards black), so an overexposed
-    red stays red, as a clipped channel would, instead of bleaching towards white."""
-    peak = rgb.max(axis=-1)
-    over = peak > 1
-    if over.any():
-        rgb = rgb.copy()
-        rgb[over] /= peak[over, None]
-    return rgb
-
-
-def _compress_chroma(lab):
-    """Soft chroma compression at constant lightness and hue, for colours too saturated
-    for the gamut (a channel below 0). Chroma up to GAMUT_KNEE of the maximum available at
-    that lightness and hue is kept; above it, chroma rolls smoothly (tanh) towards the
-    maximum without reaching it, so gradients that run into the edge stay smooth. The
-    maximum comes from a table, refined exactly for colours near the edge (interpolation
-    underestimates it at the gamut's sharp corners, the primaries)."""
-    L = np.clip(lab[..., 0], 0, 1)
-    a, b = lab[..., 1], lab[..., 2]
-    c = np.hypot(a, b)
-    h = np.arctan2(b, a)
-    li = L * (_CMAX_L - 1)
-    hi = (h + np.pi) / (2 * np.pi) * (_CMAX_H - 1)
-    cmax = map_coordinates(_max_chroma_table(), [li, hi], order=1, mode="nearest").astype(np.float32)
-    k = np.float32(GAMUT_KNEE)
-    near = c > (k - 0.05) * cmax
-    if near.any():
-        cmax[near] = _max_chroma(L[near], h[near])
-    rel = np.divide(c, cmax, out=np.zeros_like(c), where=cmax > 1e-6)
-    over = rel > k
-    scale = np.ones_like(c)
-    scale[over] = (k + (1 - k) * np.tanh((rel[over] - k) / (1 - k))) / rel[over]
-    scale[(cmax <= 1e-6) & (c > 0)] = 0  # black or white: no colour fits
-    lab = lab.copy()
-    lab[..., 1:] *= scale[..., None]
-    return lab
-
-
-def _to_rgb_in_gamut(lab):
-    """OKLab -> linear RGB inside the gamut. Hue never changes.
-
-    Too bright: scale down as a whole (keeps saturation). Too saturated: soft chroma
-    compression at constant lightness. Then once more for brightness, since giving up
-    chroma at constant lightness can lift a channel past 1 near white.
-    """
-    rgb = _scale_into_white(oklab_to_rgb(lab))
-    rgb = oklab_to_rgb(_compress_chroma(rgb_to_oklab(rgb)))
-    return _scale_into_white(rgb)

@@ -315,3 +315,98 @@ def okhsv_saturation(lab: np.ndarray) -> np.ndarray:
     s = np.where(c <= _GREY_CHROMA, np.float32(0), s)
     s = np.where(np.isfinite(s), s, np.float32(1))
     return np.clip(s, 0, 1).astype(np.float32)
+
+
+# --- gamut mapping in OKLab ----------------------------------------------------------
+# Bringing an OKLab colour back into the working gamut without changing its hue (moved
+# here from Light, which uses it; Invert's lightness mode shares it).
+
+GAMUT_KNEE = 0.9            # chroma above this fraction of the maximum (at that lightness and hue) is compressed
+GAMUT_TOLERANCE = 0.015     # relative to luminance: OKLab's constant-hue lines bulge out of sRGB
+                            # along its blue edge, by up to 1.08 % of luminance (measured)
+_CMAX_L, _CMAX_H = 129, 361  # resolution of the max-chroma table (lightness × hue)
+_CMAX_TABLE = None
+
+
+def outside_gamut(rgb: np.ndarray) -> np.ndarray:
+    """True where a linear RGB colour is outside the gamut. OKLab's constant-hue lines
+    bulge slightly below 0 along sRGB's blue edge; a tolerance proportional to luminance
+    absorbs that (and judges near-black colours as strictly as bright ones). The limit
+    at 1 is strict."""
+    tol = (GAMUT_TOLERANCE * np.clip(rgb @ LUMINANCE_WEIGHTS, 0, 1) + 1e-7)[..., None]
+    return ((rgb < -tol) | (rgb > 1 + 1e-4)).any(axis=-1)
+
+
+def max_chroma(L: np.ndarray, h: np.ndarray) -> np.ndarray:
+    """Largest OKLab chroma inside the gamut at lightness L and hue angle h (bisection)."""
+    lo, hi = np.zeros_like(L), np.full_like(L, 0.5)
+    for _ in range(22):
+        mid = (lo + hi) / 2
+        inside = ~outside_gamut(oklab_to_rgb(np.stack([L, mid * np.cos(h), mid * np.sin(h)], axis=-1)))
+        lo, hi = np.where(inside, mid, lo), np.where(inside, hi, mid)
+    return lo
+
+
+def _max_chroma_table():
+    """max_chroma on a lightness × hue grid, for a fast first estimate (cached)."""
+    global _CMAX_TABLE
+    if _CMAX_TABLE is None:
+        L, h = np.meshgrid(np.linspace(0, 1, _CMAX_L, dtype=np.float32),
+                           np.linspace(-np.pi, np.pi, _CMAX_H, dtype=np.float32), indexing="ij")
+        _CMAX_TABLE = max_chroma(L, h)
+    return _CMAX_TABLE
+
+
+def scale_into_white(rgb: np.ndarray) -> np.ndarray:
+    """Colours brighter than the gamut allows (a channel above 1) are scaled down as a
+    whole until their brightest channel is 1. Scaling linear RGB uniformly keeps hue and
+    saturation exactly (in OKLab it moves straight towards black), so an overexposed
+    red stays red, as a clipped channel would, instead of bleaching towards white."""
+    peak = rgb.max(axis=-1)
+    over = peak > 1
+    if over.any():
+        rgb = rgb.copy()
+        rgb[over] /= peak[over, None]
+    return rgb
+
+
+def compress_chroma(lab: np.ndarray) -> np.ndarray:
+    """Soft chroma compression at constant lightness and hue, for colours too saturated
+    for the gamut (a channel below 0). Chroma up to GAMUT_KNEE of the maximum available at
+    that lightness and hue is kept; above it, chroma rolls smoothly (tanh) towards the
+    maximum without reaching it, so gradients that run into the edge stay smooth. The
+    maximum comes from a table, refined exactly for colours near the edge (interpolation
+    underestimates it at the gamut's sharp corners, the primaries)."""
+    from scipy.ndimage import map_coordinates
+
+    L = np.clip(lab[..., 0], 0, 1)
+    a, b = lab[..., 1], lab[..., 2]
+    c = np.hypot(a, b)
+    h = np.arctan2(b, a)
+    li = L * (_CMAX_L - 1)
+    hi = (h + np.pi) / (2 * np.pi) * (_CMAX_H - 1)
+    cmax = map_coordinates(_max_chroma_table(), [li, hi], order=1, mode="nearest").astype(np.float32)
+    k = np.float32(GAMUT_KNEE)
+    near = c > (k - 0.05) * cmax
+    if near.any():
+        cmax[near] = max_chroma(L[near], h[near])
+    rel = np.divide(c, cmax, out=np.zeros_like(c), where=cmax > 1e-6)
+    over = rel > k
+    scale = np.ones_like(c)
+    scale[over] = (k + (1 - k) * np.tanh((rel[over] - k) / (1 - k))) / rel[over]
+    scale[(cmax <= 1e-6) & (c > 0)] = 0  # black or white: no colour fits
+    lab = lab.copy()
+    lab[..., 1:] *= scale[..., None]
+    return lab
+
+
+def to_rgb_in_gamut(lab: np.ndarray) -> np.ndarray:
+    """OKLab -> linear RGB inside the gamut. Hue never changes.
+
+    Too bright: scale down as a whole (keeps saturation). Too saturated: soft chroma
+    compression at constant lightness. Then once more for brightness, since giving up
+    chroma at constant lightness can lift a channel past 1 near white.
+    """
+    rgb = scale_into_white(oklab_to_rgb(lab))
+    rgb = oklab_to_rgb(compress_chroma(rgb_to_oklab(rgb)))
+    return scale_into_white(rgb)
