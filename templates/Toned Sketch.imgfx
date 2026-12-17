@@ -1,0 +1,244 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 3,
+ "kind": "template",
+ "name": "Toned Sketch",
+ "description": "Ink and chalk on toned paper: two Sketch Lines layers of dark ink where the photo is dark, and two of light ink where it is bright (Sketch Lines of the photo through Invert, drawn on a transparent Constant and composited over the dark ones), with Line Drawing outlines.",
+ "category": "Paint & Draw",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "with strong lights and shadows; landscapes, portraits and animals work well"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "tangent_flow",
+   "name": "Tangent Flow",
+   "values": {
+    "direction": "along",
+    "amount": 0.5,
+    "blur": 4.0,
+    "smooth": 16.0,
+    "strength": 4.0,
+    "threshold": 0.05,
+    "reach": 60.0,
+    "follow": 0.7,
+    "base_angle": 45.0
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     0.62,
+     0.58,
+     0.52
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "invert",
+   "name": "Invert",
+   "values": {
+    "mode": "lightness"
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "opacity": 0.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 6,
+   "kind": "algorithm",
+   "algorithm": "sketch_lines",
+   "name": "Sketch Lines",
+   "values": {
+    "threshold": 0.5,
+    "angle": 0,
+    "angle_jitter": 6.0,
+    "spacing": 14.0,
+    "width": 4.0,
+    "width_jitter": 0.3,
+    "length": 160.0,
+    "taper": 0.4,
+    "color": [
+     0.1,
+     0.09,
+     0.1
+    ],
+    "seed": 1
+   },
+   "inputs": [
+    3,
+    1,
+    2
+   ]
+  },
+  {
+   "id": 7,
+   "kind": "algorithm",
+   "algorithm": "sketch_lines",
+   "name": "Sketch Lines",
+   "values": {
+    "threshold": 0.3,
+    "angle": 90,
+    "angle_jitter": 6.0,
+    "spacing": 14.0,
+    "width": 4.0,
+    "width_jitter": 0.3,
+    "length": 160.0,
+    "taper": 0.4,
+    "color": [
+     0.1,
+     0.09,
+     0.1
+    ],
+    "seed": 2
+   },
+   "inputs": [
+    6,
+    1,
+    2
+   ]
+  },
+  {
+   "id": 8,
+   "kind": "algorithm",
+   "algorithm": "sketch_lines",
+   "name": "Sketch Lines",
+   "values": {
+    "threshold": 0.38,
+    "angle": 20,
+    "angle_jitter": 6.0,
+    "spacing": 16.0,
+    "width": 3.5,
+    "width_jitter": 0.3,
+    "length": 160.0,
+    "taper": 0.4,
+    "color": [
+     1.0,
+     0.98,
+     0.94
+    ],
+    "seed": 11
+   },
+   "inputs": [
+    5,
+    4,
+    2
+   ]
+  },
+  {
+   "id": 9,
+   "kind": "algorithm",
+   "algorithm": "sketch_lines",
+   "name": "Sketch Lines",
+   "values": {
+    "threshold": 0.2,
+    "angle": -40,
+    "angle_jitter": 6.0,
+    "spacing": 16.0,
+    "width": 3.5,
+    "width_jitter": 0.3,
+    "length": 160.0,
+    "taper": 0.4,
+    "color": [
+     1.0,
+     0.98,
+     0.94
+    ],
+    "seed": 12
+   },
+   "inputs": [
+    8,
+    4,
+    2
+   ]
+  },
+  {
+   "id": 10,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "opacity": 1.0,
+    "align": "fill"
+   },
+   "inputs": [
+    9,
+    7
+   ]
+  },
+  {
+   "id": 11,
+   "kind": "algorithm",
+   "algorithm": "line_drawing",
+   "name": "Line Drawing",
+   "values": {
+    "width": 3.0,
+    "length": 16.0,
+    "smooth": 16.0,
+    "threshold": 0.06,
+    "sharpness": 25.0,
+    "softness": 0.0,
+    "color": [
+     0.1,
+     0.09,
+     0.1
+    ]
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 12,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "opacity": 1.0,
+    "align": "fill"
+   },
+   "inputs": [
+    11,
+    10
+   ]
+  }
+ ]
+}
