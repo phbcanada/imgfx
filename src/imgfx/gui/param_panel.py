@@ -1,7 +1,9 @@
 """Parameter panel built automatically from an algorithm's PARAMS.
 
-Numeric parameters with a min and max get a label/value line above a
-full-width slider; double-clicking the slider resets it to its default. A range
+Each parameter is one row: its name right-aligned in a column shared by the
+panel, then its control. Numeric parameters with a min and max get a slider of a
+fixed width with the value after it; double-clicking the slider resets it to its
+default. A bool is a check box (clicking its name toggles it too). A range
 is one slider with two thumbs (low and high), shown as "low – high".
 Numeric parameters without bounds fall back to a spin box. A seed is a spin box
 with a 🎲 button that picks a new random seed. A color is a swatch that opens a
@@ -42,6 +44,28 @@ from imgfx.gui import wheel
 _FLOAT_SLIDER_STEPS = 1000
 # Angles side by side in one row, at most.
 _DIALS_PER_ROW = 3
+# Width of sliders (and the colour swatch), so they line up from row to row.
+_CONTROL_WIDTH = 150
+# The name column: as wide as the longest name, at most this; longer names wrap.
+_LABEL_MAX_WIDTH = 140
+
+
+class _NameLabel(QLabel):
+    """A parameter's name, right-aligned beside its control; `clicked` on a press."""
+
+    clicked = Signal()
+
+    def __init__(self, text: str, parent=None):
+        super().__init__(text, parent)
+        self.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.setWordWrap(True)
+
+    def natural_width(self) -> int:
+        return self.fontMetrics().horizontalAdvance(self.text()) + 2
+
+    def mousePressEvent(self, event):
+        self.clicked.emit()
+        super().mousePressEvent(event)
 
 
 def _hex(rgb) -> str:
@@ -438,29 +462,30 @@ class _ParamEditor(QWidget):
         self._dial: AngleDial | None = None
         self._xy: tuple[QDoubleSpinBox, QDoubleSpinBox] | None = None
         self._pick: QToolButton | None = None
+        self.label: _NameLabel | None = None   # the name column; None for angles
 
         self.changed.connect(self._emit_named)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(2)
-
-        if spec.type == "bool":
-            self._check = QCheckBox(spec.display_label)
-            self._check.toggled.connect(lambda v: self.changed.emit(bool(v)))
-            layout.addWidget(self._check)
-            return
-
         if spec.type == "angle":
+            layout = QVBoxLayout(self)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(2)
             self._build_dial(layout)
             return
 
-        top = QHBoxLayout()
-        top.addWidget(QLabel(spec.display_label))
-        top.addStretch(1)
-        layout.addLayout(top)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        self.label = _NameLabel(spec.display_label)
+        row.addWidget(self.label)
+        layout = row   # controls follow the name on the same line
 
-        if spec.type == "seed":
+        if spec.type == "bool":
+            self._check = QCheckBox()
+            self._check.toggled.connect(lambda v: self.changed.emit(bool(v)))
+            self.label.clicked.connect(self._check.toggle)
+            layout.addWidget(self._check)
+        elif spec.type == "seed":
             self._spin = QSpinBox()
             self._spin.setRange(0, SEED_MAX)
             self._spin.setKeyboardTracking(False)
@@ -469,14 +494,13 @@ class _ParamEditor(QWidget):
             dice.setText("🎲")
             dice.setToolTip("Pick a new random seed")
             dice.clicked.connect(lambda: self._spin.setValue(random.randint(0, SEED_MAX)))
-            row = QHBoxLayout()
-            row.addWidget(self._spin, 1)
+            self._spin.setFixedWidth(_CONTROL_WIDTH - dice.sizeHint().width() - row.spacing())
+            row.addWidget(self._spin)
             row.addWidget(dice)
-            layout.addLayout(row)
         elif spec.type == "color":
             self._value_label = QLabel()
-            top.addWidget(self._value_label)
             self._swatch = QToolButton()
+            self._swatch.setFixedWidth(_CONTROL_WIDTH)
             self._swatch.setToolTip("Pick a color")
             self._swatch.setMinimumHeight(22)
             self._swatch.clicked.connect(self._open_dialog)
@@ -484,14 +508,10 @@ class _ParamEditor(QWidget):
             reset.setText("↺")
             reset.setToolTip(f"Reset to {_hex(self.default)}")
             reset.clicked.connect(self.reset)
-            row = QHBoxLayout()
-            row.addWidget(self._swatch, 1)
+            row.addWidget(self._swatch)
+            row.addWidget(self._value_label)
             row.addWidget(reset)
-            layout.addLayout(row)
         elif spec.type == "point":
-            self._value_label = QLabel()
-            top.addWidget(self._value_label)
-            row = QHBoxLayout()
             spins = []
             for axis in ("x", "y"):
                 spin = ClampingDoubleSpinBox()
@@ -502,7 +522,7 @@ class _ParamEditor(QWidget):
                 spin.setToolTip(f"{axis}: a fraction of the canvas {'width, from the left' if axis == 'x' else 'height, from the top'}")
                 spin.valueChanged.connect(self._from_spins)
                 row.addWidget(QLabel(axis))
-                row.addWidget(spin, 1)
+                row.addWidget(spin)
                 spins.append(spin)
             self._xy = (spins[0], spins[1])
             self._pick = QToolButton()
@@ -516,25 +536,26 @@ class _ParamEditor(QWidget):
             reset.clicked.connect(self.reset)
             row.addWidget(self._pick)
             row.addWidget(reset)
-            layout.addLayout(row)
         elif spec.type == "enum":
             self._combo = QComboBox()
             self._combo.addItems(spec.options)
+            self._combo.setMinimumWidth(_CONTROL_WIDTH)
             self._combo.currentTextChanged.connect(lambda v: self.changed.emit(v))
             layout.addWidget(self._combo)
         elif spec.type == "range":
             self._value_label = QLabel()
-            top.addWidget(self._value_label)
             self._range = RangeSlider(self._slider_steps())
+            self._range.setFixedWidth(_CONTROL_WIDTH)
             self._range.zero = self._zero_position()
             self._range.setToolTip(f"Double-click to reset to {self._format_range(self.default)}")
             self._range.values_changed.connect(self._from_range)
             self._range.double_clicked.connect(self.reset)
             layout.addWidget(self._range)
+            layout.addWidget(self._value_label)
         elif spec.min is not None and spec.max is not None:
             self._value_label = QLabel()
-            top.addWidget(self._value_label)
             self._slider = _ResetSlider(Qt.Orientation.Horizontal)
+            self._slider.setFixedWidth(_CONTROL_WIDTH)
             self._slider.setRange(0, self._slider_steps())
             if spec.type == "int" and self._slider_steps() <= _MAX_TICKS:
                 # Few positions: tick marks show them (and that the slider is live at its minimum).
@@ -544,9 +565,12 @@ class _ParamEditor(QWidget):
             self._slider.valueChanged.connect(self._from_slider)
             self._slider.double_clicked.connect(self.reset)
             layout.addWidget(self._slider)
+            layout.addWidget(self._value_label)
         else:
             self._spin = self._make_spin()
+            self._spin.setMinimumWidth(_CONTROL_WIDTH)
             layout.addWidget(self._spin)
+        row.addStretch(1)
         wheel.guard(*(w for w in (self._slider, self._spin, self._combo, *(self._xy or ())) if w is not None))
 
     def _build_dial(self, layout: QVBoxLayout) -> None:
@@ -587,7 +611,6 @@ class _ParamEditor(QWidget):
 
     def _from_spins(self) -> None:
         value = self.spec.coerce((self._xy[0].value(), self._xy[1].value()))
-        self._value_label.setText(self._format_point(value))
         self.changed.emit(value)
 
     def set_picking(self, on: bool) -> None:
@@ -655,7 +678,6 @@ class _ParamEditor(QWidget):
             for spin, v in zip(self._xy, value):
                 with QSignalBlocker(spin):
                     spin.setValue(v)
-            self._value_label.setText(self._format_point(value))
         elif self._swatch is not None:
             self._color = value
             self._value_label.setText(_hex(value))
@@ -713,7 +735,7 @@ class ParamPanel(QWidget):
         super().__init__(parent)
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
-        self._layout.setSpacing(12)
+        self._layout.setSpacing(6)
         self._editors: dict[str, _ParamEditor] = {}
 
     def build(self, alg: Algorithm | None, values: dict[str, Any], defaults: dict[str, Any] | None = None) -> None:
@@ -750,6 +772,12 @@ class ParamPanel(QWidget):
                 dials = None
                 self._layout.addWidget(editor)
             self._editors[name] = editor
+        # One name column for the whole panel, so the controls line up.
+        labels = [e.label for e in self._editors.values() if e.label is not None]
+        if labels:
+            width = min(_LABEL_MAX_WIDTH, max(label.natural_width() for label in labels))
+            for label in labels:
+                label.setFixedWidth(width)
 
     def set_value(self, name: str, value: Any) -> None:
         """Show a new value for one parameter (e.g. placed on the viewer) without emitting."""
