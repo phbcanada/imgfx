@@ -45,12 +45,21 @@ _FLOAT_SLIDER_STEPS = 1000
 # Angles side by side in one row, at most.
 _DIALS_PER_ROW = 3
 # Width of sliders (and the colour swatch), so they line up from row to row.
-_CONTROL_WIDTH = 150
+CONTROL_WIDTH = 150
 # The name column: as wide as the longest name, at most this; longer names wrap.
 _LABEL_MAX_WIDTH = 140
 
 
-class _NameLabel(QLabel):
+def align_names(labels) -> None:
+    """Give these name labels one width: the longest name's, at most _LABEL_MAX_WIDTH."""
+    labels = list(labels)
+    if labels:
+        width = min(_LABEL_MAX_WIDTH, max(label.natural_width() for label in labels))
+        for label in labels:
+            label.setFixedWidth(width)
+
+
+class NameLabel(QLabel):
     """A parameter's name, right-aligned beside its control; `clicked` on a press."""
 
     clicked = Signal()
@@ -462,7 +471,7 @@ class _ParamEditor(QWidget):
         self._dial: AngleDial | None = None
         self._xy: tuple[QDoubleSpinBox, QDoubleSpinBox] | None = None
         self._pick: QToolButton | None = None
-        self.label: _NameLabel | None = None   # the name column; None for angles
+        self.label: NameLabel | None = None   # the name column; None for angles
 
         self.changed.connect(self._emit_named)
 
@@ -476,7 +485,7 @@ class _ParamEditor(QWidget):
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
-        self.label = _NameLabel(spec.display_label)
+        self.label = NameLabel(spec.display_label)
         row.addWidget(self.label)
         layout = row   # controls follow the name on the same line
 
@@ -494,13 +503,13 @@ class _ParamEditor(QWidget):
             dice.setText("🎲")
             dice.setToolTip("Pick a new random seed")
             dice.clicked.connect(lambda: self._spin.setValue(random.randint(0, SEED_MAX)))
-            self._spin.setFixedWidth(_CONTROL_WIDTH - dice.sizeHint().width() - row.spacing())
+            self._spin.setFixedWidth(CONTROL_WIDTH - dice.sizeHint().width() - row.spacing())
             row.addWidget(self._spin)
             row.addWidget(dice)
         elif spec.type == "color":
             self._value_label = QLabel()
             self._swatch = QToolButton()
-            self._swatch.setFixedWidth(_CONTROL_WIDTH)
+            self._swatch.setFixedWidth(CONTROL_WIDTH)
             self._swatch.setToolTip("Pick a color")
             self._swatch.setMinimumHeight(22)
             self._swatch.clicked.connect(self._open_dialog)
@@ -539,13 +548,13 @@ class _ParamEditor(QWidget):
         elif spec.type == "enum":
             self._combo = QComboBox()
             self._combo.addItems(spec.options)
-            self._combo.setMinimumWidth(_CONTROL_WIDTH)
+            self._combo.setMinimumWidth(CONTROL_WIDTH)
             self._combo.currentTextChanged.connect(lambda v: self.changed.emit(v))
             layout.addWidget(self._combo)
         elif spec.type == "range":
             self._value_label = QLabel()
             self._range = RangeSlider(self._slider_steps())
-            self._range.setFixedWidth(_CONTROL_WIDTH)
+            self._range.setFixedWidth(CONTROL_WIDTH)
             self._range.zero = self._zero_position()
             self._range.setToolTip(f"Double-click to reset to {self._format_range(self.default)}")
             self._range.values_changed.connect(self._from_range)
@@ -555,7 +564,7 @@ class _ParamEditor(QWidget):
         elif spec.min is not None and spec.max is not None:
             self._value_label = QLabel()
             self._slider = _ResetSlider(Qt.Orientation.Horizontal)
-            self._slider.setFixedWidth(_CONTROL_WIDTH)
+            self._slider.setFixedWidth(CONTROL_WIDTH)
             self._slider.setRange(0, self._slider_steps())
             if spec.type == "int" and self._slider_steps() <= _MAX_TICKS:
                 # Few positions: tick marks show them (and that the slider is live at its minimum).
@@ -568,7 +577,7 @@ class _ParamEditor(QWidget):
             layout.addWidget(self._value_label)
         else:
             self._spin = self._make_spin()
-            self._spin.setMinimumWidth(_CONTROL_WIDTH)
+            self._spin.setMinimumWidth(CONTROL_WIDTH)
             layout.addWidget(self._spin)
         row.addStretch(1)
         wheel.guard(*(w for w in (self._slider, self._spin, self._combo, *(self._xy or ())) if w is not None))
@@ -772,12 +781,11 @@ class ParamPanel(QWidget):
                 dials = None
                 self._layout.addWidget(editor)
             self._editors[name] = editor
-        # One name column for the whole panel, so the controls line up.
-        labels = [e.label for e in self._editors.values() if e.label is not None]
-        if labels:
-            width = min(_LABEL_MAX_WIDTH, max(label.natural_width() for label in labels))
-            for label in labels:
-                label.setFixedWidth(width)
+        align_names(self.name_labels())  # one name column, so the controls line up
+
+    def name_labels(self) -> list["NameLabel"]:
+        """The parameters' name labels (angles have none), for aligning other rows with them."""
+        return [e.label for e in self._editors.values() if e.label is not None]
 
     def set_value(self, name: str, value: Any) -> None:
         """Show a new value for one parameter (e.g. placed on the viewer) without emitting."""

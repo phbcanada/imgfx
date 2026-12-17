@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import QSignalBlocker, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from imgfx import fields
 from imgfx.algorithms import Algorithm
 from imgfx.graph import AlgoStage, FileStage, Pipeline
 from imgfx.gui import wheel
-from imgfx.gui.param_panel import ParamPanel
+from imgfx.gui.param_panel import CONTROL_WIDTH, NameLabel, ParamPanel, align_names
 
 
 class StagePanel(QWidget):
@@ -33,6 +33,12 @@ class StagePanel(QWidget):
         self._inputs_box = QWidget()
         self._inputs = QFormLayout(self._inputs_box)
         self._inputs.setContentsMargins(0, 0, 0, 0)
+        # Laid out as the parameter rows: names right-aligned in the same column.
+        self._inputs.setHorizontalSpacing(6)
+        self._inputs.setVerticalSpacing(6)
+        self._inputs.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self._inputs.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)  # macOS centres it
+        self._inputs.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
 
         self._params = ParamPanel()
         self._params.value_changed.connect(self.value_changed)
@@ -103,6 +109,7 @@ class StagePanel(QWidget):
         self._description.setText(alg.description)
         self._fill_inputs(pipeline, stage, alg, algorithms)
         self._params.build(alg, stage.values, defaults)
+        align_names(self._input_labels() + self._params.name_labels())
         self._run.setVisible(not alg.live)
         if alg.pick is not None:
             self._pick.show()
@@ -148,6 +155,7 @@ class StagePanel(QWidget):
         sources = [(n, s) for n, s in enumerate(pipeline.stages, start=1) if pipeline.can_connect(stage.id, s.id)]
         for i, (name, declared, src) in enumerate(zip(alg.inputs, alg.types, stage.inputs)):
             combo = QComboBox()
+            combo.setMinimumWidth(CONTROL_WIDTH)
             wheel.guard(combo)
             combo.addItem("—", None)
             for n, s in sources:
@@ -158,13 +166,17 @@ class StagePanel(QWidget):
             combo.setCurrentIndex(index if index >= 0 else 0)
             combo.currentIndexChanged.connect(lambda _=0, c=combo, k=i: self.input_changed.emit(k, c.currentData()))
             accepted = declared.replace("|", " or ")
-            label = QLabel(f"{name} ({accepted})")
+            label = NameLabel(f"{name.capitalize()} ({accepted})")
             label.setToolTip(f"Accepts {accepted}"
                              + (", or an rgba image's alpha" if fields.accepts(declared, "scalar")
                                 and not fields.accepts(declared, "rgba") else "")
                              + (", or a scalar as grey" if fields.accepts(declared, "rgb")
                                 and not fields.accepts(declared, "scalar") else ""))
             self._inputs.addRow(label, combo)
+
+    def _input_labels(self) -> list[NameLabel]:
+        labels = (self._inputs.itemAt(r, QFormLayout.ItemRole.LabelRole) for r in range(self._inputs.rowCount()))
+        return [item.widget() for item in labels if item is not None and isinstance(item.widget(), NameLabel)]
 
     def set_running(self, running: bool) -> None:
         """While a requested run is in progress the Run button is disabled and says so."""
