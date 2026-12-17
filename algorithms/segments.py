@@ -18,7 +18,7 @@ from imgfx.color import rgb_to_oklab
 from imgfx.filters import unpremultiply
 
 NAME = "Segments"
-CATEGORY = "Extract"
+CATEGORY = "Generate"
 DESCRIPTION = "Regions of similar colour (superpixels), as labels."
 INPUTS = {"image": "image"}
 OUTPUT = "labels"

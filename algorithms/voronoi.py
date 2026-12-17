@@ -15,7 +15,7 @@ from scipy.ndimage import distance_transform_edt, gaussian_filter
 from skimage.feature import peak_local_max
 
 NAME = "Voronoi"
-CATEGORY = "Extract"
+CATEGORY = "Generate"
 DESCRIPTION = "Cells around the peaks of a field, or scattered by its brightness (labels)."
 INPUTS = {"field": "scalar"}
 OUTPUT = "labels"
