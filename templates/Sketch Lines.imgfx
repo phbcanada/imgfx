@@ -1,0 +1,175 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 3,
+ "kind": "template",
+ "name": "Sketch Lines",
+ "description": "Pen hatching built a layer at a time: three Sketch Lines stages drawn over paper, each darker tone adding strokes at another angle along the photo's Tangent Flow, with Line Drawing outlines. Disable a layer to take it out, or duplicate one to add a layer.",
+ "category": "Paint & Draw",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "with clear shapes and a range of tones; portraits and buildings work well"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "tangent_flow",
+   "name": "Tangent Flow",
+   "values": {
+    "direction": "along",
+    "amount": 0.5,
+    "blur": 4.0,
+    "smooth": 16.0,
+    "strength": 4.0,
+    "threshold": 0.05,
+    "reach": 60.0,
+    "follow": 0.7,
+    "base_angle": 45.0
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "name": "Constant",
+   "values": {
+    "color": [
+     0.97,
+     0.95,
+     0.9
+    ],
+    "opacity": 1.0
+   },
+   "inputs": []
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "sketch_lines",
+   "name": "Sketch Lines",
+   "values": {
+    "threshold": 0.8,
+    "angle": 0.0,
+    "angle_jitter": 6.0,
+    "spacing": 14.0,
+    "width": 4.0,
+    "width_jitter": 0.3,
+    "length": 160.0,
+    "taper": 0.4,
+    "color": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "seed": 1
+   },
+   "inputs": [
+    3,
+    1,
+    2
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "sketch_lines",
+   "name": "Sketch Lines",
+   "values": {
+    "threshold": 0.55,
+    "angle": 90.0,
+    "angle_jitter": 6.0,
+    "spacing": 14.0,
+    "width": 4.0,
+    "width_jitter": 0.3,
+    "length": 160.0,
+    "taper": 0.4,
+    "color": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "seed": 2
+   },
+   "inputs": [
+    4,
+    1,
+    2
+   ]
+  },
+  {
+   "id": 6,
+   "kind": "algorithm",
+   "algorithm": "sketch_lines",
+   "name": "Sketch Lines",
+   "values": {
+    "threshold": 0.3,
+    "angle": 45.0,
+    "angle_jitter": 6.0,
+    "spacing": 14.0,
+    "width": 4.0,
+    "width_jitter": 0.3,
+    "length": 160.0,
+    "taper": 0.4,
+    "color": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "seed": 3
+   },
+   "inputs": [
+    5,
+    1,
+    2
+   ]
+  },
+  {
+   "id": 7,
+   "kind": "algorithm",
+   "algorithm": "line_drawing",
+   "name": "Line Drawing",
+   "values": {
+    "width": 3.0,
+    "length": 16.0,
+    "smooth": 16.0,
+    "threshold": 0.06,
+    "sharpness": 25.0,
+    "softness": 0.0,
+    "color": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   "inputs": [
+    1
+   ]
+  },
+  {
+   "id": 8,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "name": "Composite",
+   "values": {
+    "mode": "over",
+    "opacity": 1.0,
+    "align": "fill"
+   },
+   "inputs": [
+    7,
+    6
+   ]
+  }
+ ]
+}
