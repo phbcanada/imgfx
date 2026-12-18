@@ -205,3 +205,30 @@ def test_save_rejects_unknown_extension(tmp_path):
     from imgfx.io import ImageSaveError, save_image
     with pytest.raises(ImageSaveError):
         save_image(tmp_path / "a.bmp", np.zeros((2, 2, 3), np.float32))
+
+
+_PROFILES = Path("/System/Library/ColorSync/Profiles")
+
+
+@pytest.mark.skipif(not _PROFILES.is_dir(), reason="needs macOS's ColorSync profiles")
+@pytest.mark.parametrize(
+    "profile, warns", [("Display P3.icc", True), ("sRGB Profile.icc", False)]
+)
+def test_embedded_icc_profile_is_named_and_warned_unless_srgb(tmp_path, caplog, profile, warns):
+    icc = np.frombuffer((_PROFILES / profile).read_bytes(), np.uint8)
+    path = tmp_path / "tagged.jpg"
+    spec = oiio.ImageSpec(4, 4, 3, oiio.UINT8)
+    spec.attribute("ICCProfile", oiio.TypeDesc(f"uint8[{icc.size}]"), icc)
+    out = oiio.ImageOutput.create(str(path))
+    assert out.open(str(path), spec), out.geterror()
+    assert out.write_image(np.full((4, 4, 3), 128, np.uint8))
+    out.close()
+
+    with caplog.at_level("DEBUG", logger="imgfx.io"):
+        img, _ = io.load_image(path)
+    np.testing.assert_allclose(img, srgb_to_linear(np.float32(128 / 255)), atol=0.01)
+    records = [r for r in caplog.records if "ICC profile" in r.getMessage()]
+    assert len(records) == 1
+    assert (records[0].levelname == "WARNING") == warns
+    if warns:
+        assert "Display P3" in records[0].getMessage()

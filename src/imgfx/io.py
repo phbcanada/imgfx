@@ -117,6 +117,27 @@ def _to_rgb_or_rgba(data: np.ndarray, alpha_channel: int) -> np.ndarray:
     return np.concatenate([rgb, data[..., alpha_channel:alpha_channel + 1]], axis=2)
 
 
+def _check_icc_profile(spec: oiio.ImageSpec, path: Path) -> None:
+    """Log an embedded ICC profile, which is not applied: warn unless it is sRGB.
+
+    OpenImageIO decodes the profile's header and description tag into
+    `ICCProfile:*` attributes; the description ("sRGB IEC61966-2.1", "Display P3",
+    "Adobe RGB (1998)", "ProPhoto RGB") is the only place the profile is named.
+    """
+    if spec.getattribute("ICCProfile") is None:
+        return
+    name = spec.get_string_attribute("ICCProfile:profile_description", "").strip()
+    if "srgb" in name.lower():
+        log.debug("%s: embedded ICC profile %r (sRGB, as assumed)", path.name, name)
+    else:
+        log.warning(
+            "%s: embedded ICC profile %s is not applied; decoded as sRGB, so colours "
+            "will be off (re-export in sRGB)",
+            path.name,
+            repr(name) if name else "(unnamed)",
+        )
+
+
 def _load_oiio(path: Path) -> tuple[np.ndarray, ImageInfo]:
     config = oiio.ImageSpec()
     # Ask for alpha exactly as stored, so we can linearize before premultiplying.
@@ -146,8 +167,7 @@ def _load_oiio(path: Path) -> tuple[np.ndarray, ImageInfo]:
         cs = colorspace.lower()
         if cs and "srgb" not in cs:
             log.warning("%s: colorspace %r treated as sRGB", path.name, colorspace)
-        if spec.getattribute("ICCProfile") is not None:
-            log.info("%s: embedded ICC profile ignored (assuming sRGB)", path.name)
+        _check_icc_profile(spec, path)
         if has_alpha and not unassociated:
             # Premultiplied in encoded space: undo, decode, redo.
             unpremultiply_inplace(img)
