@@ -1,0 +1,315 @@
+{
+ "format": "imgfx-pipeline",
+ "version": 3,
+ "kind": "template",
+ "name": "Toned Contour Sketch",
+ "description": "Contour Sketch in ink and chalk on grey-brown paper: dark strokes along the photo's Edge Flow (broad bands at Smooth 40, tighter strokes at Smooth 8) and a soft grey layer across the Tangent Flow in the darks; light strokes from the photo through Invert, along the same broad bands and across the Tangent Flow in the brightest areas, drawn on a transparent Constant and composited over the ink; with Line Drawing outlines.",
+ "category": "Paint & Draw",
+ "canvas": [
+  2000,
+  2000
+ ],
+ "output": null,
+ "stages": [
+  {
+   "id": 1,
+   "kind": "file",
+   "path": null,
+   "slot": "Photo",
+   "hint": "with clear shapes and a range of tones; birds, trees and rocky landscapes work well"
+  },
+  {
+   "id": 2,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "values": {
+    "color": [
+     0.62,
+     0.58,
+     0.52
+    ],
+    "opacity": 1.0
+   },
+   "inputs": [],
+   "name": "Constant"
+  },
+  {
+   "id": 3,
+   "kind": "algorithm",
+   "algorithm": "tangent_flow",
+   "values": {
+    "direction": "along",
+    "amount": 0.5,
+    "blur": 4.0,
+    "smooth": 16.0,
+    "strength": 4.0,
+    "threshold": 0.05,
+    "reach": 60.0,
+    "follow": 0.7,
+    "base_angle": 45.0
+   },
+   "inputs": [
+    1
+   ],
+   "name": "Tangent Flow"
+  },
+  {
+   "id": 4,
+   "kind": "algorithm",
+   "algorithm": "edge_flow",
+   "values": {
+    "direction": "along",
+    "amount": 0.5,
+    "blur": 2.0,
+    "smooth": 40.0,
+    "strength": 4.0,
+    "threshold": 0.08
+   },
+   "inputs": [
+    1
+   ],
+   "name": "Edge Flow"
+  },
+  {
+   "id": 5,
+   "kind": "algorithm",
+   "algorithm": "edge_flow",
+   "values": {
+    "direction": "along",
+    "amount": 0.5,
+    "blur": 2.0,
+    "smooth": 8.0,
+    "strength": 4.0,
+    "threshold": 0.1
+   },
+   "inputs": [
+    1
+   ],
+   "name": "Edge Flow"
+  },
+  {
+   "id": 6,
+   "kind": "algorithm",
+   "algorithm": "sketch_lines",
+   "values": {
+    "threshold": 0.5,
+    "angle": 0.0,
+    "angle_jitter": 6.0,
+    "spacing": 14.0,
+    "width": 4.0,
+    "width_jitter": 0.3,
+    "length": 160.0,
+    "taper": 0.4,
+    "softness": 0.0,
+    "color": [
+     0.1,
+     0.09,
+     0.1
+    ],
+    "opacity": 1.0,
+    "seed": 1
+   },
+   "inputs": [
+    2,
+    1,
+    4
+   ],
+   "name": "Sketch Lines"
+  },
+  {
+   "id": 7,
+   "kind": "algorithm",
+   "algorithm": "sketch_lines",
+   "values": {
+    "threshold": 0.35,
+    "angle": 0.0,
+    "angle_jitter": 6.0,
+    "spacing": 10.0,
+    "width": 3.0,
+    "width_jitter": 0.3,
+    "length": 100.0,
+    "taper": 0.4,
+    "softness": 0.0,
+    "color": [
+     0.1,
+     0.09,
+     0.1
+    ],
+    "opacity": 1.0,
+    "seed": 2
+   },
+   "inputs": [
+    6,
+    1,
+    5
+   ],
+   "name": "Sketch Lines"
+  },
+  {
+   "id": 8,
+   "kind": "algorithm",
+   "algorithm": "sketch_lines",
+   "values": {
+    "threshold": 0.2,
+    "angle": 90.0,
+    "angle_jitter": 6.0,
+    "spacing": 14.0,
+    "width": 6.0,
+    "width_jitter": 0.3,
+    "length": 160.0,
+    "taper": 0.4,
+    "softness": 0.6,
+    "color": [
+     0.3,
+     0.28,
+     0.3
+    ],
+    "opacity": 0.7,
+    "seed": 3
+   },
+   "inputs": [
+    7,
+    1,
+    3
+   ],
+   "name": "Sketch Lines"
+  },
+  {
+   "id": 9,
+   "kind": "algorithm",
+   "algorithm": "invert",
+   "values": {
+    "mode": "lightness"
+   },
+   "inputs": [
+    1
+   ],
+   "name": "Invert"
+  },
+  {
+   "id": 10,
+   "kind": "algorithm",
+   "algorithm": "constant",
+   "values": {
+    "color": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "opacity": 0.0
+   },
+   "inputs": [],
+   "name": "Constant"
+  },
+  {
+   "id": 11,
+   "kind": "algorithm",
+   "algorithm": "sketch_lines",
+   "values": {
+    "threshold": 0.4,
+    "angle": 0.0,
+    "angle_jitter": 6.0,
+    "spacing": 16.0,
+    "width": 3.5,
+    "width_jitter": 0.3,
+    "length": 160.0,
+    "taper": 0.4,
+    "softness": 0.5,
+    "color": [
+     1.0,
+     0.98,
+     0.94
+    ],
+    "opacity": 1.0,
+    "seed": 11
+   },
+   "inputs": [
+    10,
+    9,
+    4
+   ],
+   "name": "Sketch Lines"
+  },
+  {
+   "id": 12,
+   "kind": "algorithm",
+   "algorithm": "sketch_lines",
+   "values": {
+    "threshold": 0.2,
+    "angle": -40.0,
+    "angle_jitter": 6.0,
+    "spacing": 16.0,
+    "width": 3.5,
+    "width_jitter": 0.3,
+    "length": 160.0,
+    "taper": 0.4,
+    "softness": 0.5,
+    "color": [
+     1.0,
+     0.98,
+     0.94
+    ],
+    "opacity": 1.0,
+    "seed": 12
+   },
+   "inputs": [
+    11,
+    9,
+    3
+   ],
+   "name": "Sketch Lines"
+  },
+  {
+   "id": 13,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "values": {
+    "mode": "over",
+    "opacity": 1.0,
+    "align": "fill"
+   },
+   "inputs": [
+    12,
+    8
+   ],
+   "name": "Composite"
+  },
+  {
+   "id": 14,
+   "kind": "algorithm",
+   "algorithm": "line_drawing",
+   "values": {
+    "width": 3.0,
+    "length": 16.0,
+    "smooth": 16.0,
+    "threshold": 0.06,
+    "sharpness": 25.0,
+    "softness": 0.0,
+    "color": [
+     0.1,
+     0.09,
+     0.1
+    ]
+   },
+   "inputs": [
+    1
+   ],
+   "name": "Line Drawing"
+  },
+  {
+   "id": 15,
+   "kind": "algorithm",
+   "algorithm": "composite",
+   "values": {
+    "mode": "over",
+    "opacity": 1.0,
+    "align": "fill"
+   },
+   "inputs": [
+    14,
+    13
+   ],
+   "name": "Composite"
+  }
+ ]
+}
