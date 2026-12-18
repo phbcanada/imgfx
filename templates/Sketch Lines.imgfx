@@ -59,6 +59,7 @@
    "algorithm": "sketch_lines",
    "name": "Sketch Lines",
    "values": {
+    "draw": "darks",
     "threshold": 0.8,
     "angle": 0.0,
     "angle_jitter": 6.0,
@@ -88,6 +89,7 @@
    "algorithm": "sketch_lines",
    "name": "Sketch Lines",
    "values": {
+    "draw": "darks",
     "threshold": 0.55,
     "angle": 90.0,
     "angle_jitter": 6.0,
@@ -117,6 +119,7 @@
    "algorithm": "sketch_lines",
    "name": "Sketch Lines",
    "values": {
+    "draw": "darks",
     "threshold": 0.3,
     "angle": 45.0,
     "angle_jitter": 6.0,

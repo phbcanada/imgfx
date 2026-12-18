@@ -7,9 +7,12 @@ own field (one along Tangent Flow of the photo, another along Depth's contours).
 
 Tone is an image's perceptual lightness (OKLab lightness with Ottosson's toe,
 `color.toe`, as in Hatching and Gradient Map) or a scalar's value as it is (1 = white).
-Strokes are drawn where the tone is darker than Threshold. Just below it they come in
-thin and sparse, and they reach full Width and number 0.25 darker (a fixed fade, so a
-smooth gradient gets no hard edge where the layer starts).
+With Draw on: darks, strokes are drawn where the tone is darker than Threshold. Just
+below it they come in thin and sparse, and they reach full Width and number 0.25 darker
+(a fixed fade, so a smooth gradient gets no hard edge where the layer starts). With
+lights, the same mirrored: strokes where the tone is lighter than Threshold, full 0.25
+lighter, for highlights drawn in a light colour (chalk on toned paper); the same as
+darks on the tone through Invert (lightness).
 
 Strokes follow the field turned by Angle (counter-clockwise on screen; directions are
 axes, so ±90° are the same). Angle jitter turns it further by smooth noise, about that
@@ -47,6 +50,7 @@ DESCRIPTION = "One layer of pen or pencil strokes along a vector field, drawn ov
 INPUTS = {"image": "image", "tone": ["image", "scalar"], "field": "vector"}
 OUTPUT = "same"
 PARAMS = {
+    "draw":         {"type": "enum", "default": "darks", "options": ["darks", "lights"], "label": "Draw on"},
     "threshold":    {"type": "float", "default": 0.6, "min": 0.0, "max": 1.0, "step": 0.01},
     "angle":        {"type": "angle", "default": 0.0, "min": -90.0, "max": 90.0, "step": 1.0},
     "angle_jitter": {"type": "float", "default": 6.0, "min": 0.0, "max": 45.0, "step": 0.5,
@@ -73,7 +77,7 @@ _GAP = 0.1          # gap between strokes, as a fraction of Length
 _MIN_SPACING = 1.5  # pixels at the current scale
 
 
-def run(image, tone, field, threshold, angle, angle_jitter, spacing, width, width_jitter, length, taper, softness,
+def run(image, tone, field, draw, threshold, angle, angle_jitter, spacing, width, width_jitter, length, taper, softness,
         color, opacity, seed, ctx):
     h, w = field.shape[:2]
     if tone.ndim == 2:
@@ -81,6 +85,9 @@ def run(image, tone, field, threshold, angle, angle_jitter, spacing, width, widt
     else:
         rgb, alpha = unpremultiply(tone)
         lightness = toe(rgb_to_oklab(np.maximum(rgb, 0))[..., 0]).astype(np.float32)
+    if draw == "lights":
+        # Mirror the tone scale, so lights are measured as darks are.
+        lightness, threshold = 1 - lightness, 1 - threshold
 
     ink = np.zeros((h, w), np.float32)
     if opacity > 0 and (lightness < threshold).any():

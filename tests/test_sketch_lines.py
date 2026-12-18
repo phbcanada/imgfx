@@ -172,3 +172,15 @@ def test_opacity_scales_the_ink(sketch):
     assert full.max() > 0.9
     np.testing.assert_allclose(part, 0.4 * full, atol=1e-5)
     np.testing.assert_array_equal(none, paper(h, w))
+
+
+def test_lights_mirrors_darks(sketch):
+    h, w = 200, 200
+    ramp = np.tile(np.linspace(0, 1, w, dtype=np.float32), (h, 1))
+    lights = run(sketch, paper(h, w), ramp, flow(h, w), draw="lights", threshold=0.4)
+    darks = run(sketch, paper(h, w), 1 - ramp, flow(h, w), draw="darks", threshold=0.6)
+    np.testing.assert_allclose(lights, darks, atol=1e-6)
+    # Ink where the tone is light, none where it is dark.
+    cover = ink(lights)
+    assert cover[:, : w // 3].max() == 0
+    assert cover[:, -w // 5:].mean() > 0.1

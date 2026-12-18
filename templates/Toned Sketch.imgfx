@@ -3,7 +3,7 @@
  "version": 3,
  "kind": "template",
  "name": "Toned Sketch",
- "description": "Ink and chalk on toned paper: two Sketch Lines layers of dark ink where the photo is dark, and two of light ink where it is bright (Sketch Lines of the photo through Invert, drawn on a transparent Constant and composited over the dark ones), with Line Drawing outlines.",
+ "description": "Ink and chalk on toned paper: two Sketch Lines layers of dark ink where the photo is dark, and two of light ink where it is bright (Sketch Lines drawing on lights, drawn on a transparent Constant and composited over the dark ones), with Line Drawing outlines.",
  "category": "Paint & Draw",
  "canvas": [
   2000,
@@ -54,18 +54,6 @@
    "inputs": []
   },
   {
-   "id": 4,
-   "kind": "algorithm",
-   "algorithm": "invert",
-   "name": "Invert",
-   "values": {
-    "mode": "lightness"
-   },
-   "inputs": [
-    1
-   ]
-  },
-  {
    "id": 5,
    "kind": "algorithm",
    "algorithm": "constant",
@@ -86,6 +74,7 @@
    "algorithm": "sketch_lines",
    "name": "Sketch Lines",
    "values": {
+    "draw": "darks",
     "threshold": 0.5,
     "angle": 0,
     "angle_jitter": 6.0,
@@ -115,6 +104,7 @@
    "algorithm": "sketch_lines",
    "name": "Sketch Lines",
    "values": {
+    "draw": "darks",
     "threshold": 0.3,
     "angle": 90,
     "angle_jitter": 6.0,
@@ -144,7 +134,8 @@
    "algorithm": "sketch_lines",
    "name": "Sketch Lines",
    "values": {
-    "threshold": 0.38,
+    "draw": "lights",
+    "threshold": 0.62,
     "angle": 20,
     "angle_jitter": 6.0,
     "spacing": 16.0,
@@ -163,7 +154,7 @@
    },
    "inputs": [
     5,
-    4,
+    1,
     2
    ]
   },
@@ -173,7 +164,8 @@
    "algorithm": "sketch_lines",
    "name": "Sketch Lines",
    "values": {
-    "threshold": 0.2,
+    "draw": "lights",
+    "threshold": 0.8,
     "angle": -40,
     "angle_jitter": 6.0,
     "spacing": 16.0,
@@ -192,7 +184,7 @@
    },
    "inputs": [
     8,
-    4,
+    1,
     2
    ]
   },
