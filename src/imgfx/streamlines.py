@@ -1,4 +1,4 @@
-"""Evenly spaced streamlines through a vector field (Flow Sort, Hatching, Sketch Lines).
+"""Evenly spaced streamlines through a vector field (Flow Sort, Sketch Lines).
 
 `trace` follows a field from seed points about `spacing` apart, forwards and
 backwards, re-reading the direction at every step (midpoint rule, one pixel per
@@ -101,7 +101,7 @@ def trace(field, spacing, seed):
 
 
 
-# Evenly spaced streamlines traced one at a time (Hatching, Sketch Lines) ------------
+# Evenly spaced streamlines traced one at a time (Sketch Lines) ------------
 
 def trace_even(field, spacing, seed, test=0.5):
     """Evenly spaced streamlines traced one at a time, after Jobard and Lefer (1997).

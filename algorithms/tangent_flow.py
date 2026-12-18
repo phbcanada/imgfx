@@ -3,7 +3,7 @@
 Edge Flow is zero in flat areas, which is right for smearing along edges but leaves
 hatching and pencil shading nothing to follow on a sky or a cheek. Tangent Flow gives
 every pixel a direction of the same length (Amount, a percentage of the canvas's long
-side), so Smear, Flow Sort and Hatching treat every area alike.
+side), so Smear, Flow Sort and Sketch Lines treat every area alike.
 
 The input is an image (the edges of its OKLab lightness) or a scalar (its own contours,
 so Depth gives strokes that wrap round the form). The directions start as Edge Flow's:
@@ -23,7 +23,7 @@ opposite ways agree instead of cancelling). Base angle is the direction of the r
 (counter-clockwise from the right, as every angle in imgfx), whichever Direction is
 chosen; "across" turns only the directions taken from edges. As in Edge Flow, each
 vector gets the sign that makes it point right (or down where it is vertical), which
-Smear, Flow Sort and Hatching ignore. For an rgba image transparent pixels lend no
+Smear, Flow Sort and Sketch Lines ignore. For an rgba image transparent pixels lend no
 direction; the field itself covers the whole canvas.
 """
 

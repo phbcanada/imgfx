@@ -184,3 +184,20 @@ def test_lights_mirrors_darks(sketch):
     cover = ink(lights)
     assert cover[:, : w // 3].max() == 0
     assert cover[:, -w // 5:].mean() > 0.1
+
+
+def test_wide_strokes_overlap_and_build_up(sketch):
+    # Strokes much wider than their spacing (and wider than half their length) still
+    # show, and overlapping soft strokes add up as ink rather than cutting each other off.
+    h, w = 300, 300
+    tone = np.zeros((h, w), np.float32)
+    wide = ink(run(sketch, paper(h, w), tone, flow(h, w), width=60.0, spacing=20.0, length=60.0, taper=0.0))
+    assert wide[40:-40, 40:-40].mean() > 0.95
+    soft = ink(run(sketch, paper(h, w), tone, flow(h, w), width=60.0, spacing=20.0, length=200.0, taper=0.0,
+                   softness=1.0))
+    # A lone soft stroke averages about half across its width; overlapping ones fill in.
+    assert soft[40:-40, 40:-40].mean() > 0.85
+    # Opacity scales the layer as a whole, after the strokes are combined.
+    faint = ink(run(sketch, paper(h, w), tone, flow(h, w), width=60.0, spacing=20.0, length=200.0, taper=0.0,
+                    softness=1.0, opacity=0.3))
+    np.testing.assert_allclose(faint, 0.3 * soft, atol=1e-5)

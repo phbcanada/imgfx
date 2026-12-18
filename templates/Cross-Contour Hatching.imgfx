@@ -3,7 +3,7 @@
  "version": 3,
  "kind": "template",
  "name": "Cross-Contour Hatching",
- "description": "Hatching that wraps round the forms: the strokes follow the contours of Depth (Tangent Flow of Depth), crossing as the tone darkens, with Line Drawing outlines. Needs the ml extra.",
+ "description": "Hatching that wraps round the forms: three Sketch Lines layers follow the contours of Depth (Tangent Flow of Depth), crossing as the tone darkens, over paper with Line Drawing outlines. Needs the ml extra.",
  "category": "Paint & Draw",
  "canvas": [
   2000,
@@ -16,7 +16,8 @@
    "kind": "file",
    "path": null,
    "slot": "Photo",
-   "hint": "with clear shapes and a range of tones; portraits and buildings work well"
+   "hint": "with clear shapes and a range of tones; portraits and buildings work well",
+   "inputs": null
   },
   {
    "id": 2,
@@ -51,41 +52,6 @@
    ]
   },
   {
-   "id": 4,
-   "kind": "algorithm",
-   "algorithm": "hatching",
-   "name": "Hatching",
-   "values": {
-    "color": [
-     0.0,
-     0.0,
-     0.0
-    ],
-    "layers": 3,
-    "angle_2": 70.0,
-    "angle_3": -60.0,
-    "angle_4": -45.0,
-    "tone_range": [
-     0.1,
-     0.8
-    ],
-    "spacing": 14.0,
-    "width": 4.0,
-    "weight": 0.7,
-    "dropout": 0.5,
-    "length": 240.0,
-    "jitter": 0.5,
-    "gap": 12.0,
-    "taper": 0.4,
-    "wobble": 2.0,
-    "seed": 1
-   },
-   "inputs": [
-    1,
-    3
-   ]
-  },
-  {
    "id": 5,
    "kind": "algorithm",
    "algorithm": "constant",
@@ -101,18 +67,93 @@
    "inputs": []
   },
   {
-   "id": 6,
+   "id": 9,
    "kind": "algorithm",
-   "algorithm": "composite",
-   "name": "Composite",
+   "algorithm": "sketch_lines",
+   "name": "Sketch Lines",
    "values": {
-    "mode": "over",
+    "draw": "darks",
+    "threshold": 0.8,
+    "angle": 0.0,
+    "angle_jitter": 6.0,
+    "spacing": 14.0,
+    "width": 4.0,
+    "width_jitter": 0.3,
+    "length": 240.0,
+    "taper": 0.4,
+    "softness": 0.0,
+    "color": [
+     0.0,
+     0.0,
+     0.0
+    ],
     "opacity": 1.0,
-    "align": "fill"
+    "seed": 1
    },
    "inputs": [
-    4,
-    5
+    5,
+    1,
+    3
+   ]
+  },
+  {
+   "id": 10,
+   "kind": "algorithm",
+   "algorithm": "sketch_lines",
+   "name": "Sketch Lines",
+   "values": {
+    "draw": "darks",
+    "threshold": 0.567,
+    "angle": 70.0,
+    "angle_jitter": 6.0,
+    "spacing": 14.0,
+    "width": 4.0,
+    "width_jitter": 0.3,
+    "length": 240.0,
+    "taper": 0.4,
+    "softness": 0.0,
+    "color": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "opacity": 1.0,
+    "seed": 2
+   },
+   "inputs": [
+    9,
+    1,
+    3
+   ]
+  },
+  {
+   "id": 11,
+   "kind": "algorithm",
+   "algorithm": "sketch_lines",
+   "name": "Sketch Lines",
+   "values": {
+    "draw": "darks",
+    "threshold": 0.333,
+    "angle": -60.0,
+    "angle_jitter": 6.0,
+    "spacing": 14.0,
+    "width": 4.0,
+    "width_jitter": 0.3,
+    "length": 240.0,
+    "taper": 0.4,
+    "softness": 0.0,
+    "color": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "opacity": 1.0,
+    "seed": 3
+   },
+   "inputs": [
+    10,
+    1,
+    3
    ]
   },
   {
@@ -149,7 +190,7 @@
    },
    "inputs": [
     7,
-    6
+    11
    ]
   }
  ]

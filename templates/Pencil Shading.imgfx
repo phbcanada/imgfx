@@ -3,7 +3,7 @@
  "version": 3,
  "kind": "template",
  "name": "Pencil Shading",
- "description": "Soft graphite shading: short, dense, wobbly strokes along Tangent Flow in four layers at small angles (Hatching), over paper grain smeared the same way (Noise and Smear through a Gradient Map).",
+ "description": "Soft graphite shading: four layers of short, dense, soft Sketch Lines strokes along Tangent Flow at small angles, over paper grain smeared the same way (Noise and Smear through a Gradient Map).",
  "category": "Paint & Draw",
  "canvas": [
   2000,
@@ -16,7 +16,8 @@
    "kind": "file",
    "path": null,
    "slot": "Photo",
-   "hint": "with clear shapes and a range of tones; portraits and buildings work well"
+   "hint": "with clear shapes and a range of tones; portraits and buildings work well",
+   "inputs": null
   },
   {
    "id": 2,
@@ -117,53 +118,123 @@
    ]
   },
   {
-   "id": 6,
+   "id": 8,
    "kind": "algorithm",
-   "algorithm": "hatching",
-   "name": "Hatching",
+   "algorithm": "sketch_lines",
+   "name": "Sketch Lines",
    "values": {
+    "draw": "darks",
+    "threshold": 0.85,
+    "angle": 0.0,
+    "angle_jitter": 8.0,
+    "spacing": 8.0,
+    "width": 2.5,
+    "width_jitter": 0.3,
+    "length": 90.0,
+    "taper": 0.6,
+    "softness": 0.5,
     "color": [
      0.22,
      0.22,
      0.25
     ],
-    "layers": 4,
-    "angle_2": 25.0,
-    "angle_3": -20.0,
-    "angle_4": 60.0,
-    "tone_range": [
-     0.15,
-     0.85
-    ],
-    "spacing": 8.0,
-    "width": 2.5,
-    "weight": 0.8,
-    "dropout": 0.8,
-    "length": 90.0,
-    "jitter": 0.7,
-    "gap": 8.0,
-    "taper": 0.6,
-    "wobble": 1.5,
+    "opacity": 1.0,
     "seed": 1
    },
    "inputs": [
+    5,
     1,
     2
    ]
   },
   {
-   "id": 7,
+   "id": 9,
    "kind": "algorithm",
-   "algorithm": "composite",
-   "name": "Composite",
+   "algorithm": "sketch_lines",
+   "name": "Sketch Lines",
    "values": {
-    "mode": "over",
+    "draw": "darks",
+    "threshold": 0.675,
+    "angle": 25.0,
+    "angle_jitter": 8.0,
+    "spacing": 8.0,
+    "width": 2.5,
+    "width_jitter": 0.3,
+    "length": 90.0,
+    "taper": 0.6,
+    "softness": 0.5,
+    "color": [
+     0.22,
+     0.22,
+     0.25
+    ],
     "opacity": 1.0,
-    "align": "fill"
+    "seed": 2
    },
    "inputs": [
-    6,
-    5
+    8,
+    1,
+    2
+   ]
+  },
+  {
+   "id": 10,
+   "kind": "algorithm",
+   "algorithm": "sketch_lines",
+   "name": "Sketch Lines",
+   "values": {
+    "draw": "darks",
+    "threshold": 0.5,
+    "angle": -20.0,
+    "angle_jitter": 8.0,
+    "spacing": 8.0,
+    "width": 2.5,
+    "width_jitter": 0.3,
+    "length": 90.0,
+    "taper": 0.6,
+    "softness": 0.5,
+    "color": [
+     0.22,
+     0.22,
+     0.25
+    ],
+    "opacity": 1.0,
+    "seed": 3
+   },
+   "inputs": [
+    9,
+    1,
+    2
+   ]
+  },
+  {
+   "id": 11,
+   "kind": "algorithm",
+   "algorithm": "sketch_lines",
+   "name": "Sketch Lines",
+   "values": {
+    "draw": "darks",
+    "threshold": 0.325,
+    "angle": 60.0,
+    "angle_jitter": 8.0,
+    "spacing": 8.0,
+    "width": 2.5,
+    "width_jitter": 0.3,
+    "length": 90.0,
+    "taper": 0.6,
+    "softness": 0.5,
+    "color": [
+     0.22,
+     0.22,
+     0.25
+    ],
+    "opacity": 1.0,
+    "seed": 4
+   },
+   "inputs": [
+    10,
+    1,
+    2
    ]
   }
  ]

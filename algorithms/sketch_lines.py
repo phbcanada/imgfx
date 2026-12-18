@@ -1,12 +1,12 @@
 """Sketch Lines: one layer of pen or pencil strokes along a vector field, drawn over an image.
 
-One layer of Hatching as a stage of its own: chain several (paper → Sketch Lines →
+One layer of strokes as a stage of its own: chain several (paper → Sketch Lines →
 Sketch Lines → ...), each with its own Threshold, Angle and stroke settings, to build
 cross-hatching, and disable a stage to take its layer out. Each layer may follow its
 own field (one along Tangent Flow of the photo, another along Depth's contours).
 
 Tone is an image's perceptual lightness (OKLab lightness with Ottosson's toe,
-`color.toe`, as in Hatching and Gradient Map) or a scalar's value as it is (1 = white).
+`color.toe`, as in Gradient Map) or a scalar's value as it is (1 = white).
 With Draw on: darks, strokes are drawn where the tone is darker than Threshold. Just
 below it they come in thin and sparse, and they reach full Width and number 0.25 darker
 (a fixed fade, so a smooth gradient gets no hard edge where the layer starts). With
@@ -24,8 +24,10 @@ scaled by a random factor within 1 ± Width jitter; Taper thins its ends over th
 fraction of its length. Softness shapes a stroke across its width, as in Line Drawing
 and Thin Edges: at 0 solid with a one-pixel anti-aliased edge, towards 1 rolling off
 smoothly from the centre line to the sides (a soft stroke looks about half as heavy,
-like pencil or charcoal rather than pen). The drawing is `imgfx.strokes.layer`, shared
-with Hatching.
+like pencil or charcoal rather than pen). Each stroke is drawn on its own and strokes
+combine as ink (two at 50 % make 75 %), so strokes wider than Spacing overlap and build
+up: with Width above Spacing, Softness near 1 and a low Opacity, airbrush passes rather
+than lines. The drawing is `imgfx.strokes.layer`.
 
 The ink, of Color at Opacity, is composited over the image (premultiplied over: an rgba image gets
 more opaque where there is ink). An rgba tone's alpha limits the ink. Disabled, the
@@ -97,7 +99,7 @@ def run(image, tone, field, draw, threshold, angle, angle_jitter, spacing, width
         length = max(length, 1.0)
         rng = np.random.default_rng(seed)
         ink = strokes.layer(lightness, f, threshold, _FADE, max(spacing, _MIN_SPACING), width, _WEIGHT, _DROPOUT,
-                            length, _LENGTH_JITTER, _GAP * length, taper, 0.0, rng, width_jitter, softness)
+                            length, _LENGTH_JITTER, _GAP * length, taper, rng, width_jitter, softness)
         if alpha is not None:
             ink *= alpha
         ink *= np.float32(opacity)
