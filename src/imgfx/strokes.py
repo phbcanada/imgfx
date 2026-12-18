@@ -39,7 +39,7 @@ def sample_points(plane, x, y, row=4096):
 
 
 def layer(lightness, field, level, band, spacing, width, weight, dropout, length, jitter, gap, taper,
-          rng, width_jitter=0.0, softness=0.0):
+          rng, width_jitter=0.0, softness=0.0, opacity=1.0):
     """Coverage (0–1) of one layer of strokes along `field` (directions as axes).
 
     Strokes show where `lightness` is below `level`; over `band` below it their strength
@@ -50,8 +50,9 @@ def layer(lightness, field, level, band, spacing, width, weight, dropout, length
     random factor in 1 ± width_jitter. `softness` shapes a stroke across its width: at 0
     it is solid with a one-pixel anti-aliased edge (the part of each pixel within the
     stroke); at 1 its opacity rolls off smoothly (a smoothstep) from the centre line to
-    the edge, so it looks about half as heavy; in between, a blend of the two. All sizes
-    are pixels at the current scale."""
+    the edge, so it looks about half as heavy; in between, a blend of the two. Each piece
+    of a stroke is drawn at `opacity` and pieces combine as ink, so where they overlap
+    they build up (two at 0.3 give 0.51). All sizes are pixels at the current scale."""
     h, w = lightness.shape
     ids, t, x, y = streamlines.trace_even(field, spacing, int(rng.integers(2**31)))
     if len(ids) == 0:
@@ -108,16 +109,17 @@ def layer(lightness, field, level, band, spacing, width, weight, dropout, length
     piece_start = np.flatnonzero(new_run[idx] | np.r_[True, np.diff(idx) > 1])
     piece_end = np.r_[piece_start[1:], len(idx)]
     clear = _draw(x[idx].astype(np.float64), y[idx].astype(np.float64), half[idx].astype(np.float64),
-                  piece_start.astype(np.int64), piece_end.astype(np.int64), h, w, float(softness))
+                  piece_start.astype(np.int64), piece_end.astype(np.int64), h, w, float(softness),
+                  float(opacity))
     return (1 - clear).astype(np.float32)
 
 
 @njit(nogil=True, cache=True)
-def _draw(x, y, half, starts, stops, h, w, softness):
+def _draw(x, y, half, starts, stops, h, w, softness, opacity):
     """1 − coverage of pieces of strokes: polylines through (x, y) with half-widths
     `half`, points [starts[k], stops[k]) for piece k. Each piece's coverage at a pixel is
     the most any of its segments gives (a capsule, half-width interpolated along it);
-    pieces combine as ink, by multiplying 1 − coverage."""
+    each is drawn at `opacity`, and pieces combine as ink, by multiplying 1 − coverage."""
     clear = np.ones((h, w), np.float64)
     local = np.zeros((h, w), np.float64)
     for k in range(starts.shape[0]):
@@ -166,6 +168,6 @@ def _draw(x, y, half, starts, stops, h, w, softness):
             for px in range(bx0, bx1 + 1):
                 c = local[py, px]
                 if c > 0:
-                    clear[py, px] *= 1.0 - c
+                    clear[py, px] *= 1.0 - opacity * c
                     local[py, px] = 0.0
     return clear

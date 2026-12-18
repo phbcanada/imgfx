@@ -26,10 +26,12 @@ and Thin Edges: at 0 solid with a one-pixel anti-aliased edge, towards 1 rolling
 smoothly from the centre line to the sides (a soft stroke looks about half as heavy,
 like pencil or charcoal rather than pen). Each stroke is drawn on its own and strokes
 combine as ink (two at 50 % make 75 %), so strokes wider than Spacing overlap and build
-up: with Width above Spacing, Softness near 1 and a low Opacity, airbrush passes rather
-than lines. The drawing is `imgfx.strokes.layer`.
+up: with Width above Spacing, Softness near 1 and a low Opacity, airbrush passes that
+darken where they cross, rather than lines. The drawing is `imgfx.strokes.layer`.
 
-The ink, of Color at Opacity, is composited over the image (premultiplied over: an rgba image gets
+Each stroke is drawn at Opacity, so where strokes overlap they build up (two at 0.3
+give 0.51, as airbrush passes do; at Opacity 1 nothing changes). The ink, of Color, is
+composited over the image (premultiplied over: an rgba image gets
 more opaque where there is ink). An rgba tone's alpha limits the ink. Disabled, the
 stage passes its image through, so a layer can be switched off.
 
@@ -99,10 +101,10 @@ def run(image, tone, field, draw, threshold, angle, angle_jitter, spacing, width
         length = max(length, 1.0)
         rng = np.random.default_rng(seed)
         ink = strokes.layer(lightness, f, threshold, _FADE, max(spacing, _MIN_SPACING), width, _WEIGHT, _DROPOUT,
-                            length, _LENGTH_JITTER, _GAP * length, taper, rng, width_jitter, softness)
+                            length, _LENGTH_JITTER, _GAP * length, taper, rng, width_jitter, softness,
+                            opacity)
         if alpha is not None:
             ink *= alpha
-        ink *= np.float32(opacity)
 
     out = np.array(image, np.float32)
     keep = (1 - ink)[..., None]

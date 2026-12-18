@@ -197,7 +197,8 @@ def test_wide_strokes_overlap_and_build_up(sketch):
                    softness=1.0))
     # A lone soft stroke averages about half across its width; overlapping ones fill in.
     assert soft[40:-40, 40:-40].mean() > 0.85
-    # Opacity scales the layer as a whole, after the strokes are combined.
+    # Each stroke is drawn at Opacity, so overlapping strokes build up past it.
     faint = ink(run(sketch, paper(h, w), tone, flow(h, w), width=60.0, spacing=20.0, length=200.0, taper=0.0,
                     softness=1.0, opacity=0.3))
-    np.testing.assert_allclose(faint, 0.3 * soft, atol=1e-5)
+    assert faint.max() > 0.5
+    assert np.all(faint <= soft + 1e-6)
