@@ -48,7 +48,9 @@ End:
   Length       how deep the tunnel is, in tube widths, from where the walls come
                into view at Travel 0 (the edge of the canvas: the tube's mouth) to
                the end wall. With End open the tube carries on past it, the copies
-               keeping the same spacing, and a whole copy starts at the mouth
+               keeping the same spacing. A whole copy always starts at the mouth, so
+               End doesn't change the walls; with a fractional Repeats the last copy
+               is cut off by the end wall
 
   With a negative Travel, the surroundings of the mouth follow End for now: the
   image on the plane of the mouth (as on the end wall, repeated beyond) for
@@ -205,7 +207,8 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, orientation, map
     nx, ny = np.cos(phi), -np.sin(phi)
     # Copies run from where the walls come into view (the mouth, seen from the camera
     # before it travels) to the end, Repeats of them in Length tube widths, the
-    # image's top toward the end; an open tube starts with a whole copy.
+    # image's top toward the end. They start with a whole copy at the mouth whatever
+    # End is, so End never changes the walls.
     z_near = _near_depth(m, f, w, h, o, nx, ny)
     z_end = z_near + 2 * length
     tile_h = 2 * length / repeats
@@ -242,9 +245,10 @@ def run(image, sides, fov, vanishing, roll, off_centre, toward, orientation, map
             sign = upright[idx]
             turn = sign  # a copy turned upright is turned half round, not mirrored: its x reverses too
         across = sign * s + half
-    # Position in tiles: a across the walls, b down the tube from the end (b grows
-    # toward the camera), with their changes per output pixel right and down.
-    anchor = z_end if end != "open" else z_near + tile_h
+    # Position in tiles: a across the walls, b along the tube from the far end of the
+    # first copy (b grows toward the camera: 1 at the mouth), with their changes per
+    # output pixel right and down.
+    anchor = z_near + tile_h
     a, da_x, da_y = across / tile_w, sign * ds_x / tile_w, sign * ds_y / tile_w
     b, db_x, db_y = (anchor - pz) / tile_h, -dxz / tile_h, -dyz / tile_h
     if orientation == "across":

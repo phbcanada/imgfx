@@ -122,6 +122,19 @@ def test_open_end_starts_with_a_whole_copy(alg):
         assert out[60, 2, 0] > 0.8
 
 
+@pytest.mark.parametrize("repeat", ["mirror", "wrap"])
+@pytest.mark.parametrize("repeats", [2.0, 2.5, 3.0, 4.0])
+def test_end_does_not_change_the_walls(alg, repeat, repeats):
+    img = noise(60, 90)
+    walls = run(alg, img, end="open", repeats=repeats, repeat=repeat)
+    hole = run(alg, img, end="transparent", repeats=repeats, repeat=repeat)
+    closed = run(alg, img, end="image", repeats=repeats, repeat=repeat)
+    wall = hole[..., 3] == 1
+    assert wall.any() and not wall.all()
+    np.testing.assert_allclose(hole[..., :3][wall], walls[wall], atol=1e-5)
+    np.testing.assert_allclose(closed[wall], walls[wall], atol=1e-5)
+
+
 def test_negative_travel_backs_out_of_the_mouth(alg):
     img = noise(60, 90)
     inside = run(alg, img, end="transparent", travel=0.0)
