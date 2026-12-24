@@ -76,8 +76,10 @@ class StagePanel(QWidget):
         algorithms: dict[str, Algorithm],
         file_info: str = "",
         defaults: dict[str, Any] | None = None,
+        slow_on_request: bool = True,
     ) -> None:
-        """Show one stage. `defaults` are what double-clicking a slider resets to."""
+        """Show one stage. `defaults` are what double-clicking a slider resets to;
+        `slow_on_request`: slow stages wait for Run, so they get a Run button."""
         self._clear_inputs()
         self._run.hide()
         self._replace.hide()
@@ -110,7 +112,7 @@ class StagePanel(QWidget):
         self._fill_inputs(pipeline, stage, alg, algorithms)
         self._params.build(alg, stage.values, defaults)
         align_names(self._input_labels() + self._params.name_labels())
-        self._run.setVisible(not alg.live)
+        self._run.setVisible(slow_on_request and not alg.live)
         if alg.pick is not None:
             self._pick.show()
             connected = bool(stage.inputs) and stage.inputs[0] is not None

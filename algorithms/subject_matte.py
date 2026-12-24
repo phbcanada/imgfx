@@ -7,7 +7,7 @@ squashed to the model's 1024 × 1024 input; its output (logits) goes through a s
 and is resized back to the canvas. Invert swaps subject and background. Refine the
 matte with Mask Shape.
 
-It takes about 10 seconds, so it runs on request (LIVE = False). The model's output
+It takes about 10 seconds, so it can wait for Run (LIVE = False). The model's output
 is remembered for recent inputs (imgfx.ml.memo), so toggling Invert doesn't re-run
 the model: Run is then immediate. It runs at ANALYSIS_SIZE, so proxy and full render
 get the same matte. The result is multiplied by the input's alpha.

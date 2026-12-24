@@ -301,6 +301,12 @@ class MainWindow(QMainWindow):
                                  toolTip="Pick colours on the viewer for the selected stage (Shift-click adds)")
         self._pick_act.toggled.connect(self.set_picking)
         stage_menu.addAction(self._pick_act)
+        stage_menu.addSeparator()
+        self._on_request_act = QAction("&Run Slow Stages Only on Request", self, checkable=True,
+                                       toolTip="Slow stages (e.g. Subject Matte) wait for Run instead of updating "
+                                               "after every change")
+        self._on_request_act.toggled.connect(self._on_request_toggled)
+        stage_menu.addAction(self._on_request_act)
         stop_pick = QAction("Stop Picking", self, shortcut=QKeySequence(Qt.Key.Key_Escape),
                             triggered=self._stop_picking)
         self.addAction(stop_pick)
@@ -316,6 +322,7 @@ class MainWindow(QMainWindow):
         if state is not None:
             self._outer.restoreState(state)
         self._console_act.setChecked(s.value("console/visible", True, type=bool))
+        self._on_request_act.setChecked(s.value("stages/slow_on_request", False, type=bool))
         level = s.value("console/level", self.console.min_level(), type=int)
         for act in self._level_group.actions():
             if act.data() == level:
@@ -330,6 +337,7 @@ class MainWindow(QMainWindow):
         s.remove("window/outer")
         s.setValue("console/visible", self._console_act.isChecked())
         s.setValue("console/level", self.console.min_level())
+        s.setValue("stages/slow_on_request", self._on_request_act.isChecked())
         s.remove("view/output")  # the old "Always Show Output Stage" toggle
         s.remove("pipeline")     # the old autosave: the pipeline is no longer kept between sessions
 
@@ -876,6 +884,22 @@ class MainWindow(QMainWindow):
         self.node_view.clear_message()  # "click Run" no longer applies
         self._request(side_run=None if self._feeds_output(sid) else sid)
 
+    def _on_request_toggled(self, on: bool) -> None:
+        """Slow (LIVE = False) stages wait for Run, or (off) run like any other stage."""
+        if not on:  # nothing waits for Run any more
+            self._notes = {k: v for k, v in self._notes.items() if v != "needs Run"}
+            self.node_view.set_thumbnails(self._thumbs, self._notes)
+            self.node_view.clear_message()  # an error comes back with the new evaluation
+        self._show_panel()
+        self._request()
+
+    def _allowed_runs(self) -> frozenset[int]:
+        """The slow stages the preview may run: those asked for, or all of them unless
+        Run Slow Stages Only on Request is on."""
+        if self._on_request_act.isChecked():
+            return frozenset(self._run_ids)
+        return frozenset(s.id for s in self.pipeline.stages)
+
     def _on_selected(self, sid) -> None:
         if self._picking is not None and sid != self._picking:
             self.set_picking(False, request=False)
@@ -1093,7 +1117,8 @@ class MainWindow(QMainWindow):
                     info = f"{w} × {h}, {cached.referred}-referred"
             elif stage.algorithm in self.algorithms:
                 defaults = self.algorithms[stage.algorithm].defaults(self._first_input_referred(sid))
-        self.stage_panel.show_stage(self.pipeline, sid, self.algorithms, info, defaults)
+        self.stage_panel.show_stage(self.pipeline, sid, self.algorithms, info, defaults,
+                                    slow_on_request=self._on_request_act.isChecked())
         self.stage_panel.set_also_selected(len(self.node_view.selected_ids()) - 1)
         if self._point_pick is not None and self._point_pick[0] == sid:
             self.stage_panel.set_point_picking(self._point_pick[1])  # the panel was rebuilt
@@ -1126,7 +1151,7 @@ class MainWindow(QMainWindow):
         output doesn't use (its thumbnail updates; the viewer keeps showing the output)."""
         self._show_canvas_size()
         if side_run is not None:
-            self.preview.request(self.pipeline.snapshot(), side_run, frozenset(self._run_ids))
+            self.preview.request(self.pipeline.snapshot(), side_run, self._allowed_runs())
             return
         viewed = self._viewed()
         if viewed is None:
@@ -1141,7 +1166,7 @@ class MainWindow(QMainWindow):
             self.viewing_label.setText(f"· stage {m}, picking for stage {n}")
         else:
             self.viewing_label.setText(f"· stage {n}" + (" (output)" if viewed == self.pipeline.output_id() else ""))
-        self.preview.request(self.pipeline.snapshot(), viewed, frozenset(self._run_ids))
+        self.preview.request(self.pipeline.snapshot(), viewed, self._allowed_runs())
 
     def _on_rendered(self, rendered: Rendered, thumbs: dict) -> None:
         self._run_ids.clear()

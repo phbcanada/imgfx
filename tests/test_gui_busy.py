@@ -106,3 +106,51 @@ def test_o_marks_the_selected_stage_as_output(isolated_settings, tmp_path, write
         assert not any("Always Show" in a.text() for a in w.findChildren(QAction))
     finally:
         w.close()
+
+
+def test_slow_stages_wait_for_run_only_when_asked(isolated_settings, app, tmp_path, write_img):
+    from imgfx.gui.main_window import MainWindow
+    from tests.test_graph import make_alg
+
+    def wait(done):
+        end = time.monotonic() + 5
+        while time.monotonic() < end and not done():
+            app.processEvents()
+            time.sleep(0.01)
+        assert done()
+
+    calls = []
+
+    def slow(image, amount, ctx):
+        calls.append(amount)
+        return image * amount
+
+    w = MainWindow(max_long_side=64)
+    try:
+        assert not w._on_request_act.isChecked()  # off by default
+        w.algorithms["slow"] = make_alg("slow", slow, ["image"], ["image"], live=False,
+                                        params={"amount": {"type": "float", "default": 1.0}})
+        w.add_file(str(write_img(tmp_path / "a.png", np.full((20, 30, 3), 100, np.uint8))))
+        w.add_algorithm("slow")
+        sid = w.pipeline.stages[-1].id
+        wait(lambda: sid in w._thumbs)
+        assert calls == [1.0] and w.stage_panel._run.isHidden()
+
+        w._on_request_act.setChecked(True)
+        assert not w.stage_panel._run.isHidden()
+        w._on_value_changed("amount", 2.0)
+        wait(lambda: w._notes.get(sid) == "needs Run")
+        assert calls == [1.0]
+
+        w._on_request_act.setChecked(False)
+        assert sid not in w._notes and w.stage_panel._run.isHidden()
+        wait(lambda: sid in w._thumbs)
+        assert calls == [1.0, 2.0]
+        w._on_request_act.setChecked(True)
+    finally:
+        w.close()
+    again = MainWindow(max_long_side=64)
+    try:
+        assert again._on_request_act.isChecked()  # remembered
+    finally:
+        again.close()

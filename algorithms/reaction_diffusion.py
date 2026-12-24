@@ -12,7 +12,7 @@ The simulation runs on its own grid, whose cell size is set by Size (the pattern
 period, a spatial size) and the canvas size, never by the preview
 scale, so a proxy and the full render run exactly the same simulation and differ
 only in the final resize. The grid is capped at MAX_GRID cells on its long side
-(Size is raised to fit, with a warning). Slow, so it runs on request (LIVE = False).
+(Size is raised to fit, with a warning). Slow, so it can wait for Run (LIVE = False).
 """
 
 import logging
